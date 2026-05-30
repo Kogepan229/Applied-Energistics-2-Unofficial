@@ -24,6 +24,7 @@ import javax.annotation.Nullable;
 import net.minecraftforge.oredict.OreDictionary;
 
 import appeng.api.config.FuzzyMode;
+import appeng.api.stacks.AEItemKey;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.storage.data.IItemList;
@@ -77,24 +78,21 @@ public final class ItemList implements IItemList<IAEItemStack> {
         }
 
         final AEItemStack ais = (AEItemStack) filter;
+        final OreReference or = OreHelper.INSTANCE.getReference(ais.getKey());
 
-        if (ais.isOre()) {
-            final OreReference or = ais.getDefinition().getIsOre();
+        if (or != null) {
+            final Collection<AEItemKey> equivalentKeys = or.getAEEquivalentKeys();
 
-            if (or.getAEEquivalents().size() == 1) {
-                final IAEItemStack is = or.getAEEquivalents().get(0);
+            if (equivalentKeys.size() == 1) {
+                final AEItemStack is = (AEItemStack) equivalentKeys.iterator().next().toAEStack();
 
-                return this
-                        .findFuzzyDamage((AEItemStack) is, fuzzy, is.getItemDamage() == OreDictionary.WILDCARD_VALUE);
+                return this.findFuzzyDamage(is, fuzzy, is.getItemDamage() == OreDictionary.WILDCARD_VALUE);
             } else {
                 final Collection<IAEItemStack> output = new LinkedList<>();
 
-                for (final IAEItemStack is : or.getAEEquivalents()) {
-                    output.addAll(
-                            this.findFuzzyDamage(
-                                    (AEItemStack) is,
-                                    fuzzy,
-                                    is.getItemDamage() == OreDictionary.WILDCARD_VALUE));
+                for (final AEItemKey key : equivalentKeys) {
+                    final AEItemStack is = (AEItemStack) key.toAEStack();
+                    output.addAll(this.findFuzzyDamage(is, fuzzy, is.getItemDamage() == OreDictionary.WILDCARD_VALUE));
                 }
 
                 return output;
@@ -269,8 +267,8 @@ public final class ItemList implements IItemList<IAEItemStack> {
 
     private Collection<IAEItemStack> findFuzzyDamage(final AEItemStack filter, final FuzzyMode fuzzy,
             final boolean ignoreMeta) {
-        final IAEItemStack low = filter.getLow(fuzzy, ignoreMeta);
-        final IAEItemStack high = filter.getHigh(fuzzy, ignoreMeta);
+        final AEItemStack low = FuzzySearch.createSubSetLowSentinel(filter, fuzzy, ignoreMeta);
+        final AEItemStack high = FuzzySearch.createSubSetHighSentinel(filter, fuzzy, ignoreMeta);
         if (this.records == null) {
             initNavigableSet();
         }

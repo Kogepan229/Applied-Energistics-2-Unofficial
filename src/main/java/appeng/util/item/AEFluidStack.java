@@ -10,7 +10,6 @@
 
 package appeng.util.item;
 
-import static appeng.util.Platform.isAE2FCLoaded;
 import static appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE;
 
 import java.io.ByteArrayInputStream;
@@ -24,33 +23,23 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.OpenGlHelper;
-import net.minecraft.client.renderer.Tessellator;
-import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTTagCompound;
-import net.minecraft.util.IIcon;
 import net.minecraft.world.World;
 import net.minecraftforge.fluids.Fluid;
-import net.minecraftforge.fluids.FluidRegistry;
 import net.minecraftforge.fluids.FluidStack;
 
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL12;
-
-import com.glodblock.github.common.item.ItemFluidPacket;
-
 import appeng.api.config.FuzzyMode;
+import appeng.api.features.IItemComparison;
+import appeng.api.stacks.AEFluidKey;
 import appeng.api.storage.StorageChannel;
 import appeng.api.storage.data.IAEFluidStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.storage.data.IAETagCompound;
-import appeng.client.texture.TextureUtils;
-import appeng.util.Platform;
-import codechicken.nei.recipe.StackInfo;
+import appeng.client.api.AEKeyRendering;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 import io.netty.buffer.ByteBuf;
@@ -58,12 +47,12 @@ import io.netty.buffer.ByteBuf;
 public final class AEFluidStack extends AEStack<IAEFluidStack> implements IAEFluidStack, Comparable<AEFluidStack> {
 
     private final int myHash;
-    private final Fluid fluid;
-    private IAETagCompound tagCompound;
+    private final AEFluidKey key;
+    private FluidTagCompound tagCompound;
 
     private AEFluidStack(final AEFluidStack is) {
 
-        this.fluid = is.fluid;
+        this.key = is.key;
         this.setStackSize(is.getStackSize());
 
         // priority = is.priority;
@@ -78,11 +67,12 @@ public final class AEFluidStack extends AEStack<IAEFluidStack> implements IAEFlu
     }
 
     private AEFluidStack(@Nonnull final FluidStack is) {
-        this.fluid = is.getFluid();
+        this.key = AEFluidKey.of(is);
 
-        if (this.fluid == null) {
+        if (this.key == null) {
             throw new IllegalArgumentException("Fluid is null.");
         }
+        this.tagCompound = FluidTagCompound.of(this.key.getInternalTag());
 
         this.setStackSize(is.amount);
         this.setCraftable(false);
@@ -90,8 +80,7 @@ public final class AEFluidStack extends AEStack<IAEFluidStack> implements IAEFlu
         this.setCountRequestableCrafts(0);
         this.setUsedPercent(0);
 
-        this.myHash = this.fluid.getName().hashCode()
-                ^ (this.tagCompound == null ? 0 : System.identityHashCode(this.tagCompound));
+        this.myHash = this.key.hashCode();
     }
 
     public static IAEFluidStack loadFluidStackFromNBT(final NBTTagCompound i) {
@@ -206,7 +195,7 @@ public final class AEFluidStack extends AEStack<IAEFluidStack> implements IAEFlu
          * if ( FluidName != null && FluidName instanceof NBTTagString ) ((NBTTagString) FluidName).data = (String)
          * this.fluid.getName(); else
          */
-        i.setString("FluidName", this.fluid.getName());
+        i.setString("FluidName", this.key.getFluid().getName());
 
         /*
          * if ( Count != null && Count instanceof NBTTagByte ) ((NBTTagByte) Count).data = (byte) 0; else
@@ -243,12 +232,12 @@ public final class AEFluidStack extends AEStack<IAEFluidStack> implements IAEFlu
 
     @Override
     public boolean fuzzyComparison(final Object st, final FuzzyMode mode) {
-        if (st instanceof FluidStack) {
-            return ((FluidStack) st).getFluid() == this.fluid;
+        if (st instanceof FluidStack fluidStack) {
+            return this.key.matches(fluidStack.getFluid());
         }
 
-        if (st instanceof IAEFluidStack) {
-            return ((IAEFluidStack) st).getFluid() == this.fluid;
+        if (st instanceof IAEFluidStack afs) {
+            return this.key.matches(afs.getFluid());
         }
 
         return false;
@@ -300,32 +289,9 @@ public final class AEFluidStack extends AEStack<IAEFluidStack> implements IAEFlu
     @Override
     public boolean equals(final Object ia) {
         if (ia instanceof AEFluidStack) {
-            return ((AEFluidStack) ia).fluid == this.fluid && this.tagCompound == ((AEFluidStack) ia).tagCompound;
+            return ((AEFluidStack) ia).key.equals(this.key);
         } else if (ia instanceof FluidStack is) {
-
-            if (is.getFluidID() == this.fluid.getID()) {
-                final NBTTagCompound ta = (NBTTagCompound) this.tagCompound;
-                final NBTTagCompound tb = is.tag;
-                if (ta == tb) {
-                    return true;
-                }
-
-                if ((ta == null && tb == null) || (ta != null && ta.hasNoTags() && tb == null)
-                        || (tb != null && tb.hasNoTags() && ta == null)
-                        || (ta != null && ta.hasNoTags() && tb != null && tb.hasNoTags())) {
-                    return true;
-                }
-
-                if ((ta == null && tb != null) || (ta != null && tb == null)) {
-                    return false;
-                }
-
-                if (AESharedNBT.isShared(tb)) {
-                    return ta == tb;
-                }
-
-                return Platform.NBTEqualityTest(ta, tb);
-            }
+            return this.key.matches(is);
         }
         return false;
     }
@@ -342,7 +308,7 @@ public final class AEFluidStack extends AEStack<IAEFluidStack> implements IAEFlu
 
     @Override
     protected void writeIdentity(final ByteBuf i) throws IOException {
-        final byte[] name = this.fluid.getName().getBytes(StandardCharsets.UTF_8);
+        final byte[] name = this.key.getFluid().getName().getBytes(StandardCharsets.UTF_8);
         i.writeByte((byte) name.length);
         i.writeBytes(name);
     }
@@ -365,27 +331,28 @@ public final class AEFluidStack extends AEStack<IAEFluidStack> implements IAEFlu
 
     @Override
     public FluidStack getFluidStack() {
-        final FluidStack is = new FluidStack(this.fluid, (int) Math.min(Integer.MAX_VALUE, this.getStackSize()));
-        if (this.tagCompound != null) {
-            is.tag = this.tagCompound.getNBTTagCompoundCopy();
-        }
-
-        return is;
+        return this.key.toStack(this.getStackSize());
     }
 
     @Override
     public Fluid getFluid() {
-        return this.fluid;
+        return this.key.getFluid();
+    }
+
+    @Override
+    @Nonnull
+    public AEFluidKey getKey() {
+        return this.key;
     }
 
     @Override
     public String getLocalizedName() {
-        return this.fluid.getName();
+        return this.key.getFluid().getName();
     }
 
     @Override
     public boolean isSameType(IAEFluidStack stack) {
-        return stack != null && getFluid() == stack.getFluid();
+        return stack != null && this.key.matches(stack.getFluidStack());
     }
 
     @Override
@@ -397,118 +364,65 @@ public final class AEFluidStack extends AEStack<IAEFluidStack> implements IAEFlu
 
     @Override
     public String getDisplayName() {
-        return fluid.getLocalizedName();
+        return this.key.getDisplayName();
     }
 
     @Override
     public String getUnlocalizedName() {
-        return fluid.getUnlocalizedName();
+        return this.key.getFluid().getUnlocalizedName();
     }
 
     @Override
     public String getModId() {
-        String name = FluidRegistry.getDefaultFluidName(this.fluid);
-        try {
-            return name.split(":")[0];
-        } catch (Exception e) {
-            return "";
-        }
+        return this.key.getModId();
     }
 
     @Override
     public void setTagCompound(NBTTagCompound tagCompound) {}
 
+    private static final class FluidTagCompound extends NBTTagCompound implements IAETagCompound {
+
+        private FluidTagCompound(NBTTagCompound tag) {
+            for (Object key : tag.func_150296_c()) {
+                String name = (String) key;
+                this.setTag(name, tag.getTag(name).copy());
+            }
+        }
+
+        @Nullable
+        private static FluidTagCompound of(@Nullable NBTTagCompound tag) {
+            if (tag == null || tag.hasNoTags()) {
+                return null;
+            }
+            return new FluidTagCompound(tag);
+        }
+
+        @Override
+        public NBTTagCompound getNBTTagCompoundCopy() {
+            return (NBTTagCompound) this.copy();
+        }
+
+        @Override
+        public IItemComparison getSpecialComparison() {
+            return null;
+        }
+    }
+
     @Nullable
     @Override
     public ItemStack getItemStackForNEI() {
-        if (isAE2FCLoaded) {
-            FluidStack fluidStack = this.getFluidStack();
-            if (fluidStack.amount <= 0) fluidStack.amount = 1;
-
-            ItemStack packet = ItemFluidPacket.newStack(fluidStack);
-            ItemStack view = StackInfo.loadFromNBT(StackInfo.itemStackToNBT(packet));
-            if (view != null) {
-                view.getTagCompound().setLong("mFluidDisplayAmount", this.getStackSize());
-            }
-
-            return view;
-        }
-
-        return null;
-    }
-
-    private IIcon getIcon() {
-        final IIcon fluidIcon = this.fluid.getIcon();
-        if (fluidIcon != null) return fluidIcon;
-
-        final IIcon blockIcon = this.fluid.getBlock().getIcon(0, 0);
-        if (blockIcon != null) return blockIcon;
-
-        return TextureUtils.getMissingBlock();
+        return this.key.wrapForDisplayOrFilter(this.getStackSize());
     }
 
     @Override
     @SideOnly(Side.CLIENT)
     public void drawInGui(Minecraft mc, int x, int y) {
-        final IIcon icon = this.getIcon();
-        final int color = this.fluid.getColor();
-        final Tessellator tessellator = Tessellator.instance;
-
-        mc.renderEngine.bindTexture(TextureMap.locationBlocksTexture);
-        GL11.glPushAttrib(GL11.GL_ENABLE_BIT);
-        GL11.glEnable(GL11.GL_DEPTH_TEST);
-        GL11.glEnable(GL12.GL_RESCALE_NORMAL);
-        GL11.glDisable(GL11.GL_LIGHTING);
-        GL11.glEnable(GL11.GL_BLEND);
-        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-        tessellator.startDrawingQuads();
-
-        tessellator.setColorRGBA(color >> 16 & 0xFF, color >> 8 & 0xFF, color & 0xFF, 0xFF);
-        tessellator.addVertexWithUV(x + 16, y, 0, icon.getMaxU(), icon.getMinV());
-        tessellator.addVertexWithUV(x, y, 0, icon.getMinU(), icon.getMinV());
-        tessellator.addVertexWithUV(x, y + 16, 0, icon.getMinU(), icon.getMaxV());
-        tessellator.addVertexWithUV(x + 16, y + 16, 0, icon.getMaxU(), icon.getMaxV());
-
-        tessellator.draw();
-        GL11.glPopAttrib();
+        AEKeyRendering.drawInGui(mc, x, y, this.key);
     }
 
     @Override
     public void drawOnBlockFace(World world) {
-        GL11.glPushMatrix();
-
-        GL11.glTranslatef(0, -0.04F, 0);
-        GL11.glScalef(1.0f / 42.0f, 1.0f / 42.0f, 1.0f / 42.0f);
-        GL11.glTranslated(-8.0, -10.2, -10.4);
-        GL11.glScalef(1.0f, 1.0f, 0.005f);
-        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-
-        GL11.glDisable(GL11.GL_LIGHTING);
-        GL11.glEnable(GL11.GL_ALPHA_TEST);
-        GL11.glEnable(GL11.GL_BLEND);
-        OpenGlHelper.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, 1, 0);
-
-        Minecraft.getMinecraft().renderEngine.bindTexture(TextureMap.locationBlocksTexture);
-
-        final int color = this.fluid.getColor();
-        final IIcon icon = this.getIcon();
-
-        final Tessellator tessellator = Tessellator.instance;
-        tessellator.startDrawingQuads();
-        tessellator.setColorRGBA(color >> 16 & 0xFF, color >> 8 & 0xFF, color & 0xFF, 0xFF);
-        tessellator.addVertexWithUV(16, 0, 0, icon.getMaxU(), icon.getMinV());
-        tessellator.addVertexWithUV(0, 0, 0, icon.getMinU(), icon.getMinV());
-        tessellator.addVertexWithUV(0, 16, 0, icon.getMinU(), icon.getMaxV());
-        tessellator.addVertexWithUV(16, 16, 0, icon.getMaxU(), icon.getMaxV());
-        tessellator.draw();
-
-        GL11.glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-
-        GL11.glEnable(GL11.GL_LIGHTING);
-        GL11.glDisable(GL11.GL_ALPHA_TEST);
-        GL11.glDisable(GL11.GL_BLEND);
-
-        GL11.glPopMatrix();
+        AEKeyRendering.drawOnBlockFace(world, this.key);
     }
 
     @Override

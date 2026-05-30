@@ -27,6 +27,7 @@ import appeng.integration.IntegrationRegistry;
 import appeng.integration.IntegrationType;
 import appeng.integration.modules.NEI;
 import appeng.tile.inventory.IAEStackInventory;
+import appeng.util.Platform;
 import appeng.util.item.AEItemStack;
 
 public class VirtualMEPhantomSlot extends VirtualMESlot {
@@ -112,7 +113,7 @@ public class VirtualMEPhantomSlot extends VirtualMESlot {
         // need always convert display fluid stack from nei or nothing.
         if (hand != null) {
             for (IAEStackType<?> type : acceptTypes) {
-                IAEStack<?> converted = type.convertStackFromItem(hand);
+                IAEStack<?> converted = type.convertStackFromItem(Platform.copyStackWithSize(hand, 1));
                 if (converted != null) {
                     currentStack = converted;
                     acceptTypes.clear();

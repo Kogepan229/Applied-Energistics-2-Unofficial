@@ -12,43 +12,42 @@ package appeng.util.item;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.Set;
 
 import net.minecraft.item.ItemStack;
 
-import appeng.api.storage.data.IAEItemStack;
+import appeng.api.stacks.AEItemKey;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 
 public class OreReference {
 
     private final List<String> otherOptions = new LinkedList<>();
-    private final Set<Integer> ores = new HashSet<>();
-    private List<IAEItemStack> aeOtherOptions = null;
+    private final IntSet ores = new IntOpenHashSet();
+    private List<AEItemKey> aeOtherOptionKeys = null;
 
     public Collection<String> getEquivalents() {
         return this.otherOptions;
     }
 
-    List<IAEItemStack> getAEEquivalents() {
-        if (this.aeOtherOptions == null) {
-            this.aeOtherOptions = new ArrayList<>(this.otherOptions.size());
+    public List<AEItemKey> getAEEquivalentKeys() {
+        if (this.aeOtherOptionKeys == null) {
+            this.aeOtherOptionKeys = new ArrayList<>(this.otherOptions.size());
 
-            // SUMMON AE STACKS!
             for (final String oreName : this.otherOptions) {
                 for (final ItemStack is : OreHelper.INSTANCE.getCachedOres(oreName)) {
                     if (is.getItem() != null) {
-                        this.aeOtherOptions.add(AEItemStack.create(is));
+                        this.aeOtherOptionKeys.add(AEItemKey.of(is));
                     }
                 }
             }
         }
 
-        return this.aeOtherOptions;
+        return this.aeOtherOptionKeys;
     }
 
-    Set<Integer> getOres() {
+    IntSet getOres() {
         return this.ores;
     }
 }

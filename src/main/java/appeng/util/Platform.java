@@ -22,7 +22,6 @@ import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Random;
-import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
 
@@ -46,10 +45,8 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.crafting.CraftingManager;
 import net.minecraft.item.crafting.IRecipe;
-import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
-import net.minecraft.nbt.NBTTagString;
 import net.minecraft.network.Packet;
 import net.minecraft.network.play.server.S21PacketChunkData;
 import net.minecraft.server.management.PlayerManager;
@@ -102,6 +99,7 @@ import appeng.api.networking.security.ISecurityGrid;
 import appeng.api.networking.security.MachineSource;
 import appeng.api.networking.security.PlayerSource;
 import appeng.api.networking.storage.IStorageGrid;
+import appeng.api.stacks.AEKey;
 import appeng.api.storage.IMEInventory;
 import appeng.api.storage.IMEMonitor;
 import appeng.api.storage.IMEMonitorHandlerReceiver;
@@ -448,158 +446,7 @@ public class Platform {
             return ta == tb;
         }
 
-        return NBTEqualityTest(ta, tb);
-    }
-
-    /*
-     * recursive test for NBT Equality, this was faster then trying to compare / generate hashes, its also more reliable
-     * then the vanilla version which likes to fail when NBT Compound data changes order, it is pretty expensive
-     * performance wise, so try an use shared tag compounds as long as the system remains in AE.
-     */
-    public static boolean NBTEqualityTest(final NBTBase left, final NBTBase right) {
-        // same type?
-        final byte id = left.getId();
-        if (id == right.getId()) {
-            switch (id) {
-                case 10 -> {
-                    final NBTTagCompound ctA = (NBTTagCompound) left;
-                    final NBTTagCompound ctB = (NBTTagCompound) right;
-
-                    final Set<String> cA = ctA.func_150296_c();
-                    final Set<String> cB = ctB.func_150296_c();
-
-                    if (cA.size() != cB.size()) {
-                        return false;
-                    }
-
-                    for (final String name : cA) {
-                        final NBTBase tag = ctA.getTag(name);
-                        final NBTBase aTag = ctB.getTag(name);
-                        if (aTag == null) {
-                            return false;
-                        }
-
-                        if (!NBTEqualityTest(tag, aTag)) {
-                            return false;
-                        }
-                    }
-
-                    return true;
-                }
-                case 9 -> // ) // A instanceof NBTTagList )
-                {
-                    final NBTTagList lA = (NBTTagList) left;
-                    final NBTTagList lB = (NBTTagList) right;
-                    if (lA.tagCount() != lB.tagCount()) {
-                        return false;
-                    }
-
-                    final List<NBTBase> tag = lA.tagList;
-                    final List<NBTBase> aTag = lB.tagList;
-                    if (tag.size() != aTag.size()) {
-                        return false;
-                    }
-
-                    for (int x = 0; x < tag.size(); x++) {
-                        if (aTag.get(x) == null) {
-                            return false;
-                        }
-
-                        if (!NBTEqualityTest(tag.get(x), aTag.get(x))) {
-                            return false;
-                        }
-                    }
-
-                    return true;
-                }
-                case 1 -> { // ( A instanceof NBTTagByte )
-                    return ((NBTBase.NBTPrimitive) left).func_150287_d()
-                            == ((NBTBase.NBTPrimitive) right).func_150287_d();
-                }
-                case 4 -> { // else if ( A instanceof NBTTagLong )
-                    return ((NBTBase.NBTPrimitive) left).func_150291_c()
-                            == ((NBTBase.NBTPrimitive) right).func_150291_c();
-                }
-                case 8 -> { // else if ( A instanceof NBTTagString )
-                    return ((NBTTagString) left).func_150285_a_().equals(((NBTTagString) right).func_150285_a_())
-                            || ((NBTTagString) left).func_150285_a_().equals(((NBTTagString) right).func_150285_a_());
-                }
-                case 6 -> { // else if ( A instanceof NBTTagDouble )
-                    return ((NBTBase.NBTPrimitive) left).func_150286_g()
-                            == ((NBTBase.NBTPrimitive) right).func_150286_g();
-                }
-                case 5 -> { // else if ( A instanceof NBTTagFloat )
-                    return ((NBTBase.NBTPrimitive) left).func_150288_h()
-                            == ((NBTBase.NBTPrimitive) right).func_150288_h();
-                }
-                case 3 -> { // else if ( A instanceof NBTTagInt )
-                    return ((NBTBase.NBTPrimitive) left).func_150287_d()
-                            == ((NBTBase.NBTPrimitive) right).func_150287_d();
-                }
-                default -> {
-                    return left.equals(right);
-                }
-            }
-        }
-
-        return false;
-    }
-
-    /*
-     * Orderless hash on NBT Data, used to work thought huge piles fast, but ignores the order just in case MC decided
-     * to change it... WHICH IS BAD...
-     */
-    public static int NBTOrderlessHash(final NBTBase nbt) {
-        // same type?
-        int hash = 0;
-        final byte id = nbt.getId();
-        hash += id;
-        switch (id) {
-            case 10 -> {
-                final NBTTagCompound ctA = (NBTTagCompound) nbt;
-
-                final Set<String> cA = ctA.func_150296_c();
-
-                for (final String name : cA) {
-                    hash += name.hashCode() ^ NBTOrderlessHash(ctA.getTag(name));
-                }
-
-                return hash;
-            }
-            case 9 -> // ) // A instanceof NBTTagList )
-            {
-                final NBTTagList lA = (NBTTagList) nbt;
-                hash += 9 * lA.tagCount();
-
-                final List<NBTBase> l = lA.tagList;
-                for (int x = 0; x < l.size(); x++) {
-                    hash += ((Integer) x).hashCode() ^ NBTOrderlessHash(l.get(x));
-                }
-
-                return hash;
-            }
-            case 1 -> { // ( A instanceof NBTTagByte )
-                return hash + ((NBTBase.NBTPrimitive) nbt).func_150290_f();
-            }
-            case 4 -> { // else if ( A instanceof NBTTagLong )
-                return hash + (int) ((NBTBase.NBTPrimitive) nbt).func_150291_c();
-            }
-            case 8 -> { // else if ( A instanceof NBTTagString )
-                return hash + ((NBTTagString) nbt).func_150285_a_().hashCode();
-            }
-            case 6 -> { // else if ( A instanceof NBTTagDouble )
-                return hash + (int) ((NBTBase.NBTPrimitive) nbt).func_150286_g();
-            }
-            case 5 -> { // else if ( A instanceof NBTTagFloat )
-                return hash + (int) ((NBTBase.NBTPrimitive) nbt).func_150288_h();
-            }
-            case 3 -> { // else if ( A instanceof NBTTagInt )
-                return hash + ((NBTBase.NBTPrimitive) nbt).func_150287_d();
-            }
-            default -> {
-                return hash;
-            }
-        }
+        return ta.equals(tb);
     }
 
     private static IRecipe lastUsedRecipe = null;
@@ -1277,29 +1124,26 @@ public class Platform {
     /**
      * Tries to extract items using available power.
      *
-     * @return the extracted stack, or {@code null} if nothing can be extracted
+     * @return the extracted amount
      */
-    @Nullable
-    public static <StackType extends IAEStack> StackType poweredExtraction(@Nonnull final IEnergySource energy,
-            @Nonnull final IMEInventory<StackType> cell, @Nonnull final StackType request,
-            @Nonnull final BaseActionSource src) {
-        return poweredExtraction(energy, cell, request, src, Actionable.MODULATE);
+    public static long poweredExtraction(@Nonnull final IEnergySource energy, @Nonnull final IMEInventory<?> cell,
+            @Nonnull final AEKey key, final long amount, @Nonnull final BaseActionSource src) {
+        return poweredExtraction(energy, cell, key, amount, src, Actionable.MODULATE);
     }
 
     /**
      * Tries to extract items using available power.
      *
-     * @return the extracted stack, or {@code null} if nothing can be extracted
+     * @return the extracted amount
      */
-    @Nullable
-    public static <StackType extends IAEStack> StackType poweredExtraction(@Nonnull final IEnergySource energy,
-            @Nonnull final IMEInventory<StackType> cell, @Nonnull final StackType request,
-            @Nonnull final BaseActionSource src, @Nonnull final Actionable mode) {
-        final StackType possible = cell.extractItems((StackType) request.copy(), Actionable.SIMULATE, src);
-        if (possible == null) return null;
+    public static long poweredExtraction(@Nonnull final IEnergySource energy, @Nonnull final IMEInventory<?> cell,
+            @Nonnull final AEKey key, final long amount, @Nonnull final BaseActionSource src,
+            @Nonnull final Actionable mode) {
+        final IAEStack<?> possible = extractItems(cell, stackFromKey(key, amount), Actionable.SIMULATE, src);
+        if (possible == null) return 0;
 
         final long retrieved = possible.getStackSize();
-        final int typeMultiplier = request.getAmountPerUnit();
+        final int typeMultiplier = key.getAmountPerOperation();
 
         final double availablePower = energy.extractAEPower(
                 Platform.ceilDiv(retrieved, typeMultiplier),
@@ -1318,16 +1162,95 @@ public class Platform {
                         PowerMultiplier.CONFIG);
             }
 
-            final StackType ret = cell.extractItems(possible, mode, src);
+            final IAEStack<?> ret = extractItems(cell, possible, mode, src);
+            final long extracted = ret == null ? 0 : ret.getStackSize();
 
             if (mode == Actionable.MODULATE && ret != null && src.isPlayer()) {
-                Stats.ItemsExtracted.addToPlayer(((PlayerSource) src).player, (int) ret.getStackSize());
+                Stats.ItemsExtracted.addToPlayer(((PlayerSource) src).player, (int) extracted);
             }
 
-            return ret;
+            return extracted;
         }
 
-        return null;
+        return 0;
+    }
+
+    /**
+     * Tries to extract items using available power.
+     *
+     * @return the extracted stack, or {@code null} if nothing can be extracted
+     */
+    @Nullable
+    public static <StackType extends IAEStack> StackType poweredExtraction(@Nonnull final IEnergySource energy,
+            @Nonnull final IMEInventory<StackType> cell, @Nonnull final StackType request,
+            @Nonnull final BaseActionSource src) {
+        return poweredExtraction(energy, cell, request, src, Actionable.MODULATE);
+    }
+
+    /**
+     * Tries to extract items using available power.
+     *
+     * @return the extracted stack, or {@code null} if nothing can be extracted
+     */
+    @Nullable
+    public static <StackType extends IAEStack> StackType poweredExtraction(@Nonnull final IEnergySource energy,
+            @Nonnull final IMEInventory<StackType> cell, @Nonnull final StackType request,
+            @Nonnull final BaseActionSource src, @Nonnull final Actionable mode) {
+        final AEKey key = requireKey(request);
+        final long extracted = poweredExtraction(energy, cell, key, request.getStackSize(), src, mode);
+        return extracted == 0 ? null : stackFromKey(key, extracted);
+    }
+
+    /**
+     * Tries to insert items using available power.
+     *
+     * @return the inserted amount
+     */
+    public static long poweredInsert(@Nonnull final IEnergySource energy, @Nonnull final IMEInventory<?> cell,
+            @Nonnull final AEKey key, final long amount, @Nonnull final BaseActionSource src) {
+        return poweredInsert(energy, cell, key, amount, src, Actionable.MODULATE);
+    }
+
+    /**
+     * Tries to insert items using available power.
+     *
+     * @return the inserted amount
+     */
+    public static long poweredInsert(@Nonnull final IEnergySource energy, @Nonnull final IMEInventory<?> cell,
+            @Nonnull final AEKey key, final long amount, @Nonnull final BaseActionSource src,
+            @Nonnull final Actionable mode) {
+        final IAEStack<?> possible = injectItems(cell, stackFromKey(key, amount), Actionable.SIMULATE, src);
+
+        long stored = amount;
+        if (possible != null) {
+            stored -= possible.getStackSize();
+        }
+        final int typeMultiplier = key.getAmountPerOperation();
+
+        final double availablePower = energy
+                .extractAEPower(Platform.ceilDiv(stored, typeMultiplier), Actionable.SIMULATE, PowerMultiplier.CONFIG);
+
+        final long itemToAdd = Math.min((long) (availablePower * typeMultiplier + 0.9), stored);
+
+        if (itemToAdd > 0) {
+            if (mode == Actionable.MODULATE) {
+                energy.extractAEPower(
+                        Platform.ceilDiv(stored, typeMultiplier),
+                        Actionable.MODULATE,
+                        PowerMultiplier.CONFIG);
+            }
+
+            final IAEStack<?> ret = injectItems(cell, stackFromKey(key, itemToAdd), mode, src);
+            final long inserted = ret == null ? itemToAdd : itemToAdd - ret.getStackSize();
+
+            if (mode == Actionable.MODULATE && src.isPlayer()) {
+                Stats.ItemsInserted.addToPlayer(((PlayerSource) src).player, (int) inserted);
+            }
+
+            return inserted;
+        }
+
+        return 0;
     }
 
     /**
@@ -1351,55 +1274,34 @@ public class Platform {
     public static <StackType extends IAEStack> StackType poweredInsert(@Nonnull final IEnergySource energy,
             @Nonnull final IMEInventory<StackType> cell, @Nonnull final StackType input,
             @Nonnull final BaseActionSource src, @Nonnull final Actionable mode) {
-        final StackType possible = cell.injectItems((StackType) input.copy(), Actionable.SIMULATE, src);
+        final AEKey key = requireKey(input);
+        final long inserted = poweredInsert(energy, cell, key, input.getStackSize(), src, mode);
+        return inserted >= input.getStackSize() ? null : stackFromKey(key, input.getStackSize() - inserted);
+    }
 
-        long stored = input.getStackSize();
-        if (possible != null) {
-            stored -= possible.getStackSize();
+    private static AEKey requireKey(final IAEStack<?> stack) {
+        final AEKey key = stack.getKey();
+        if (key == null) {
+            throw new IllegalArgumentException("IAEStack cannot be converted to AEKey: " + stack);
         }
-        final int typeMultiplier = input.getAmountPerUnit();
+        return key;
+    }
 
-        final double availablePower = energy
-                .extractAEPower(Platform.ceilDiv(stored, typeMultiplier), Actionable.SIMULATE, PowerMultiplier.CONFIG);
+    @SuppressWarnings("unchecked")
+    private static <StackType extends IAEStack> StackType stackFromKey(final AEKey key, final long amount) {
+        return (StackType) key.toAEStack(amount);
+    }
 
-        final long itemToAdd = Math.min((long) (availablePower * typeMultiplier + 0.9), stored);
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    private static IAEStack<?> injectItems(final IMEInventory cell, final IAEStack<?> input, final Actionable mode,
+            final BaseActionSource src) {
+        return cell.injectItems(input, mode, src);
+    }
 
-        if (itemToAdd > 0) {
-            if (mode == Actionable.MODULATE) {
-                energy.extractAEPower(
-                        Platform.ceilDiv(stored, typeMultiplier),
-                        Actionable.MODULATE,
-                        PowerMultiplier.CONFIG);
-            }
-
-            if (itemToAdd < input.getStackSize()) {
-                final long original = input.getStackSize();
-                final StackType split = (StackType) input.copy();
-                final StackType toInsert = mode == Actionable.MODULATE ? input : (StackType) input.copy();
-
-                split.decStackSize(itemToAdd);
-                toInsert.setStackSize(itemToAdd);
-                split.add(cell.injectItems(toInsert, mode, src));
-
-                if (mode == Actionable.MODULATE && src.isPlayer()) {
-                    final long diff = original - split.getStackSize();
-                    Stats.ItemsInserted.addToPlayer(((PlayerSource) src).player, (int) diff);
-                }
-
-                return split;
-            }
-
-            final StackType ret = cell.injectItems(input, mode, src);
-
-            if (mode == Actionable.MODULATE && src.isPlayer()) {
-                final long diff = ret == null ? input.getStackSize() : input.getStackSize() - ret.getStackSize();
-                Stats.ItemsInserted.addToPlayer(((PlayerSource) src).player, (int) diff);
-            }
-
-            return ret;
-        }
-
-        return input;
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    private static IAEStack<?> extractItems(final IMEInventory cell, final IAEStack<?> request, final Actionable mode,
+            final BaseActionSource src) {
+        return cell.extractItems(request, mode, src);
     }
 
     @SuppressWarnings({ "unchecked", "rawtypes" })

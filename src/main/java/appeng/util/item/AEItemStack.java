@@ -20,49 +20,44 @@ import java.io.IOException;
 import java.security.InvalidParameterException;
 import java.util.List;
 
+import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
-import net.minecraft.block.Block;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.FontRenderer;
-import net.minecraft.client.renderer.RenderBlocks;
-import net.minecraft.client.renderer.RenderHelper;
-import net.minecraft.client.renderer.entity.RenderItem;
-import net.minecraft.client.renderer.entity.RenderManager;
-import net.minecraft.entity.item.EntityItem;
 import net.minecraft.item.Item;
-import net.minecraft.item.ItemBlock;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.IChatComponent;
 import net.minecraft.util.StatCollector;
 import net.minecraft.world.World;
-import net.minecraftforge.client.ForgeHooksClient;
-import net.minecraftforge.client.IItemRenderer;
-import net.minecraftforge.client.MinecraftForgeClient;
-
-import org.lwjgl.opengl.GL11;
-import org.lwjgl.opengl.GL12;
 
 import appeng.api.config.FuzzyMode;
+import appeng.api.stacks.AEItemKey;
 import appeng.api.storage.StorageChannel;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.storage.data.IAETagCompound;
+import appeng.client.api.AEKeyRendering;
 import appeng.util.Platform;
-import cpw.mods.fml.common.registry.GameRegistry;
-import cpw.mods.fml.common.registry.GameRegistry.UniqueIdentifier;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 import io.netty.buffer.ByteBuf;
 
 public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemStack, Comparable<AEItemStack> {
 
-    private AEItemDef def;
+    /** Identity key; writable only in this class and {@link FuzzySearch} (subSet sentinels). */
+    AEItemKey key;
+    /** Matches ItemStack damage-for-display; writable only in this class and {@link FuzzySearch} (subSet sentinels). */
+    int displayDamage;
+    private String displayName;
 
-    private AEItemStack(final AEItemStack is) {
-        this.setDefinition(is.getDefinition());
+    @SideOnly(Side.CLIENT)
+    private List<String> tooltip;
+
+    AEItemStack(final AEItemStack is) {
+        this.key = is.key;
+        this.displayDamage = is.displayDamage;
         this.setStackSize(is.getStackSize());
         this.setCraftable(is.isCraftable());
         this.setCountRequestable(is.getCountRequestable());
@@ -80,41 +75,14 @@ public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemS
             throw new InvalidParameterException("Contained item is null, thus not a valid ItemStack for AEItemStack.");
         }
 
-        this.setDefinition(new AEItemDef(item));
-
-        if (this.getDefinition().getItem() == null) {
-            throw new InvalidParameterException("This ItemStack is bad, it has a null item.");
-        }
-
-        /*
-         * Prevent an Item from changing the damage value on me... Either, this or a core mod.
-         */
-
-        /*
-         * Super hackery. is.itemID = appeng.api.Materials.matQuartz.itemID; damageValue = is.getItemDamage(); is.itemID
-         * = itemID;
-         */
-
-        /*
-         * Kinda hackery
-         */
-        this.getDefinition().setDamageValue(this.getDefinition().getDamageValueHack(is));
-        this.getDefinition().setDisplayDamage(is.getItemDamageForDisplay());
-        this.getDefinition().setMaxDamage(is.getMaxDamage());
-
-        final NBTTagCompound tagCompound = is.getTagCompound();
-        if (tagCompound != null) {
-            this.getDefinition().setTagCompound((AESharedNBT) AESharedNBT.getSharedTagCompound(tagCompound, is));
-        }
+        this.key = AEItemKey.of(is);
+        this.displayDamage = is.getItemDamageForDisplay();
 
         this.setStackSize(is.stackSize);
         this.setCraftable(false);
         this.setCountRequestable(0);
         this.setCountRequestableCrafts(0);
         this.setUsedPercent(0);
-
-        this.getDefinition().reHash();
-        this.getDefinition().setIsOre(OreHelper.INSTANCE.isOre(is));
     }
 
     public static IAEItemStack loadItemStackFromNBT(final NBTTagCompound i) {
@@ -226,7 +194,7 @@ public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemS
         /*
          * if ( id != null && id instanceof NBTTagShort ) ((NBTTagShort) id).data = (short) this.def.item.itemID; else
          */
-        i.setShort("id", (short) Item.itemRegistry.getIDForObject(this.getDefinition().getItem()));
+        i.setShort("id", (short) Item.itemRegistry.getIDForObject(this.getItem()));
 
         /*
          * if ( Count != null && Count instanceof NBTTagByte ) ((NBTTagByte) Count).data = (byte) 0; else
@@ -253,10 +221,10 @@ public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemS
          * if ( Damage != null && Damage instanceof NBTTagShort ) ((NBTTagShort) Damage).data = (short)
          * this.def.damageValue; else
          */
-        i.setShort("Damage", (short) this.getDefinition().getDamageValue());
+        i.setShort("Damage", (short) this.getItemDamage());
 
-        if (this.getDefinition().getTagCompound() != null) {
-            i.setTag("tag", this.getDefinition().getTagCompound());
+        if (this.getTagCompound() != null) {
+            i.setTag("tag", (NBTTagCompound) this.getTagCompound());
         } else {
             i.removeTag("tag");
         }
@@ -269,57 +237,20 @@ public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemS
 
     @Override
     public boolean fuzzyComparison(final Object st, final FuzzyMode mode) {
-        if (st instanceof IAEItemStack) {
-            final IAEItemStack o = (IAEItemStack) st;
-
-            if (this.sameOre(o)) {
-                return true;
-            }
-
-            if (o.getItem() == this.getItem()) {
-                if (this.getDefinition().getItem().isDamageable()) {
-                    final ItemStack a = this.getItemStack();
-                    final ItemStack b = o.getItemStack();
-
-                    try {
-                        if (mode == FuzzyMode.IGNORE_ALL) {
-                            return true;
-                        } else if (mode == FuzzyMode.PERCENT_99) {
-                            return (a.getItemDamageForDisplay() > 1) == (b.getItemDamageForDisplay() > 1);
-                        } else {
-                            final float percentDamageOfA = 1.0f
-                                    - (float) a.getItemDamageForDisplay() / (float) a.getMaxDamage();
-                            final float percentDamageOfB = 1.0f
-                                    - (float) b.getItemDamageForDisplay() / (float) b.getMaxDamage();
-
-                            return (percentDamageOfA > mode.breakPoint) == (percentDamageOfB > mode.breakPoint);
-                        }
-                    } catch (final Throwable e) {
-                        if (mode == FuzzyMode.IGNORE_ALL) {
-                            return true;
-                        } else if (mode == FuzzyMode.PERCENT_99) {
-                            return (a.getItemDamage() > 1) == (b.getItemDamage() > 1);
-                        } else {
-                            final float percentDamageOfA = (float) a.getItemDamage() / (float) a.getMaxDamage();
-                            final float percentDamageOfB = (float) b.getItemDamage() / (float) b.getMaxDamage();
-
-                            return (percentDamageOfA > mode.breakPoint) == (percentDamageOfB > mode.breakPoint);
-                        }
-                    }
-                }
-
-                return this.getItemDamage() == o.getItemDamage();
-            }
+        if (st instanceof AEItemStack other) {
+            return this.sameOre(other) || fuzzyComparison(other.key, mode);
         }
 
         if (st instanceof ItemStack) {
             final ItemStack o = (ItemStack) st;
 
-            OreHelper.INSTANCE.sameOre(this, o);
+            if (OreHelper.INSTANCE.sameOre(this, o)) {
+                return true;
+            }
 
             if (o.getItem() == this.getItem()) {
-                if (this.getDefinition().getItem().isDamageable()) {
-                    final ItemStack a = this.getItemStack();
+                if (this.getItem().isDamageable()) {
+                    final ItemStack a = this.key.getReadonlyStack();
 
                     try {
                         if (mode == FuzzyMode.IGNORE_ALL) {
@@ -355,6 +286,18 @@ public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemS
         return false;
     }
 
+    private boolean fuzzyComparison(final AEItemKey otherKey, final FuzzyMode mode) {
+        if (this.getItem() != otherKey.getItem()) {
+            return false;
+        }
+
+        if (!this.getItem().isDamageable()) {
+            return this.getItemDamage() == otherKey.getItemDamage();
+        }
+
+        return this.key.fuzzyEquals(otherKey, mode);
+    }
+
     @Override
     public IAEItemStack copy() {
         return new AEItemStack(this);
@@ -369,7 +312,7 @@ public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemS
 
     @Override
     public IAETagCompound getTagCompound() {
-        return this.getDefinition().getTagCompound();
+        return (IAETagCompound) this.key.getInternalTag();
     }
 
     @Override
@@ -389,7 +332,7 @@ public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemS
 
     @Override
     public String getLocalizedName() {
-        String name = this.getDefinition().getDisplayName();
+        String name = this.displayName;
         if (name == null) {
             name = StatCollector.translateToLocal(this.getItem().getUnlocalizedName() + ".name");
         }
@@ -398,25 +341,17 @@ public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemS
 
     @Override
     public ItemStack getItemStack() {
-        final ItemStack is = new ItemStack(
-                this.getDefinition().getItem(),
-                (int) Math.min(Integer.MAX_VALUE, this.getStackSize()),
-                this.getDefinition().getDamageValue());
-        if (this.getDefinition().getTagCompound() != null) {
-            is.setTagCompound(this.getDefinition().getTagCompound().getNBTTagCompoundCopy());
-        }
-
-        return is;
+        return this.key.toStack(this.getStackSize());
     }
 
     @Override
     public Item getItem() {
-        return this.getDefinition().getItem();
+        return this.key.getItem();
     }
 
     @Override
     public int getItemDamage() {
-        return this.getDefinition().getDamageValue();
+        return this.key.getItemDamage();
     }
 
     @Override
@@ -430,7 +365,7 @@ public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemS
             return false;
         }
 
-        return this.getDefinition().equals(((AEItemStack) otherStack).getDefinition());
+        return this.key.equals(((AEItemStack) otherStack).key);
     }
 
     @Override
@@ -447,46 +382,20 @@ public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemS
             return false;
         }
 
-        return this.getDefinition().isItem(otherStack);
+        return this.key.matches(otherStack);
     }
 
     @Override
     public int hashCode() {
-        return this.getDefinition().getMyHash();
+        return this.key.hashCode();
     }
 
     @Override
     public boolean equals(final Object ia) {
-        if (ia instanceof AEItemStack) {
-            return ((AEItemStack) ia).getDefinition().equals(this.getDefinition()); // && def.tagCompound ==
-            // ((AEItemStack)
-            // ia).def.tagCompound;
+        if (ia instanceof AEItemStack ais) {
+            return ais.key.equals(this.key);
         } else if (ia instanceof ItemStack is) {
-
-            if (is.getItem() == this.getDefinition().getItem()
-                    && is.getItemDamage() == this.getDefinition().getDamageValue()) {
-                final NBTTagCompound ta = this.getDefinition().getTagCompound();
-                final NBTTagCompound tb = is.getTagCompound();
-                if (ta == tb) {
-                    return true;
-                }
-
-                if ((ta == null && tb == null) || (ta != null && ta.hasNoTags() && tb == null)
-                        || (tb != null && tb.hasNoTags() && ta == null)
-                        || (ta != null && ta.hasNoTags() && tb != null && tb.hasNoTags())) {
-                    return true;
-                }
-
-                if ((ta == null && tb != null) || (ta != null && tb == null)) {
-                    return false;
-                }
-
-                if (AESharedNBT.isShared(tb)) {
-                    return ta == tb;
-                }
-
-                return Platform.NBTEqualityTest(ta, tb);
-            }
+            return this.key.matches(is);
         }
         return false;
     }
@@ -498,32 +407,31 @@ public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemS
 
     @Override
     public int compareTo(final AEItemStack b) {
-        final int id = this.getDefinition().getItemID() - b.getDefinition().getItemID();
+        final int id = Item.getIdFromItem(this.getItem()) - Item.getIdFromItem(b.getItem());
         if (id != 0) {
             return id;
         }
 
-        final int damageValue = this.getDefinition().getDamageValue() - b.getDefinition().getDamageValue();
+        final int damageValue = this.getItemDamage() - b.getItemDamage();
         if (damageValue != 0) {
             return damageValue;
         }
 
-        final int displayDamage = this.getDefinition().getDisplayDamage() - b.getDefinition().getDisplayDamage();
+        final int displayDamage = this.displayDamage - b.displayDamage;
         if (displayDamage != 0) {
             return displayDamage;
         }
 
-        return (this.getDefinition().getTagCompound() == b.getDefinition().getTagCompound()) ? 0
-                : this.compareNBT(b.getDefinition());
+        return (this.getTagCompound() == b.getTagCompound()) ? 0 : this.compareNBT(b);
     }
 
-    private int compareNBT(final AEItemDef b) {
+    private int compareNBT(final AEItemStack b) {
         final int nbt = this.compare(
-                (this.getDefinition().getTagCompound() == null ? 0 : this.getDefinition().getTagCompound().getHash()),
-                (b.getTagCompound() == null ? 0 : b.getTagCompound().getHash()));
+                (this.getTagCompound() instanceof AESharedNBT tag ? tag.getHash() : 0),
+                (b.getTagCompound() instanceof AESharedNBT tag ? tag.getHash() : 0));
         if (nbt == 0) {
             return this.compare(
-                    System.identityHashCode(this.getDefinition().getTagCompound()),
+                    System.identityHashCode(this.getTagCompound()),
                     System.identityHashCode(b.getTagCompound()));
         }
         return nbt;
@@ -535,20 +443,21 @@ public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemS
 
     @SideOnly(Side.CLIENT)
     public List<String> getToolTip() {
-        if (this.getDefinition().getTooltip() != null) {
-            return this.getDefinition().getTooltip();
+        if (this.tooltip != null) {
+            return this.tooltip;
         }
 
-        return this.getDefinition().setTooltip(Platform.getTooltip(this.getItemStack()));
+        this.tooltip = Platform.getTooltip(this.getItemStack());
+        return this.tooltip;
     }
 
     @Override
     public String getDisplayName() {
-        if (this.getDefinition().getDisplayName() == null) {
-            this.getDefinition().setDisplayName(Platform.getItemDisplayName(this.getItemStack()));
+        if (this.displayName == null) {
+            this.displayName = this.key.getDisplayName();
         }
 
-        return this.getDefinition().getDisplayName();
+        return this.displayName;
     }
 
     @Override
@@ -558,7 +467,7 @@ public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemS
 
     @Override
     public IChatComponent getChatComponent() {
-        return this.getItemStack().func_151000_E();
+        return this.key.getDisplayComponent();
     }
 
     // addon...
@@ -568,95 +477,16 @@ public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemS
 
     @Override
     public String getModId() {
-        if (this.getDefinition().getUniqueID() != null) {
-            return this.getModName(this.getDefinition().getUniqueID());
-        }
-
-        return this.getModName(
-                this.getDefinition().setUniqueID(GameRegistry.findUniqueIdentifierFor(this.getDefinition().getItem())));
-    }
-
-    private String getModName(final UniqueIdentifier uniqueIdentifier) {
-        if (uniqueIdentifier == null) {
-            return "** Null";
-        }
-
-        return uniqueIdentifier.modId == null ? "** Null" : uniqueIdentifier.modId;
-    }
-
-    IAEItemStack getLow(final FuzzyMode fuzzy, final boolean ignoreMeta) {
-        final AEItemStack bottom = new AEItemStack(this);
-        final AEItemDef newDef = bottom.setDefinition(bottom.getDefinition().copy());
-
-        if (ignoreMeta) {
-            newDef.setDisplayDamage(newDef.setDamageValue(0));
-            newDef.reHash();
-            return bottom;
-        }
-
-        if (newDef.getItem().isDamageable()) {
-            if (fuzzy == FuzzyMode.IGNORE_ALL) {
-                newDef.setDisplayDamage(0);
-            } else if (fuzzy == FuzzyMode.PERCENT_99) {
-                if (this.getDefinition().getDamageValue() == 0) {
-                    newDef.setDisplayDamage(0);
-                } else {
-                    newDef.setDisplayDamage(1);
-                }
-            } else {
-                final int breakpoint = fuzzy.calculateBreakPoint(this.getDefinition().getMaxDamage());
-                newDef.setDisplayDamage(breakpoint <= this.getDefinition().getDisplayDamage() ? breakpoint : 0);
-            }
-
-            newDef.setDamageValue(newDef.getDisplayDamage());
-        }
-
-        newDef.setTagCompound(AEItemDef.LOW_TAG);
-        newDef.reHash();
-        return bottom;
-    }
-
-    IAEItemStack getHigh(final FuzzyMode fuzzy, final boolean ignoreMeta) {
-        final AEItemStack top = new AEItemStack(this);
-        final AEItemDef newDef = top.setDefinition(top.getDefinition().copy());
-
-        if (ignoreMeta) {
-            newDef.setDisplayDamage(newDef.setDamageValue(Integer.MAX_VALUE));
-            newDef.reHash();
-            return top;
-        }
-
-        if (newDef.getItem().isDamageable()) {
-            if (fuzzy == FuzzyMode.IGNORE_ALL) {
-                newDef.setDisplayDamage(this.getDefinition().getMaxDamage() + 1);
-            } else if (fuzzy == FuzzyMode.PERCENT_99) {
-                if (this.getDefinition().getDamageValue() == 0) {
-                    newDef.setDisplayDamage(0);
-                } else {
-                    newDef.setDisplayDamage(this.getDefinition().getMaxDamage() + 1);
-                }
-            } else {
-                final int breakpoint = fuzzy.calculateBreakPoint(this.getDefinition().getMaxDamage());
-                newDef.setDisplayDamage(
-                        this.getDefinition().getDisplayDamage() < breakpoint ? breakpoint - 1
-                                : this.getDefinition().getMaxDamage() + 1);
-            }
-
-            newDef.setDamageValue(newDef.getDisplayDamage());
-        }
-
-        newDef.setTagCompound(AEItemDef.HIGH_TAG);
-        newDef.reHash();
-        return top;
+        return this.key.getModId();
     }
 
     public boolean isOre() {
-        return this.getDefinition().getIsOre() != null;
+        return this.getOreReference() != null;
     }
 
     @Override
     protected void writeIdentity(final ByteBuf i) throws IOException {
-        i.writeShort(Item.itemRegistry.getIDForObject(this.getDefinition().getItem()));
+        i.writeShort(Item.itemRegistry.getIDForObject(this.getItem()));
         i.writeShort(this.getItemDamage());
     }
 
@@ -678,23 +508,23 @@ public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemS
 
     @Override
     public boolean hasTagCompound() {
-        return this.getDefinition().getTagCompound() != null;
+        return this.getTagCompound() != null;
     }
 
-    AEItemDef getDefinition() {
-        return this.def;
+    @Override
+    @Nonnull
+    public AEItemKey getKey() {
+        return this.key;
     }
 
-    private AEItemDef setDefinition(final AEItemDef def) {
-        this.def = def;
-        return def;
+    OreReference getOreReference() {
+        return OreHelper.INSTANCE.getReference(this.key);
     }
 
     @Override
     public void setTagCompound(NBTTagCompound tagCompound) {
         if (tagCompound != null) {
-            this.getDefinition()
-                    .setTagCompound((AESharedNBT) AESharedNBT.getSharedTagCompound(tagCompound, getItemStack()));
+            this.key = AEItemKey.ofInternal(this.getItem(), this.getItemDamage(), tagCompound);
         }
     }
 
@@ -706,101 +536,12 @@ public final class AEItemStack extends AEStack<IAEItemStack> implements IAEItemS
     @Override
     @SideOnly(Side.CLIENT)
     public void drawInGui(Minecraft mc, int x, int y) {
-        ItemStack itemStack = this.getItemStack();
-        RenderItem itemRender = RenderItem.getInstance();
-
-        GL11.glEnable(GL11.GL_DEPTH_TEST);
-        GL11.glEnable(GL12.GL_RESCALE_NORMAL);
-        RenderHelper.enableGUIStandardItemLighting();
-
-        itemRender.renderItemAndEffectIntoGUI(mc.fontRenderer, mc.getTextureManager(), itemStack, x, y);
-
-        GL11.glTranslatef(0.0f, 0.0f, 200.0f);
-
-        int stackSize = itemStack.stackSize;
-        itemStack.stackSize = 1;
-        itemRender.renderItemOverlayIntoGUI(mc.fontRenderer, mc.getTextureManager(), itemStack, x, y);
-        itemStack.stackSize = stackSize;
-
-        GL11.glTranslatef(0.0f, 0.0f, -200.0f);
+        AEKeyRendering.drawInGui(mc, x, y, this.key);
     }
 
     @Override
     public void drawOnBlockFace(World world) {
-        ItemStack itemstack = this.getItemStack();
-        itemstack.stackSize = 1;
-
-        final EntityItem entityitem = new EntityItem(world, 0.0D, 0.0D, 0.0D, itemstack);
-        entityitem.getEntityItem().stackSize = 1;
-
-        // set all this stuff and then do shit? meh?
-        entityitem.hoverStart = 0;
-        entityitem.age = 0;
-        entityitem.rotationYaw = 0;
-
-        GL11.glPushMatrix();
-        GL11.glTranslatef(0, -0.04F, 0);
-        GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-
-        if (itemstack.isItemEnchanted() || itemstack.getItem().requiresMultipleRenderPasses()) {
-            GL11.glTranslatef(0.0f, -0.05f, -0.25f);
-            GL11.glScalef(1.0f / 1.5f, 1.0f / 1.5f, 1.0f / 1.5f);
-            GL11.glScalef(1.0f, -1.0f, 0.005f);
-
-            final Block block = Block.getBlockFromItem(itemstack.getItem());
-            if ((itemstack.getItemSpriteNumber() == 0 && block != null
-                    && RenderBlocks.renderItemIn3d(block.getRenderType()))) {
-                GL11.glRotatef(25.0f, 1.0f, 0.0f, 0.0f);
-                GL11.glRotatef(15.0f, 0.0f, 1.0f, 0.0f);
-                GL11.glRotatef(30.0f, 0.0f, 1.0f, 0.0f);
-            }
-
-            final IItemRenderer customRenderer = MinecraftForgeClient
-                    .getItemRenderer(itemstack, IItemRenderer.ItemRenderType.ENTITY);
-            if (customRenderer != null && !(itemstack.getItem() instanceof ItemBlock)) {
-                if (customRenderer.shouldUseRenderHelper(
-                        IItemRenderer.ItemRenderType.ENTITY,
-                        itemstack,
-                        IItemRenderer.ItemRendererHelper.BLOCK_3D)) {
-                    GL11.glTranslatef(0, -0.04F, 0);
-                    GL11.glScalef(0.7f, 0.7f, 0.7f);
-                    GL11.glRotatef(35, 1, 0, 0);
-                    GL11.glRotatef(45, 0, 1, 0);
-                    GL11.glRotatef(-90, 0, 1, 0);
-                }
-            } else if (itemstack.getItem() instanceof ItemBlock) {
-                GL11.glTranslatef(0, -0.04F, 0);
-                GL11.glScalef(1.1f, 1.1f, 1.1f);
-                GL11.glRotatef(-90, 0, 1, 0);
-            } else {
-                GL11.glTranslatef(0, -0.14F, 0);
-                GL11.glScalef(0.8f, 0.8f, 0.8f);
-            }
-
-            RenderItem.renderInFrame = true;
-            RenderManager.instance.renderEntityWithPosYaw(entityitem, 0.0D, 0.0D, 0.0D, 0.0F, 0.0F);
-            RenderItem.renderInFrame = false;
-        } else {
-            GL11.glScalef(1.0f / 42.0f, 1.0f / 42.0f, 1.0f / 42.0f);
-            GL11.glTranslated(-8.0, -10.2, -10.4);
-            GL11.glScalef(1.0f, 1.0f, 0.005f);
-
-            RenderItem.renderInFrame = false;
-            final FontRenderer fr = Minecraft.getMinecraft().fontRenderer;
-            if (!ForgeHooksClient.renderInventoryItem(
-                    RenderBlocks.getInstance(),
-                    Minecraft.getMinecraft().renderEngine,
-                    itemstack,
-                    true,
-                    0,
-                    0,
-                    0)) {
-                RenderItem.getInstance()
-                        .renderItemIntoGUI(fr, Minecraft.getMinecraft().renderEngine, itemstack, 0, 0, false);
-            }
-        }
-
-        GL11.glPopMatrix();
+        AEKeyRendering.drawOnBlockFace(world, this.key);
     }
 
     @Override

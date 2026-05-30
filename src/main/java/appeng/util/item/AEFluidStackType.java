@@ -9,22 +9,20 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.EnumChatFormatting;
 import net.minecraft.util.IIcon;
 import net.minecraft.util.ResourceLocation;
-import net.minecraftforge.fluids.FluidContainerRegistry;
-import net.minecraftforge.fluids.FluidStack;
-import net.minecraftforge.fluids.IFluidContainerItem;
 
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Range;
 
 import appeng.api.AEApi;
+import appeng.api.stacks.AEFluidKey;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.AEKeyType;
 import appeng.api.storage.data.IAEFluidStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.storage.data.IItemList;
 import appeng.client.texture.ExtraBlockTextures;
 import appeng.core.localization.GuiText;
-import appeng.util.FluidUtils;
-import codechicken.nei.recipe.StackInfo;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 import io.netty.buffer.ByteBuf;
@@ -79,71 +77,50 @@ public class AEFluidStackType implements IAEStackType<IAEFluidStack> {
 
     @Override
     public boolean isContainerItemForType(@Nullable ItemStack container) {
-        return FluidUtils.isFluidContainer(container);
+        return AEKeyType.fluids().isContainerItemForType(container);
     }
 
     @Override
     public @Nullable IAEFluidStack getStackFromContainerItem(@NotNull ItemStack container) {
-        FluidStack fluidStack = FluidUtils.getFluidFromContainer(container);
-        if (fluidStack == null) return null;
-        return AEFluidStack.create(fluidStack);
+        ObjectLongPair<AEKey> result = AEKeyType.fluids().getStackFromContainerItem(container);
+        if (result == null || !(result.left() instanceof AEFluidKey key)) return null;
+
+        return key.toAEStack(result.rightLong());
     }
 
     @Override
     public @Nullable IAEFluidStack convertStackFromItem(@NotNull ItemStack itemStack) {
-        if (FluidUtils.isFluidContainer(itemStack)) return null;
+        ObjectLongPair<AEKey> result = AEKeyType.fluids().convertStackFromItem(itemStack);
+        if (result == null || !(result.left() instanceof AEFluidKey key)) return null;
 
-        itemStack = itemStack.copy();
-        itemStack.stackSize = 1;
-
-        FluidStack fluidStack = StackInfo.getFluid(itemStack);
-        if (fluidStack == null) return null;
-        return AEFluidStack.create(fluidStack);
+        return key.toAEStack(result.rightLong());
     }
 
     @Override
     public long getContainerItemCapacity(@NotNull ItemStack container, @NotNull IAEFluidStack stack) {
-        return FluidUtils.getFluidContainerCapacity(container, stack.getFluidStack());
+        AEFluidKey key = AEFluidKey.of(stack.getFluidStack());
+        return key == null ? 0 : AEKeyType.fluids().getContainerItemCapacity(container, key);
     }
 
     @Override
     public @NotNull ObjectLongPair<ItemStack> drainStackFromContainer(@NotNull ItemStack itemStack,
             @NotNull IAEFluidStack stack) {
-        itemStack.stackSize = 1;
-        if (itemStack.getItem() instanceof IFluidContainerItem container) {
-            FluidStack fluid = container.getFluid(itemStack);
-            if (fluid == null || !stack.getFluidStack().isFluidEqual(fluid)) {
-                return new ObjectLongImmutablePair<>(itemStack, 0);
-            }
-            FluidStack drained = container
-                    .drain(itemStack, (int) Math.min(stack.getStackSize(), Integer.MAX_VALUE), true);
-            if (drained == null) {
-                return new ObjectLongImmutablePair<>(itemStack, 0);
-            }
-            return new ObjectLongImmutablePair<>(itemStack, drained.amount);
-        } else if (FluidContainerRegistry.isContainer(itemStack)) {
-            FluidStack fluid = FluidContainerRegistry.getFluidForFilledItem(itemStack);
-            if (fluid == null || !stack.getFluidStack().isFluidEqual(fluid) || fluid.amount > stack.getStackSize())
-                return new ObjectLongImmutablePair<>(itemStack, 0);
-
-            ItemStack empty = FluidContainerRegistry.drainFluidContainer(itemStack);
-            if (empty == null) return new ObjectLongImmutablePair<>(itemStack, 0);
-
-            return new ObjectLongImmutablePair<>(empty, fluid.amount);
-        }
-
-        return new ObjectLongImmutablePair<>(itemStack, 0);
+        AEFluidKey key = AEFluidKey.of(stack.getFluidStack());
+        return key == null ? new ObjectLongImmutablePair<>(itemStack, 0)
+                : AEKeyType.fluids().drainStackFromContainer(itemStack, key, stack.getStackSize());
     }
 
     @Override
     public @Nullable ItemStack clearFilledContainer(@NotNull ItemStack container) {
-        return FluidUtils.clearFluidContainer(container);
+        return AEKeyType.fluids().clearFilledContainer(container);
     }
 
     @Override
     public @NotNull ObjectLongPair<ItemStack> fillContainer(@NotNull ItemStack container,
             @NotNull IAEFluidStack stack) {
-        return FluidUtils.fillFluidContainer(container, stack.getFluidStack());
+        AEFluidKey key = AEFluidKey.of(stack.getFluidStack());
+        return key == null ? new ObjectLongImmutablePair<>(null, 0)
+                : AEKeyType.fluids().fillContainer(container, key, stack.getStackSize());
     }
 
     @Override

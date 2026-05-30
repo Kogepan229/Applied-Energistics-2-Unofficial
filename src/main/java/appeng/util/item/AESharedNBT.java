@@ -10,8 +10,13 @@
 
 package appeng.util.item;
 
+import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
-import java.util.WeakHashMap;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
 
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
@@ -20,7 +25,6 @@ import net.minecraft.nbt.NBTTagCompound;
 import appeng.api.AEApi;
 import appeng.api.features.IItemComparison;
 import appeng.api.storage.data.IAETagCompound;
-import appeng.util.Platform;
 
 /*
  * this is used for the shared NBT Cache.
@@ -30,10 +34,10 @@ public class AESharedNBT extends NBTTagCompound implements IAETagCompound {
     /*
      * Shared Tag Compound Cache.
      */
-    private static final WeakHashMap<SharedSearchObject, WeakReference<SharedSearchObject>> SHARED_TAG_COMPOUND = new WeakHashMap<>();
+    private static final Map<SharedTagKey, List<SharedTagReference>> SHARED_TAG_COMPOUND = new HashMap<>();
+    private static final ReferenceQueue<AESharedNBT> STALE_SHARED_TAGS = new ReferenceQueue<>();
     private final Item item;
     private final int meta;
-    private SharedSearchObject sso;
     private int hash;
     private IItemComparison comp;
 
@@ -51,14 +55,20 @@ public class AESharedNBT extends NBTTagCompound implements IAETagCompound {
     /*
      * Debug purposes.
      */
-    public static int sharedTagLoad() {
-        return SHARED_TAG_COMPOUND.size();
+    public static synchronized int sharedTagLoad() {
+        cleanupStaleTags();
+        int size = 0;
+        for (List<SharedTagReference> refs : SHARED_TAG_COMPOUND.values()) {
+            size += refs.size();
+        }
+        return size;
     }
 
     /*
      * Returns an NBT Compound that is used for accelerating comparisons.
      */
-    static synchronized NBTTagCompound getSharedTagCompound(final NBTTagCompound tagCompound, final ItemStack s) {
+    public static synchronized NBTTagCompound getSharedTagCompound(final NBTTagCompound tagCompound,
+            final ItemStack s) {
         if (tagCompound.hasNoTags()) {
             return null;
         }
@@ -69,31 +79,39 @@ public class AESharedNBT extends NBTTagCompound implements IAETagCompound {
             meta = s.getItemDamage();
         }
 
+        return getSharedTagCompoundByMeta(tagCompound, item, meta);
+    }
+
+    private static NBTTagCompound getSharedTagCompoundByMeta(final NBTTagCompound tagCompound, final Item item,
+            final int meta) {
+
         if (isShared(tagCompound)) {
             return tagCompound;
         }
 
-        final SharedSearchObject sso = new SharedSearchObject(item, meta, tagCompound);
+        cleanupStaleTags();
 
-        final WeakReference<SharedSearchObject> c = SHARED_TAG_COMPOUND.get(sso);
-        if (c != null) {
-            final SharedSearchObject cg = c.get();
-            if (cg != null) {
-                return cg.getShared(); // I don't think I really need to check this
+        final int hash = tagCompound.hashCode();
+        final SharedTagKey key = new SharedTagKey(item, meta, hash);
+        final List<SharedTagReference> refs = SHARED_TAG_COMPOUND.get(key);
+        if (refs != null) {
+            for (Iterator<SharedTagReference> it = refs.iterator(); it.hasNext();) {
+                final AESharedNBT shared = it.next().get();
+                if (shared == null) {
+                    it.remove();
+                } else if (shared.equals(tagCompound)) {
+                    return shared;
+                }
             }
-            // as its already certain to exist..
+            if (refs.isEmpty()) {
+                SHARED_TAG_COMPOUND.remove(key);
+            }
         }
 
-        final AESharedNBT clone = AESharedNBT.createFromCompound(item, meta, tagCompound);
-        sso.setCompound((NBTTagCompound) sso.getCompound().copy()); // prevent
-        // modification
-        // of data based
-        // on original
-        // item.
-        sso.setShared(clone);
-        clone.sso = sso;
+        final AESharedNBT clone = AESharedNBT.createFromCompound(item, meta, tagCompound, hash);
+        SHARED_TAG_COMPOUND.computeIfAbsent(key, ignored -> new ArrayList<>())
+                .add(new SharedTagReference(key, clone, STALE_SHARED_TAGS));
 
-        SHARED_TAG_COMPOUND.put(sso, new WeakReference<>(sso));
         return clone;
     }
 
@@ -104,7 +122,8 @@ public class AESharedNBT extends NBTTagCompound implements IAETagCompound {
         return ta instanceof AESharedNBT;
     }
 
-    private static AESharedNBT createFromCompound(final Item itemID, final int damageValue, final NBTTagCompound c) {
+    private static AESharedNBT createFromCompound(final Item itemID, final int damageValue, final NBTTagCompound c,
+            final int hash) {
         final AESharedNBT x = new AESharedNBT(itemID, damageValue);
 
         // c.getTags()
@@ -113,7 +132,7 @@ public class AESharedNBT extends NBTTagCompound implements IAETagCompound {
             x.setTag(name, c.getTag(name).copy());
         }
 
-        x.hash = Platform.NBTOrderlessHash(c);
+        x.hash = hash;
 
         final ItemStack isc = new ItemStack(itemID, 1, damageValue);
         isc.setTagCompound(c);
@@ -144,8 +163,8 @@ public class AESharedNBT extends NBTTagCompound implements IAETagCompound {
         return super.equals(par1Obj);
     }
 
-    public boolean matches(final Item item, final int meta, final int orderlessHash) {
-        return item == this.item && this.meta == meta && this.hash == orderlessHash;
+    public boolean matches(final Item item, final int meta, final int hash) {
+        return item == this.item && this.meta == meta && this.hash == hash;
     }
 
     public boolean comparePreciseWithRegistry(final AESharedNBT tagCompound) {
@@ -177,5 +196,63 @@ public class AESharedNBT extends NBTTagCompound implements IAETagCompound {
         }
 
         return false;
+    }
+
+    private static void cleanupStaleTags() {
+        SharedTagReference ref;
+        while ((ref = (SharedTagReference) STALE_SHARED_TAGS.poll()) != null) {
+            final List<SharedTagReference> refs = SHARED_TAG_COMPOUND.get(ref.key);
+            if (refs == null) {
+                continue;
+            }
+
+            refs.remove(ref);
+            if (refs.isEmpty()) {
+                SHARED_TAG_COMPOUND.remove(ref.key);
+            }
+        }
+    }
+
+    private static final class SharedTagReference extends WeakReference<AESharedNBT> {
+
+        private final SharedTagKey key;
+
+        private SharedTagReference(final SharedTagKey key, final AESharedNBT shared,
+                final ReferenceQueue<AESharedNBT> queue) {
+            super(shared, queue);
+            this.key = key;
+        }
+    }
+
+    private static final class SharedTagKey {
+
+        private final Item item;
+        private final int meta;
+        private final int hash;
+
+        private SharedTagKey(final Item item, final int meta, final int hash) {
+            this.item = item;
+            this.meta = meta;
+            this.hash = hash;
+        }
+
+        @Override
+        public int hashCode() {
+            int result = System.identityHashCode(this.item);
+            result = 31 * result + this.meta;
+            result = 31 * result + this.hash;
+            return result;
+        }
+
+        @Override
+        public boolean equals(final Object obj) {
+            if (this == obj) {
+                return true;
+            }
+            if (!(obj instanceof SharedTagKey other)) {
+                return false;
+            }
+            return this.item == other.item && this.meta == other.meta && this.hash == other.hash;
+        }
     }
 }

@@ -30,6 +30,7 @@ import net.minecraft.world.World;
 import org.jetbrains.annotations.NotNull;
 
 import appeng.api.config.FuzzyMode;
+import appeng.api.stacks.AEKey;
 import appeng.api.storage.StorageChannel;
 import appeng.core.AELog;
 import cpw.mods.fml.relauncher.Side;
@@ -363,4 +364,7 @@ public interface IAEStack<StackType extends IAEStack> {
     int getAmountPerUnit();
 
     IAEStackType<StackType> getStackType();
+
+    @NotNull
+    AEKey getKey();
 }

@@ -1,39 +1,29 @@
 package appeng.util.item;
 
 import java.util.ArrayList;
-import java.util.Collection;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Map.Entry;
-import java.util.Set;
+import java.util.List;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableListMultimap;
-import com.google.common.collect.ImmutableListMultimap.Builder;
 
 import appeng.api.networking.crafting.ICraftingPatternDetails;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
 import appeng.api.storage.data.IAEItemStack;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntIterator;
+import it.unimi.dsi.fastutil.ints.IntSet;
 
 public class OreListMultiMap<T> {
 
-    private ImmutableListMultimap<Integer, T> map;
-    private final Map<Integer, Collection<ICraftingPatternDetails>> patternHashMap = new HashMap<>();
-    private ImmutableListMultimap<Integer, T> patternMap;
-    private ImmutableListMultimap.Builder<Integer, T> builder = new Builder<>();
+    private Int2ObjectOpenHashMap<List<T>> builder = new Int2ObjectOpenHashMap<>();
+    private Int2ObjectOpenHashMap<ImmutableList<T>> map;
+    private final Int2ObjectOpenHashMap<List<ICraftingPatternDetails>> patternBuilder = new Int2ObjectOpenHashMap<>();
+    private Int2ObjectOpenHashMap<ImmutableList<ICraftingPatternDetails>> patternMap;
 
-    private static Collection<Integer> getAEEquivalents(IAEItemStack stack) {
-        AEItemStack s;
-        if (!(stack instanceof AEItemStack)) {
-            s = AEItemStack.create(stack.getItemStack());
-        } else {
-            s = (AEItemStack) stack;
-        }
-        OreReference ore = s.getDefinition().getIsOre();
-        if (ore == null) return Collections.emptyList();
-        Set<Integer> ids = ore.getOres();
-        if (ids == null) return Collections.emptyList();
-        return ids;
+    private static IntSet getAEEquivalents(IAEItemStack stack) {
+        OreReference ore = OreHelper.INSTANCE.getReference(stack);
+        return ore == null ? null : ore.getOres();
     }
 
     public boolean isPopulated() {
@@ -41,58 +31,69 @@ public class OreListMultiMap<T> {
     }
 
     public void put(IAEItemStack key, ICraftingPatternDetails val) {
-        if (((AEItemStack) key).getDefinition() != null) {
-            Collection<ICraftingPatternDetails> tmp = patternHashMap
-                    .getOrDefault(((AEItemStack) key).getDefinition().getMyHash(), null);
-            if (tmp == null) {
-                ArrayList<ICraftingPatternDetails> list = new ArrayList<>();
-                list.add(val);
-                patternHashMap.put(((AEItemStack) key).getDefinition().getMyHash(), list);
-            } else {
-                tmp.add(val);
-            }
+        AEKey stackKey = key.getKey();
+        if (stackKey instanceof AEItemKey aeKey) {
+            this.patternBuilder.computeIfAbsent(aeKey.hashCode(), ignored -> new ArrayList<>()).add(val);
         }
 
-        for (Integer realKey : getAEEquivalents(key)) {
-            builder.put(realKey, (T) val);
+        IntSet ids = getAEEquivalents(key);
+        if (ids == null) {
+            return;
+        }
+
+        for (IntIterator it = ids.iterator(); it.hasNext();) {
+            this.builder.computeIfAbsent(it.nextInt(), ignored -> new ArrayList<>()).add((T) val);
         }
     }
 
     public void freeze() {
-        map = builder.build();
-        builder = new Builder<>();
-        for (Entry<Integer, Collection<ICraftingPatternDetails>> collection : this.patternHashMap.entrySet()) {
-            for (ICraftingPatternDetails details : collection.getValue()) {
-                builder.put(collection.getKey(), (T) details);
-            }
-        }
-        patternMap = builder.build();
+        this.map = freezeMap(this.builder);
+        this.builder = new Int2ObjectOpenHashMap<>();
+        this.patternMap = freezeMap(this.patternBuilder);
     }
 
     public ImmutableList<T> get(IAEItemStack key) {
-        Collection<Integer> ids = getAEEquivalents(key);
-        if (ids.isEmpty()) return ImmutableList.of();
+        IntSet ids = getAEEquivalents(key);
+        if (ids == null || ids.isEmpty()) return ImmutableList.of();
         else if (ids.size() == 1) {
-            return map.get(ids.iterator().next());
+            return getOrEmpty(this.map, ids.iterator().nextInt());
         } else {
             ImmutableList.Builder<T> b = ImmutableList.builder();
-            for (Integer id : ids) {
-                b.addAll(map.get(id));
+            for (IntIterator it = ids.iterator(); it.hasNext();) {
+                b.addAll(getOrEmpty(this.map, it.nextInt()));
             }
             return b.build();
         }
     }
 
     public ImmutableList<ICraftingPatternDetails> getBeSubstitutePattern(IAEItemStack ias) {
-        if (((AEItemStack) ias).getDefinition() == null) return ImmutableList.of();
-        return (ImmutableList<ICraftingPatternDetails>) this.patternMap
-                .get(((AEItemStack) ias).getDefinition().getMyHash());
+        if (ias == null) return ImmutableList.of();
+        AEKey key = ias.getKey();
+        if (!(key instanceof AEItemKey itemKey)) return ImmutableList.of();
+        return getOrEmpty(this.patternMap, itemKey.hashCode());
     }
 
     public void clear() {
         map = null;
         patternMap = null;
-        patternHashMap.clear();
-        builder = new Builder<>();
+        patternBuilder.clear();
+        builder.clear();
+    }
+
+    private static <T> Int2ObjectOpenHashMap<ImmutableList<T>> freezeMap(Int2ObjectOpenHashMap<List<T>> input) {
+        Int2ObjectOpenHashMap<ImmutableList<T>> output = new Int2ObjectOpenHashMap<>(input.size());
+        for (Int2ObjectMap.Entry<List<T>> entry : input.int2ObjectEntrySet()) {
+            output.put(entry.getIntKey(), ImmutableList.copyOf(entry.getValue()));
+        }
+        return output;
+    }
+
+    private static <T> ImmutableList<T> getOrEmpty(Int2ObjectOpenHashMap<ImmutableList<T>> map, int key) {
+        if (map == null) {
+            return ImmutableList.of();
+        }
+
+        ImmutableList<T> result = map.get(key);
+        return result == null ? ImmutableList.of() : result;
     }
 }
