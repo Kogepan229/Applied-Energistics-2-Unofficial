@@ -10,16 +10,10 @@
 
 package appeng.container.implementations;
 
-import static appeng.util.IterationCounter.fetchNewId;
-import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
-
 import java.io.IOException;
-import java.nio.BufferOverflowException;
 import java.util.ArrayList;
-import java.util.HashSet;
-import java.util.IdentityHashMap;
+import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import javax.annotation.Nonnull;
@@ -35,7 +29,6 @@ import net.minecraftforge.common.util.ForgeDirection;
 import org.jetbrains.annotations.Nullable;
 
 import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableSet;
 import com.gtnewhorizon.gtnhlib.item.ItemStackNBT;
 
 import appeng.api.AEApi;
@@ -57,19 +50,18 @@ import appeng.api.networking.IGridNode;
 import appeng.api.networking.crafting.ICraftingCPU;
 import appeng.api.networking.crafting.ICraftingGrid;
 import appeng.api.networking.energy.IEnergyGrid;
-import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.security.PlayerSource;
-import appeng.api.networking.storage.IBaseMonitor;
-import appeng.api.storage.IMEMonitor;
-import appeng.api.storage.IMEMonitorHandlerReceiver;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.ITerminalHost;
 import appeng.api.storage.ITerminalPins;
 import appeng.api.storage.ITerminalTypeFilterProvider;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.AEStackTypeRegistry;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
-import appeng.api.storage.data.IItemList;
+import appeng.api.storage.data.TerminalInventoryEntry;
 import appeng.api.util.IConfigManager;
 import appeng.api.util.IConfigurableObject;
 import appeng.container.AEBaseContainer;
@@ -82,8 +74,8 @@ import appeng.container.sync.StreamCodecs;
 import appeng.container.sync.SyncRegistrar;
 import appeng.core.AELog;
 import appeng.core.sync.network.NetworkHandler;
-import appeng.core.sync.packets.PacketMEInventoryUpdate;
 import appeng.core.sync.packets.PacketMonitorableTypeFilter;
+import appeng.core.sync.packets.PacketTerminalInventoryUpdate;
 import appeng.core.sync.packets.PacketValueConfig;
 import appeng.helpers.IPinsHandler;
 import appeng.helpers.MonitorableAction;
@@ -98,17 +90,20 @@ import appeng.util.InventoryAdaptor;
 import appeng.util.Platform;
 import appeng.util.inv.AdaptorPlayerHand;
 import appeng.util.item.AEItemStack;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.ObjectLongPair;
 import it.unimi.dsi.fastutil.objects.Reference2BooleanMap;
 import it.unimi.dsi.fastutil.objects.Reference2BooleanMap.Entry;
 
 public class ContainerMEMonitorable extends AEBaseContainer
-        implements IConfigManagerHost, IConfigurableObject, IMEMonitorHandlerReceiver<IAEStack<?>>, IPinsHandler {
+        implements IConfigManagerHost, IConfigurableObject, IPinsHandler {
 
     private final SlotRestrictedInput[] cellView = new SlotRestrictedInput[5];
 
-    private final Map<IAEStackType<?>, IMEMonitor<?>> monitors = new IdentityHashMap<>();
-    private final Map<IAEStackType<?>, Set<IAEStack<?>>> updateQueue = new IdentityHashMap<>();
+    private final IncrementalUpdateHelper updateHelper = new IncrementalUpdateHelper();
+    private final MEStorage inventory;
+    private KeyCounter previousAvailableStacks = new KeyCounter();
+    private Set<AEKey> previousCraftables = Collections.emptySet();
 
     private final IConfigManager clientCM;
     private final ITerminalHost host;
@@ -126,8 +121,6 @@ public class ContainerMEMonitorable extends AEBaseContainer
     private IConfigManager serverCM;
     private IGridNode networkNode;
 
-    private boolean needListUpdate = false;
-
     public final ActionHandler<Integer> toggleViewCellAction;
 
     public ContainerMEMonitorable(final InventoryPlayer ip, final ITerminalHost monitorable) {
@@ -139,6 +132,7 @@ public class ContainerMEMonitorable extends AEBaseContainer
         super(ip, monitorable);
 
         this.host = monitorable;
+        this.inventory = monitorable.getInventory();
         this.clientCM = new ConfigManager(this);
 
         this.clientCM.registerSetting(Settings.SORT_BY, SortOrder.NAME);
@@ -151,15 +145,6 @@ public class ContainerMEMonitorable extends AEBaseContainer
             }
 
             this.serverCM = monitorable.getConfigManager();
-
-            for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-                IMEMonitor<?> monitor = monitorable.getMEMonitor(type);
-                if (monitor != null) {
-                    monitor.addListener(this, null);
-                    this.monitors.put(type, monitor);
-                    this.updateQueue.put(type, new HashSet<>());
-                }
-            }
 
             if (monitorable instanceof IGridHost igh) {
                 this.networkNode = igh.getGridNode(ForgeDirection.UNKNOWN);
@@ -210,16 +195,8 @@ public class ContainerMEMonitorable extends AEBaseContainer
     }
 
     @Override
-    @SuppressWarnings({ "unchecked", "rawtypes" })
     public void detectAndSendChanges() {
         if (Platform.isServer()) {
-            for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-                if (this.monitors.get(type) != this.host.getMEMonitor(type)) {
-                    this.setValidContainer(false);
-                    return;
-                }
-            }
-
             for (final Settings set : this.serverCM.getSettings()) {
                 final Enum<?> sideLocal = this.serverCM.getSetting(set);
                 final Enum<?> sideRemote = this.clientCM.getSetting(set);
@@ -242,46 +219,7 @@ public class ContainerMEMonitorable extends AEBaseContainer
                 updatePins(false);
             }
 
-            if (this.needListUpdate) {
-                this.needListUpdate = false;
-
-                for (final Object c : this.crafters) {
-                    if (c instanceof EntityPlayerMP player) {
-                        this.queueInventory(player);
-                    }
-                }
-            } else {
-                try {
-                    final PacketMEInventoryUpdate piu = new PacketMEInventoryUpdate();
-
-                    for (var entry : this.updateQueue.entrySet()) {
-                        IItemList list = this.monitors.get(entry.getKey()).getStorageList();
-                        for (IAEStack<?> aes : entry.getValue()) {
-                            final IAEStack<?> send = list.findPrecise(aes);
-                            if (send == null) {
-                                aes.setStackSize(0);
-                                piu.appendItem(aes);
-                            } else {
-                                piu.appendItem(send);
-                            }
-                        }
-                    }
-
-                    if (!piu.isEmpty()) {
-                        for (var list : this.updateQueue.values()) {
-                            list.clear();
-                        }
-
-                        for (final Object c : this.crafters) {
-                            if (c instanceof EntityPlayer) {
-                                NetworkHandler.instance.sendTo(piu, (EntityPlayerMP) c);
-                            }
-                        }
-                    }
-                } catch (final IOException e) {
-                    AELog.debug(e);
-                }
-            }
+            this.sendInventoryUpdates();
 
             this.updatePowerStatus();
 
@@ -341,79 +279,169 @@ public class ContainerMEMonitorable extends AEBaseContainer
                 }
             }
 
-            this.queueInventory(player);
+            this.sendFullInventory(player);
         }
     }
 
-    private void queueInventory(final EntityPlayerMP player) {
+    private void sendInventoryUpdates() {
         try {
-            PacketMEInventoryUpdate piu = new PacketMEInventoryUpdate();
+            KeyCounter availableStacks = new KeyCounter();
+            this.inventory.getAvailableStacks(availableStacks);
+            availableStacks.removeZeros();
 
-            for (var monitor : this.monitors.values()) {
-                piu = queueInventoryList(piu, monitor.getStorageList(), player);
+            Set<AEKey> craftables = this.getCraftables();
+
+            boolean fullUpdate = this.updateHelper.isFullUpdate();
+            if (!fullUpdate) {
+                this.queueCounterChanges(availableStacks, this.previousAvailableStacks);
+                this.queueCounterChanges(this.previousAvailableStacks, availableStacks);
+                this.queueSetChanges(craftables, this.previousCraftables);
+                this.queueSetChanges(this.previousCraftables, craftables);
             }
 
-            NetworkHandler.instance.sendTo(piu, player);
-        } catch (final IOException e) {
+            if (fullUpdate || this.updateHelper.hasChanges()) {
+                List<TerminalInventoryEntry> entries = this
+                        .createTerminalEntries(fullUpdate, availableStacks, craftables);
+                if (!entries.isEmpty() || fullUpdate) {
+                    this.sendTerminalEntriesToAll(fullUpdate, entries);
+                }
+                this.updateHelper.commitChanges();
+            }
+
+            this.previousAvailableStacks = availableStacks;
+            this.previousCraftables = craftables;
+        } catch (final Exception e) {
+            AELog.debug(e);
+            this.updateHelper.reset();
+        }
+    }
+
+    private void sendFullInventory(final EntityPlayerMP player) {
+        try {
+            KeyCounter availableStacks = new KeyCounter();
+            this.inventory.getAvailableStacks(availableStacks);
+            availableStacks.removeZeros();
+
+            Set<AEKey> craftables = this.getCraftables();
+            List<TerminalInventoryEntry> entries = this.createTerminalEntries(true, availableStacks, craftables);
+            this.sendTerminalEntries(player, true, entries);
+        } catch (final Exception e) {
             AELog.debug(e);
         }
     }
 
-    @SuppressWarnings({ "rawtypes" })
-    private PacketMEInventoryUpdate queueInventoryList(PacketMEInventoryUpdate piu, IItemList monitorCache,
-            EntityPlayerMP player) {
-        try {
-            for (final IAEStack<?> send : (IItemList<?>) monitorCache) {
-                try {
-                    piu.appendItem(send);
-                } catch (final BufferOverflowException boe) {
-                    NetworkHandler.instance.sendTo(piu, player);
+    private void queueCounterChanges(KeyCounter left, KeyCounter right) {
+        for (Object2LongMap.Entry<AEKey> entry : left) {
+            AEKey key = entry.getKey();
+            if (this.isKeyVisible(key) && entry.getLongValue() != right.get(key)) {
+                this.updateHelper.addChange(key);
+            }
+        }
+    }
 
-                    piu = new PacketMEInventoryUpdate();
-                    piu.appendItem(send);
+    private void queueSetChanges(Set<AEKey> left, Set<AEKey> right) {
+        for (AEKey key : left) {
+            if (this.isKeyVisible(key) && !right.contains(key)) {
+                this.updateHelper.addChange(key);
+            }
+        }
+    }
+
+    private List<TerminalInventoryEntry> createTerminalEntries(boolean fullUpdate, KeyCounter availableStacks,
+            Set<AEKey> craftables) {
+        List<TerminalInventoryEntry> entries = new ArrayList<>();
+
+        if (fullUpdate) {
+            for (Object2LongMap.Entry<AEKey> entry : availableStacks) {
+                AEKey key = entry.getKey();
+                if (this.isKeyVisible(key)) {
+                    entries.add(this.createTerminalEntry(key, availableStacks, craftables, true));
                 }
             }
-        } catch (Exception ignored) {}
+            for (AEKey key : craftables) {
+                if (this.isKeyVisible(key) && availableStacks.get(key) <= 0) {
+                    entries.add(this.createTerminalEntry(key, availableStacks, craftables, true));
+                }
+            }
+        } else {
+            for (AEKey key : this.updateHelper) {
+                if (this.isKeyVisible(key)) {
+                    entries.add(this.createTerminalEntry(key, availableStacks, craftables, false));
+                }
+            }
+        }
 
-        return piu;
+        return entries;
+    }
+
+    private TerminalInventoryEntry createTerminalEntry(AEKey key, KeyCounter availableStacks, Set<AEKey> craftables,
+            boolean forceKey) {
+        long storedAmount = availableStacks.get(key);
+        boolean craftable = craftables.contains(key);
+        Long existingSerial = this.updateHelper.getSerial(key);
+        long serial = existingSerial == null ? this.updateHelper.getOrAssignSerial(key) : existingSerial;
+        AEKey sentKey = forceKey || existingSerial == null ? key : null;
+        if (storedAmount <= 0 && !craftable) {
+            this.updateHelper.removeSerial(serial);
+        }
+        return new TerminalInventoryEntry(serial, sentKey, Math.max(0, storedAmount), craftable);
+    }
+
+    private void sendTerminalEntriesToAll(boolean fullUpdate, List<TerminalInventoryEntry> entries) {
+        for (final Object c : this.crafters) {
+            if (c instanceof EntityPlayerMP player) {
+                this.sendTerminalEntries(player, fullUpdate, entries);
+            }
+        }
+    }
+
+    private void sendTerminalEntries(EntityPlayerMP player, boolean fullUpdate, List<TerminalInventoryEntry> entries) {
+        final int maxEntriesPerPacket = 2048;
+        for (int start = 0; start < entries.size() || start == 0; start += maxEntriesPerPacket) {
+            int end = Math.min(start + maxEntriesPerPacket, entries.size());
+            if (start >= end && !fullUpdate) {
+                break;
+            }
+            try {
+                NetworkHandler.instance.sendTo(
+                        new PacketTerminalInventoryUpdate(
+                                this.windowId,
+                                fullUpdate && start == 0,
+                                entries.subList(start, end)),
+                        player);
+            } catch (final IOException e) {
+                AELog.debug(e);
+            }
+        }
+    }
+
+    private Set<AEKey> getCraftables() {
+        IGrid grid = this.networkNode == null ? null : this.networkNode.getGrid();
+        if (grid == null) {
+            return Collections.emptySet();
+        }
+
+        ICraftingGrid craftingGrid = grid.getCache(ICraftingGrid.class);
+        return craftingGrid.getCraftables(this::isKeyVisible);
+    }
+
+    private boolean isKeyVisible(AEKey key) {
+        if (this.typeFilters == null) {
+            return true;
+        }
+
+        IAEStack<?> stack = key.toAEStack();
+        return this.typeFilters.getBoolean(stack.getStackType());
     }
 
     @Override
     public void removeCraftingFromCrafters(final ICrafting c) {
         super.removeCraftingFromCrafters(c);
-
-        if (this.crafters.isEmpty()) {
-            for (IMEMonitor<?> monitor : this.monitors.values()) {
-                monitor.removeListener(this);
-            }
-        }
     }
 
     @Override
     public void onContainerClosed(final EntityPlayer player) {
         super.onContainerClosed(player);
-
-        for (IMEMonitor<?> monitor : this.monitors.values()) {
-            monitor.removeListener(this);
-        }
-    }
-
-    @Override
-    public boolean isValid(final Object verificationToken) {
-        return true;
-    }
-
-    @Override
-    public void postChange(IBaseMonitor<IAEStack<?>> monitor, Iterable<IAEStack<?>> change,
-            BaseActionSource actionSource) {
-        for (final IAEStack<?> aes : change) {
-            this.updateQueue.get(aes.getStackType()).add(aes);
-        }
-    }
-
-    @Override
-    public void onListUpdate() {
-        this.needListUpdate = true;
     }
 
     @Override
@@ -468,6 +496,9 @@ public class ContainerMEMonitorable extends AEBaseContainer
             }
 
             provider.saveTypeFilter();
+            this.updateHelper.reset();
+            this.previousAvailableStacks = new KeyCounter();
+            this.previousCraftables = Collections.emptySet();
         }
     }
 
@@ -491,8 +522,8 @@ public class ContainerMEMonitorable extends AEBaseContainer
         return false;
     }
 
-    public IMEMonitor<IAEItemStack> getItemMonitor() {
-        return getMonitor(ITEM_STACK_TYPE);
+    public MEStorage getStorageInventory() {
+        return this.inventory;
     }
 
     private int lastUpdate = 20;
@@ -531,30 +562,45 @@ public class ContainerMEMonitorable extends AEBaseContainer
     }
 
     @Override
-    public void setPin(IAEStack<?> is, int idx) {
+    public void setPin(AEKey key, int idx) {
         if (pinsHandler == null || !(host instanceof ITerminalPins itp)) return;
 
-        if (is == null) {
-            final ICraftingGrid cc = itp.getGrid().getCache(ICraftingGrid.class);
-            final ImmutableSet<ICraftingCPU> cpuSet = cc.getCpus();
-            for (ICraftingCPU cpu : cpuSet) {
-                IAEStack<?> output = cpu.getFinalMultiOutput();
-                if (cpu.getCraftingAllowMode() != CraftingAllow.ONLY_NONPLAYER && output != null
-                        && output.isSameType(getPin(idx))) {
-                    if (!cpu.isBusy()) {
-                        cpu.resetFinalOutput();
-                    } else {
-                        return;
-                    }
+        if (key == null) {
+            AEKey unpinnedKey = pinsHandler.getPin(idx);
+            if (unpinnedKey != null) {
+                final ICraftingGrid cc = itp.getGrid().getCache(ICraftingGrid.class);
+                if (!resetFinalOutputForUnpinnedKey(cc.getCpus(), unpinnedKey)) {
+                    return;
                 }
             }
         }
-        pinsHandler.setPin(idx, is);
+        pinsHandler.setPin(idx, key);
         updatePins(true);
     }
 
+    static boolean resetFinalOutputForUnpinnedKey(Iterable<? extends ICraftingCPU> cpus, AEKey unpinnedKey) {
+        for (ICraftingCPU cpu : cpus) {
+            IAEStack<?> output = cpu.getFinalMultiOutput();
+            if (cpu.getCraftingAllowMode() == CraftingAllow.ONLY_NONPLAYER || output == null) {
+                continue;
+            }
+
+            if (!unpinnedKey.equals(output.getKey())) {
+                continue;
+            }
+
+            if (cpu.isBusy()) {
+                return false;
+            }
+
+            cpu.resetFinalOutput();
+        }
+
+        return true;
+    }
+
     @Override
-    public IAEStack<?> getPin(int idx) {
+    public AEKey getPin(int idx) {
         if (pinsHandler == null) return null;
         return pinsHandler.getPin(idx);
     }
@@ -578,27 +624,119 @@ public class ContainerMEMonitorable extends AEBaseContainer
         return pinsHandler;
     }
 
-    @SuppressWarnings("unchecked")
     @Nullable
-    private <T extends IAEStack<T>> IMEMonitor<T> getMonitor(IAEStackType<T> type) {
-        return (IMEMonitor<T>) this.monitors.get(type);
+    private AEKey getVisibleKey(IAEStack<?> stack) {
+        AEKey key = stack.getKey();
+        if (!this.isKeyVisible(key)) {
+            return null;
+        }
+        return key;
     }
 
     @Nullable
-    private <T extends IAEStack<T>> IMEMonitor<T> getMonitorWithFilter(IAEStackType<T> type) {
-        if (this.typeFilters == null) return this.getMonitor(type);
-        if (this.typeFilters.getBoolean(type)) {
-            return this.getMonitor(type);
+    private IAEStack<?> getAvailableStack(IAEStack<?> stack) {
+        AEKey key = this.getVisibleKey(stack);
+        if (key == null) {
+            return null;
         }
-        return null;
+
+        KeyCounter available = new KeyCounter();
+        this.host.getInventory().getAvailableStacks(available);
+        long amount = available.get(key);
+        return amount <= 0 ? null : key.toAEStack(amount);
+    }
+
+    private long insertStack(IAEStack<?> stack, Actionable mode) {
+        AEKey key = this.getVisibleKey(stack);
+        if (key == null) {
+            return 0;
+        }
+        return this.host.getInventory().insert(key, stack.getStackSize(), mode, this.getActionSource());
+    }
+
+    private long extractStack(IAEStack<?> stack, Actionable mode) {
+        AEKey key = this.getVisibleKey(stack);
+        if (key == null) {
+            return 0;
+        }
+        return this.host.getInventory().extract(key, stack.getStackSize(), mode, this.getActionSource());
+    }
+
+    @Nullable
+    private IAEStack<?> insertStackReturningLeftover(IAEStack<?> stack, Actionable mode) {
+        AEKey key = this.getVisibleKey(stack);
+        if (key == null) {
+            return stack;
+        }
+        long inserted = this.host.getInventory().insert(key, stack.getStackSize(), mode, this.getActionSource());
+        return inserted >= stack.getStackSize() ? null : key.toAEStack(stack.getStackSize() - inserted);
+    }
+
+    @Nullable
+    private IAEStack<?> extractStackReturning(IAEStack<?> stack, Actionable mode) {
+        AEKey key = this.getVisibleKey(stack);
+        if (key == null) {
+            return null;
+        }
+        long extracted = this.host.getInventory().extract(key, stack.getStackSize(), mode, this.getActionSource());
+        return extracted <= 0 ? null : key.toAEStack(extracted);
+    }
+
+    @Nullable
+    private IAEStack<?> insertStackPowered(IAEStack<?> stack) {
+        return this.insertStackPowered(stack, Actionable.MODULATE);
+    }
+
+    @Nullable
+    private IAEStack<?> insertStackPowered(IAEStack<?> stack, Actionable mode) {
+        if (this.getPowerSource() == null) {
+            return stack;
+        }
+        AEKey key = this.getVisibleKey(stack);
+        if (key == null) {
+            return stack;
+        }
+
+        long inserted = Platform.poweredInsert(
+                this.getPowerSource(),
+                this.host.getInventory(),
+                key,
+                stack.getStackSize(),
+                this.getActionSource(),
+                mode);
+        return inserted >= stack.getStackSize() ? null : key.toAEStack(stack.getStackSize() - inserted);
+    }
+
+    @Nullable
+    private IAEStack<?> extractStackPowered(IAEStack<?> stack) {
+        return this.extractStackPowered(stack, Actionable.MODULATE);
+    }
+
+    @Nullable
+    private IAEStack<?> extractStackPowered(IAEStack<?> stack, Actionable mode) {
+        if (this.getPowerSource() == null) {
+            return null;
+        }
+        AEKey key = this.getVisibleKey(stack);
+        if (key == null) {
+            return null;
+        }
+
+        long extracted = Platform.poweredExtraction(
+                this.getPowerSource(),
+                this.host.getInventory(),
+                key,
+                stack.getStackSize(),
+                this.getActionSource(),
+                mode);
+        return extracted <= 0 ? null : key.toAEStack(extracted);
     }
 
     @SuppressWarnings({ "unchecked", "rawtypes" })
     public void doMonitorableAction(MonitorableAction action, int custom, final EntityPlayerMP player) {
-        IMEMonitor<IAEItemStack> itemMonitor = getMonitorWithFilter(ITEM_STACK_TYPE);
         IAEItemStack slotItem = null;
-        if (itemMonitor != null && this.getTargetStack() instanceof IAEItemStack ais) {
-            slotItem = itemMonitor.getAvailableItem(ais, fetchNewId());
+        if (this.getTargetStack() instanceof IAEItemStack ais) {
+            slotItem = this.getAvailableStack(ais) instanceof IAEItemStack available ? available : null;
         }
 
         final ItemStack tempHand = player.inventory.getItemStack();
@@ -606,14 +744,12 @@ public class ContainerMEMonitorable extends AEBaseContainer
             if (this.getPowerSource() == null) return;
             final IAEStack<?> tempAes = ItemMEStackPacket.toAEStack(tempHand);
             if (tempAes == null) return;
-            final IMEMonitor tempMonitor = getMonitorWithFilter(tempAes.getStackType());
-            if (tempMonitor == null) return;
+            if (this.getVisibleKey(tempAes) == null) return;
 
             player.inventory.setItemStack(null);
             this.updateHeld(player);
 
-            final IAEStack<?> res = Platform
-                    .poweredInsert(this.getPowerSource(), tempMonitor, tempAes, this.getActionSource());
+            final IAEStack<?> res = this.insertStackPowered(tempAes);
 
             if (res != null) Platform.handleLeftover(player, res);
 
@@ -625,13 +761,14 @@ public class ContainerMEMonitorable extends AEBaseContainer
             case SET_PIN -> {
                 IAEStack<?> targetStack = getTargetStack();
                 if (targetStack == null) return;
-                this.setPin(targetStack, custom);
+                AEKey key = targetStack.getKey();
+                this.setPin(key, custom);
             }
             case UNSET_PIN -> {
                 this.setPin(null, custom);
             }
             case SHIFT_CLICK -> { // shift left click
-                if (this.getPowerSource() == null || itemMonitor == null || slotItem == null) {
+                if (this.getPowerSource() == null || slotItem == null) {
                     return;
                 }
 
@@ -647,13 +784,13 @@ public class ContainerMEMonitorable extends AEBaseContainer
                     ais.setStackSize(ais.getStackSize() - myItem.stackSize);
                 }
 
-                ais = Platform.poweredExtraction(this.getPowerSource(), itemMonitor, ais, this.getActionSource());
+                ais = (IAEItemStack) this.extractStackPowered(ais);
                 if (ais != null) {
                     adaptor.addItems(ais.getItemStack());
                 }
             }
             case PICKUP_SINGLE, ROLL_UP -> { // shift right click, roll up
-                if (this.getPowerSource() == null || itemMonitor == null || slotItem == null) {
+                if (this.getPowerSource() == null || slotItem == null) {
                     return;
                 }
 
@@ -666,20 +803,20 @@ public class ContainerMEMonitorable extends AEBaseContainer
 
                 IAEItemStack ais = slotItem.copy();
                 ais.setStackSize(1);
-                ais = Platform.poweredExtraction(this.getPowerSource(), itemMonitor, ais, this.getActionSource());
+                ais = (IAEItemStack) this.extractStackPowered(ais);
                 if (ais != null) {
                     final InventoryAdaptor ia = new AdaptorPlayerHand(player);
 
                     final ItemStack fail = ia.addItems(ais.getItemStack());
                     if (fail != null) {
-                        itemMonitor.injectItems(ais, Actionable.MODULATE, this.getActionSource());
+                        this.insertStack(ais, Actionable.MODULATE);
                     }
 
                     this.updateHeld(player);
                 }
             }
             case PICKUP_OR_SET_DOWN -> { // left click
-                if (this.getPowerSource() == null || itemMonitor == null) {
+                if (this.getPowerSource() == null) {
                     return;
                 }
 
@@ -688,10 +825,10 @@ public class ContainerMEMonitorable extends AEBaseContainer
                     if (slotItem == null) return;
 
                     IAEItemStack ais = slotItem.copy();
-                    this.pickupStoredItems(ais, player, itemMonitor);
+                    this.pickupStoredItems(ais, player);
                 } else {
                     IAEItemStack ais = AEApi.instance().storage().createItemStack(hand);
-                    ais = Platform.poweredInsert(this.getPowerSource(), itemMonitor, ais, this.getActionSource());
+                    ais = (IAEItemStack) this.insertStackPowered(ais);
                     if (ais != null) {
                         player.inventory.setItemStack(ais.getItemStack());
                     } else {
@@ -701,7 +838,7 @@ public class ContainerMEMonitorable extends AEBaseContainer
                 }
             }
             case SPLIT_OR_PLACE_SINGLE -> { // right click
-                if (this.getPowerSource() == null || itemMonitor == null) {
+                if (this.getPowerSource() == null) {
                     return;
                 }
 
@@ -710,11 +847,11 @@ public class ContainerMEMonitorable extends AEBaseContainer
                     if (slotItem == null) return;
 
                     IAEItemStack ais = slotItem.copy();
-                    this.splitStoredItems(ais, player, itemMonitor);
+                    this.splitStoredItems(ais, player);
                 } else {
                     IAEItemStack ais = AEApi.instance().storage().createItemStack(player.inventory.getItemStack());
                     ais.setStackSize(1);
-                    ais = Platform.poweredInsert(this.getPowerSource(), itemMonitor, ais, this.getActionSource());
+                    ais = (IAEItemStack) this.insertStackPowered(ais);
                     if (ais == null) {
                         final ItemStack is = player.inventory.getItemStack();
                         is.stackSize--;
@@ -727,14 +864,14 @@ public class ContainerMEMonitorable extends AEBaseContainer
             }
             case ROLL_DOWN -> {
                 final ItemStack hand = player.inventory.getItemStack();
-                if (this.getPowerSource() == null || itemMonitor == null || hand == null) {
+                if (this.getPowerSource() == null || hand == null) {
                     return;
                 }
 
                 IAEItemStack ais = AEItemStack.create(hand);
                 ais.setStackSize(1);
 
-                ais = Platform.poweredInsert(this.getPowerSource(), itemMonitor, ais, this.getActionSource());
+                ais = (IAEItemStack) this.insertStackPowered(ais);
                 if (ais == null) {
                     hand.stackSize--;
                     if (hand.stackSize <= 0) {
@@ -751,7 +888,10 @@ public class ContainerMEMonitorable extends AEBaseContainer
                 while (true) {
                     IAEItemStack ais = slotItem.copy();
                     ais.setStackSize(maxSize);
-                    ais = itemMonitor.extractItems(ais, Actionable.SIMULATE, this.getActionSource());
+                    ais = (IAEItemStack) this.getAvailableStack(ais);
+                    if (ais != null && ais.getStackSize() > maxSize) {
+                        ais.setStackSize(maxSize);
+                    }
 
                     if (ais == null || ais.getStackSize() <= 0) break;
 
@@ -763,7 +903,7 @@ public class ContainerMEMonitorable extends AEBaseContainer
                         ais.setStackSize(ais.getStackSize() - myItem.stackSize);
                     }
 
-                    ais = Platform.poweredExtraction(this.getPowerSource(), itemMonitor, ais, this.getActionSource());
+                    ais = (IAEItemStack) this.extractStackPowered(ais);
                     if (ais == null || ais.getStackSize() <= 0) break;
                     adaptor.addItems(ais.getItemStack());
                 }
@@ -783,20 +923,16 @@ public class ContainerMEMonitorable extends AEBaseContainer
                 final IAEStackType type = getStackTypeForContainer(hand);
                 if (type == null) return;
 
-                final IMEMonitor monitor = this.getMonitorWithFilter(type);
-                if (monitor == null) return;
-
                 if (hand.stackSize == 1) {
-                    extractFromSingleFluidContainer(player, hand, type, monitor);
+                    extractFromSingleFluidContainer(player, hand, type);
                 } else {
                     IAEStack<?> stack = type.getStackFromContainerItem(hand);
                     if (stack == null) return;
 
-                    IAEStack<?> leftover = monitor.injectItems(stack, Actionable.SIMULATE, this.getActionSource());
-                    if (leftover != null && leftover.getStackSize() == stack.getStackSize()) return;
+                    long inserted = this.insertStack(stack, Actionable.SIMULATE);
+                    if (inserted <= 0) return;
 
-                    long amountToInject = leftover == null ? stack.getStackSize()
-                            : stack.getStackSize() - leftover.getStackSize();
+                    long amountToInject = inserted;
 
                     ObjectLongPair<ItemStack> simulated = type.drainStackFromContainer(
                             Platform.copyStackWithSizeOne(hand),
@@ -805,10 +941,10 @@ public class ContainerMEMonitorable extends AEBaseContainer
 
                     ItemStack result = simulated.left();
 
-                    final IAEStack<?> modulateLeftover = monitor.injectItems(
-                            stack.setStackSize(simulated.rightLong()),
-                            Actionable.MODULATE,
-                            this.getActionSource());
+                    long modulateInserted = this
+                            .insertStack(stack.setStackSize(simulated.rightLong()), Actionable.MODULATE);
+                    final IAEStack<?> modulateLeftover = modulateInserted >= simulated.rightLong() ? null
+                            : stack.copy().setStackSize(simulated.rightLong() - modulateInserted);
 
                     if (modulateLeftover != null) {
                         if (modulateLeftover.getStackSize() == simulated.rightLong()) return;
@@ -833,11 +969,8 @@ public class ContainerMEMonitorable extends AEBaseContainer
                 final IAEStackType type = getStackTypeForContainer(hand);
                 if (type == null) return;
 
-                final IMEMonitor monitor = this.getMonitorWithFilter(type);
-                if (monitor == null) return;
-
                 if (hand.stackSize == 1) {
-                    extractFromSingleFluidContainer(player, hand, type, monitor);
+                    extractFromSingleFluidContainer(player, hand, type);
                 } else {
                     IAEStack<?> toInject = type.getStackFromContainerItem(hand);
                     if (toInject == null) return;
@@ -845,8 +978,7 @@ public class ContainerMEMonitorable extends AEBaseContainer
                     final long amountPerItem = toInject.getStackSize();
                     long toInjectAmount = amountPerItem * hand.stackSize;
                     toInject.setStackSize(toInjectAmount);
-                    IAEStack<?> leftover = monitor.injectItems(toInject, Actionable.SIMULATE, this.getActionSource());
-                    long injected = leftover == null ? toInjectAmount : toInjectAmount - leftover.getStackSize();
+                    long injected = this.insertStack(toInject, Actionable.SIMULATE);
                     if (injected <= 0) return;
 
                     ItemStack cleared = hand.copy();
@@ -858,8 +990,9 @@ public class ContainerMEMonitorable extends AEBaseContainer
                     if (injected == toInjectAmount && hand.stackSize <= cleared.getMaxStackSize()) {
                         toInject.setStackSize(toInjectAmount);
 
-                        IAEStack<?> modulateLeftover = monitor
-                                .injectItems(toInject, Actionable.MODULATE, this.getActionSource());
+                        long modulateInserted = this.insertStack(toInject, Actionable.MODULATE);
+                        IAEStack<?> modulateLeftover = modulateInserted >= toInjectAmount ? null
+                                : toInject.copy().setStackSize(toInjectAmount - modulateInserted);
                         if (modulateLeftover != null) {
                             if (modulateLeftover.getStackSize() == toInjectAmount) return;
 
@@ -883,14 +1016,14 @@ public class ContainerMEMonitorable extends AEBaseContainer
                         int stackSize = hand.stackSize;
                         for (int i = 0; i < stackSize; i++) {
                             toInject.setStackSize(amountPerItem);
-                            leftover = monitor.injectItems(toInject, Actionable.SIMULATE, this.getActionSource());
-                            injected = leftover == null ? amountPerItem : amountPerItem - leftover.getStackSize();
+                            injected = this.insertStack(toInject, Actionable.SIMULATE);
                             if (injected != amountPerItem) break;
                             toInject.setStackSize(amountPerItem);
                             ItemStack result = cleared.copy();
 
-                            final IAEStack<?> modulateLeftover = monitor
-                                    .injectItems(toInject, Actionable.MODULATE, this.getActionSource());
+                            long modulateInserted = this.insertStack(toInject, Actionable.MODULATE);
+                            final IAEStack<?> modulateLeftover = modulateInserted >= amountPerItem ? null
+                                    : toInject.copy().setStackSize(amountPerItem - modulateInserted);
                             if (modulateLeftover != null) {
                                 if (modulateLeftover.getStackSize() == amountPerItem) continue;
 
@@ -919,15 +1052,12 @@ public class ContainerMEMonitorable extends AEBaseContainer
                 IAEStackType type = stackInSlot.getStackType();
                 if (!type.isContainerItemForType(hand)) return;
 
-                IMEMonitor monitor = this.getMonitorWithFilter(type);
-                if (monitor == null) return;
-
-                stackInSlot = monitor.extractItems(stackInSlot, Actionable.SIMULATE, this.getActionSource());
+                stackInSlot = this.getAvailableStack(stackInSlot);
                 if (stackInSlot == null || stackInSlot.getStackSize() <= 0) return;
 
                 if (hand.stackSize == 1) {
                     // Set filled item to player hand
-                    fillSingleFluidContainer(player, hand, stackInSlot, type, monitor);
+                    fillSingleFluidContainer(player, hand, stackInSlot, type);
                 } else {
                     // Insert filled item to player inventory
                     ItemStack itemToFill = hand.copy();
@@ -938,10 +1068,8 @@ public class ContainerMEMonitorable extends AEBaseContainer
                     long filledAmount = filledPair.rightLong();
                     if (filledContainer == null || filledAmount <= 0) return;
 
-                    final IAEStack<?> modulateResult = monitor.extractItems(
-                            stackInSlot.copy().setStackSize(filledAmount),
-                            Actionable.MODULATE,
-                            this.getActionSource());
+                    final IAEStack<?> modulateResult = this
+                            .extractStackReturning(stackInSlot.copy().setStackSize(filledAmount), Actionable.MODULATE);
 
                     if (modulateResult == null) return;
 
@@ -951,10 +1079,9 @@ public class ContainerMEMonitorable extends AEBaseContainer
 
                         final long diff = modulateResult.getStackSize() - filled.rightLong();
                         if (diff != 0) {
-                            final IAEStack<?> injectLeftover = monitor.injectItems(
+                            final IAEStack<?> injectLeftover = this.insertStackReturningLeftover(
                                     modulateResult.copy().setStackSize(diff),
-                                    Actionable.MODULATE,
-                                    this.getActionSource());
+                                    Actionable.MODULATE);
                             if (injectLeftover != null) Platform.handleLeftover(player, injectLeftover);
                         }
 
@@ -975,15 +1102,12 @@ public class ContainerMEMonitorable extends AEBaseContainer
                 IAEStackType type = stackInSlot.getStackType();
                 if (!type.isContainerItemForType(hand)) return;
 
-                IMEMonitor monitor = this.getMonitorWithFilter(type);
-                if (monitor == null) return;
-
-                stackInSlot = monitor.extractItems(stackInSlot, Actionable.SIMULATE, this.getActionSource());
+                stackInSlot = this.getAvailableStack(stackInSlot);
                 if (stackInSlot == null || stackInSlot.getStackSize() <= 0) return;
 
                 // Set filled item to player hand
                 if (hand.stackSize == 1) {
-                    fillSingleFluidContainer(player, hand, stackInSlot, type, monitor);
+                    fillSingleFluidContainer(player, hand, stackInSlot, type);
                 } else {
                     long capacity = type.getContainerItemCapacity(hand, stackInSlot);
                     if (capacity <= 0) return;
@@ -997,10 +1121,9 @@ public class ContainerMEMonitorable extends AEBaseContainer
                     if (fullFilledContainer.getMaxStackSize() >= hand.stackSize
                             && capacity * hand.stackSize <= stackInSlot.getStackSize()) {
                         // Fill all item in player hand
-                        final IAEStack<?> stackToFill = monitor.extractItems(
+                        final IAEStack<?> stackToFill = this.extractStackReturning(
                                 stackInSlot.copy().setStackSize(capacity * hand.stackSize),
-                                Actionable.MODULATE,
-                                this.getActionSource());
+                                Actionable.MODULATE);
                         if (stackToFill == null) return;
 
                         if (stackToFill.getStackSize() == capacity * hand.stackSize) {
@@ -1030,8 +1153,8 @@ public class ContainerMEMonitorable extends AEBaseContainer
                             }
 
                             if (stackToFill.getStackSize() > 0) {
-                                final IAEStack<?> injectLeftover = monitor
-                                        .injectItems(stackToFill, Actionable.MODULATE, this.getActionSource());
+                                final IAEStack<?> injectLeftover = this
+                                        .insertStackReturningLeftover(stackToFill, Actionable.MODULATE);
                                 if (injectLeftover != null) Platform.handleLeftover(player, injectLeftover);
                             }
                         }
@@ -1051,10 +1174,8 @@ public class ContainerMEMonitorable extends AEBaseContainer
                             if (filledContainer == null || filledAmount <= 0) break;
 
                             long amountBeforeExtract = aes.getStackSize();
-                            final IAEStack<?> modulateResult = monitor.extractItems(
-                                    aes.setStackSize(filledAmount),
-                                    Actionable.MODULATE,
-                                    this.getActionSource());
+                            final IAEStack<?> modulateResult = this
+                                    .extractStackReturning(aes.setStackSize(filledAmount), Actionable.MODULATE);
                             aes.setStackSize(amountBeforeExtract - filledAmount);
                             if (modulateResult == null) break;
 
@@ -1065,10 +1186,9 @@ public class ContainerMEMonitorable extends AEBaseContainer
 
                                 final long diff = modulateResult.getStackSize() - filled.rightLong();
                                 if (diff != 0) {
-                                    final IAEStack<?> injectLeftover = monitor.injectItems(
+                                    final IAEStack<?> injectLeftover = this.insertStackReturningLeftover(
                                             modulateResult.copy().setStackSize(diff),
-                                            Actionable.MODULATE,
-                                            this.getActionSource());
+                                            Actionable.MODULATE);
                                     if (injectLeftover != null) Platform.handleLeftover(player, injectLeftover);
                                 }
 
@@ -1106,15 +1226,9 @@ public class ContainerMEMonitorable extends AEBaseContainer
                         if (stack == null) return;
                         stack.setStackSize(stack.getStackSize() * stackSize);
 
-                        IMEMonitor monitor = this.getMonitorWithFilter(type);
-                        if (monitor == null) return;
+                        if (this.getVisibleKey(stack) == null) return;
 
-                        IAEStack<?> result = Platform.poweredInsert(
-                                this.getPowerSource(),
-                                monitor,
-                                stack,
-                                this.getActionSource(),
-                                Actionable.SIMULATE);
+                        IAEStack<?> result = this.insertStackPowered(stack, Actionable.SIMULATE);
 
                         if (result == null) {
                             ItemStack clearedContainer = type.clearFilledContainer(stackInSlot);
@@ -1122,12 +1236,7 @@ public class ContainerMEMonitorable extends AEBaseContainer
 
                             clearedContainer.stackSize = stackSize;
 
-                            IAEStack<?> leftover = Platform.poweredInsert(
-                                    this.getPowerSource(),
-                                    monitor,
-                                    stack,
-                                    this.getActionSource(),
-                                    Actionable.MODULATE);
+                            IAEStack<?> leftover = this.insertStackPowered(stack, Actionable.MODULATE);
 
                             if (leftover != null) {
                                 if (leftover.getStackSize() == stack.getStackSize()) return;
@@ -1143,9 +1252,9 @@ public class ContainerMEMonitorable extends AEBaseContainer
         }
     }
 
-    protected void pickupStoredItems(IAEItemStack ais, EntityPlayerMP player, IMEMonitor<IAEItemStack> itemMonitor) {
+    protected void pickupStoredItems(IAEItemStack ais, EntityPlayerMP player) {
         ais.setStackSize(ais.getItemStack().getMaxStackSize());
-        ais = Platform.poweredExtraction(this.getPowerSource(), itemMonitor, ais, this.getActionSource());
+        ais = (IAEItemStack) this.extractStackPowered(ais);
         if (ais != null) {
             player.inventory.setItemStack(ais.getItemStack());
         } else {
@@ -1154,15 +1263,15 @@ public class ContainerMEMonitorable extends AEBaseContainer
         this.updateHeld(player);
     }
 
-    protected void splitStoredItems(IAEItemStack ais, EntityPlayerMP player, IMEMonitor<IAEItemStack> itemMonitor) {
+    protected void splitStoredItems(IAEItemStack ais, EntityPlayerMP player) {
         final long maxSize = ais.getItemStack().getMaxStackSize();
         ais.setStackSize(maxSize);
-        ais = itemMonitor.extractItems(ais, Actionable.SIMULATE, this.getActionSource());
+        ais = (IAEItemStack) this.getAvailableStack(ais);
 
         if (ais != null) {
             final long stackSize = Math.min(maxSize, ais.getStackSize());
             ais.setStackSize((stackSize + 1) >> 1);
-            ais = Platform.poweredExtraction(this.getPowerSource(), itemMonitor, ais, this.getActionSource());
+            ais = (IAEItemStack) this.extractStackPowered(ais);
         }
 
         if (ais != null) {
@@ -1187,15 +1296,15 @@ public class ContainerMEMonitorable extends AEBaseContainer
 
     @SuppressWarnings({ "unchecked", "rawtypes" })
     private void fillSingleFluidContainer(EntityPlayerMP player, ItemStack hand, IAEStack<?> stack,
-            final IAEStackType type, final IMEMonitor monitor) {
+            final IAEStackType type) {
         ObjectLongPair<ItemStack> filledPair = type.fillContainer(hand.copy(), stack);
 
         ItemStack filledContainer = filledPair.left();
         long filledAmount = filledPair.rightLong();
         if (filledContainer == null || filledAmount <= 0) return;
 
-        IAEStack<?> modulateResult = monitor
-                .extractItems(stack.copy().setStackSize(filledAmount), Actionable.MODULATE, this.getActionSource());
+        IAEStack<?> modulateResult = this
+                .extractStackReturning(stack.copy().setStackSize(filledAmount), Actionable.MODULATE);
         if (modulateResult == null) return;
         if (modulateResult.getStackSize() != filledAmount) {
             ObjectLongPair<ItemStack> filled = type.fillContainer(hand.copy(), modulateResult);
@@ -1203,10 +1312,8 @@ public class ContainerMEMonitorable extends AEBaseContainer
 
             final long diff = modulateResult.getStackSize() - filled.rightLong();
             if (diff != 0) {
-                final IAEStack<?> injectLeftover = monitor.injectItems(
-                        modulateResult.copy().setStackSize(diff),
-                        Actionable.MODULATE,
-                        this.getActionSource());
+                final IAEStack<?> injectLeftover = this
+                        .insertStackReturningLeftover(modulateResult.copy().setStackSize(diff), Actionable.MODULATE);
                 if (injectLeftover != null) Platform.handleLeftover(player, injectLeftover);
             }
 
@@ -1218,23 +1325,23 @@ public class ContainerMEMonitorable extends AEBaseContainer
     }
 
     @SuppressWarnings({ "unchecked", "rawtypes" })
-    private void extractFromSingleFluidContainer(EntityPlayerMP player, ItemStack hand, final IAEStackType type,
-            final IMEMonitor monitor) {
+    private void extractFromSingleFluidContainer(EntityPlayerMP player, ItemStack hand, final IAEStackType type) {
         IAEStack<?> stack = type.getStackFromContainerItem(hand);
         if (stack == null) return;
 
-        IAEStack<?> leftover = monitor.injectItems(stack, Actionable.SIMULATE, this.getActionSource());
-        if (leftover != null && leftover.getStackSize() == stack.getStackSize()) return;
+        long inserted = this.insertStack(stack, Actionable.SIMULATE);
+        if (inserted <= 0) return;
 
-        long amountToInject = leftover == null ? stack.getStackSize() : stack.getStackSize() - leftover.getStackSize();
+        long amountToInject = inserted;
 
         ObjectLongPair<ItemStack> simulated = type
                 .drainStackFromContainer(hand.copy(), stack.setStackSize(amountToInject));
         if (simulated.rightLong() == 0 || simulated.left() == null) return;
         ItemStack result = simulated.left();
 
-        final IAEStack<?> modulateLeftover = monitor
-                .injectItems(stack.setStackSize(simulated.rightLong()), Actionable.MODULATE, this.getActionSource());
+        long modulateInserted = this.insertStack(stack.setStackSize(simulated.rightLong()), Actionable.MODULATE);
+        final IAEStack<?> modulateLeftover = modulateInserted >= simulated.rightLong() ? null
+                : stack.copy().setStackSize(simulated.rightLong() - modulateInserted);
         if (modulateLeftover != null) {
             if (modulateLeftover.getStackSize() == simulated.rightLong()) return;
 
@@ -1280,11 +1387,9 @@ public class ContainerMEMonitorable extends AEBaseContainer
         if (input.getItem() instanceof ItemMEStackPacket) {
             final IAEStack<?> tempAes = ItemMEStackPacket.toAEStack(input);
             if (tempAes == null) return null;
-            final IMEMonitor tempMonitor = getMonitorWithFilter(tempAes.getStackType());
-            if (tempMonitor == null) return input;
+            if (this.getVisibleKey(tempAes) == null) return input;
 
-            final IAEStack<?> res = Platform
-                    .poweredInsert(this.getPowerSource(), tempMonitor, tempAes, this.getActionSource());
+            final IAEStack<?> res = this.insertStackPowered(tempAes);
 
             if (res != null) {
                 final ItemStack stackPacket = AEApi.instance().definitions().items().itemMEStackPacket().maybeStack(1)
@@ -1296,16 +1401,8 @@ public class ContainerMEMonitorable extends AEBaseContainer
             }
         }
 
-        IMEMonitor<IAEItemStack> itemMonitor = this.getMonitorWithFilter(ITEM_STACK_TYPE);
-        if (itemMonitor == null) {
-            return input;
-        }
-
-        final IAEItemStack ais = Platform.poweredInsert(
-                this.getPowerSource(),
-                itemMonitor,
-                AEApi.instance().storage().createItemStack(input),
-                this.getActionSource());
+        final IAEItemStack ais = (IAEItemStack) this
+                .insertStackPowered(AEApi.instance().storage().createItemStack(input));
         if (ais == null) {
             return null;
         }

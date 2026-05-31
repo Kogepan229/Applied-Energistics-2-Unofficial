@@ -32,10 +32,8 @@ import appeng.api.definitions.IDefinitions;
 import appeng.api.definitions.IItemDefinition;
 import appeng.api.definitions.IItems;
 import appeng.api.definitions.IMaterials;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.data.IAEItemStack;
-import appeng.api.storage.data.IItemList;
-import appeng.util.IterationCounter;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.StorageCell;
 
 public final class DisassembleRecipe implements IRecipe {
 
@@ -97,11 +95,11 @@ public final class DisassembleRecipe implements IRecipe {
                 // handle storage cells
                 for (final ItemStack storageCellStack : this.getCellOutput(stackInSlot).asSet()) {
                     // make sure the storage cell stackInSlot empty...
-                    final IMEInventory<IAEItemStack> cellInv = AEApi.instance().registries().cell()
+                    final StorageCell cellInv = AEApi.instance().registries().cell()
                             .getCellInventory(stackInSlot, null, ITEM_STACK_TYPE);
                     if (cellInv != null) {
-                        final IItemList<IAEItemStack> list = cellInv
-                                .getAvailableItems(ITEM_STACK_TYPE.createList(), IterationCounter.fetchNewId());
+                        final KeyCounter list = new KeyCounter();
+                        cellInv.getAvailableStacks(list);
                         if (!list.isEmpty()) {
                             return null;
                         }

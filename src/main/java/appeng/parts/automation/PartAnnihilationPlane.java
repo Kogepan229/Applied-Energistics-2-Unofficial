@@ -41,6 +41,7 @@ import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.networking.ticking.IGridTickable;
 import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
+import appeng.api.stacks.AEKey;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.client.texture.CableBusTextures;
 import appeng.core.settings.TickRates;
@@ -179,8 +180,11 @@ public class PartAnnihilationPlane extends PartBaseAnnihilationPlane
         try {
             final IStorageGrid storage = this.getProxy().getStorage();
             final IEnergyGrid energy = this.getProxy().getEnergy();
-            final IAEItemStack overflow = Platform
-                    .poweredInsert(energy, storage.getItemInventory(), itemToStore, this.mySrc);
+            final AEKey key = itemToStore.getKey();
+            final long inserted = Platform
+                    .poweredInsert(energy, storage.getInventory(), key, itemToStore.getStackSize(), this.mySrc);
+            final IAEItemStack overflow = inserted >= itemToStore.getStackSize() ? null
+                    : (IAEItemStack) key.toAEStack(itemToStore.getStackSize() - inserted);
 
             this.isAccepting = overflow == null;
 
@@ -383,9 +387,11 @@ public class PartAnnihilationPlane extends PartBaseAnnihilationPlane
 
             for (final ItemStack itemStack : itemStacks) {
                 final IAEItemStack itemToTest = AEItemStack.create(itemStack);
-                final IAEItemStack overflow = storage.getItemInventory()
-                        .injectItems(itemToTest, Actionable.SIMULATE, this.mySrc);
-                if (overflow == null || itemToTest.getStackSize() > overflow.getStackSize()) {
+                final AEKey key = itemToTest.getKey();
+                final long inserted = key == null ? 0
+                        : storage.getInventory()
+                                .insert(key, itemToTest.getStackSize(), Actionable.SIMULATE, this.mySrc);
+                if (inserted > 0) {
                     canStore = true;
                 }
             }

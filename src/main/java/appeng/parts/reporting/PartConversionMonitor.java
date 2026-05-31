@@ -19,7 +19,9 @@ import net.minecraft.util.Vec3;
 import appeng.api.config.Actionable;
 import appeng.api.networking.energy.IEnergySource;
 import appeng.api.networking.security.PlayerSource;
-import appeng.api.storage.IMEMonitor;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.AEStackTypeRegistry;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
@@ -104,28 +106,40 @@ public class PartConversionMonitor extends AbstractPartMonitor {
                 }
 
                 final IEnergySource energy = this.getProxy().getEnergy();
-                final IMEMonitor<IAEItemStack> cell = this.getProxy().getStorage().getItemInventory();
+                final MEStorage storage = this.getProxy().getStorage().getInventory();
                 final IAEItemStack input = AEItemStack.create(item);
+                final AEItemKey inputKey = AEItemKey.of(item);
+                if (input == null || inputKey == null) {
+                    return;
+                }
 
                 if (injectFromInventory) { // From player inventory
                     for (int x = 0; x < player.inventory.getSizeInventory(); x++) {
                         final ItemStack targetStack = player.inventory.getStackInSlot(x);
                         if (input.equals(targetStack)) {
-                            final IAEItemStack insertItem = input.copy();
-                            insertItem.setStackSize(targetStack.stackSize);
-                            final IAEItemStack failedToInsert = Platform
-                                    .poweredInsert(energy, cell, insertItem, new PlayerSource(player, this));
+                            final long inserted = Platform.poweredInsert(
+                                    energy,
+                                    storage,
+                                    inputKey,
+                                    targetStack.stackSize,
+                                    new PlayerSource(player, this));
                             player.inventory.setInventorySlotContents(
                                     x,
-                                    failedToInsert == null ? null : failedToInsert.getItemStack());
+                                    inserted >= targetStack.stackSize ? null
+                                            : inputKey.toStack(targetStack.stackSize - inserted));
                         }
                     }
                 } else { // From player hand
-                    final IAEItemStack failedToInsert = Platform
-                            .poweredInsert(energy, cell, input, new PlayerSource(player, this));
+                    final long inserted = Platform.poweredInsert(
+                            energy,
+                            storage,
+                            inputKey,
+                            input.getStackSize(),
+                            new PlayerSource(player, this));
                     player.inventory.setInventorySlotContents(
                             player.inventory.currentItem,
-                            failedToInsert == null ? null : failedToInsert.getItemStack());
+                            inserted >= input.getStackSize() ? null
+                                    : inputKey.toStack(input.getStackSize() - inserted));
                 }
             } catch (final GridAccessException e) {
                 AELog.debug(e);
@@ -141,15 +155,18 @@ public class PartConversionMonitor extends AbstractPartMonitor {
                 }
 
                 final IEnergySource energy = this.getProxy().getEnergy();
-                final IMEMonitor<IAEItemStack> cell = this.getProxy().getStorage().getItemInventory();
+                final MEStorage storage = this.getProxy().getStorage().getInventory();
 
                 final ItemStack is = input.getItemStack();
-                input.setStackSize(is.getMaxStackSize());
+                final AEKey key = input.getKey();
 
-                final IAEItemStack retrieved = Platform
-                        .poweredExtraction(energy, cell, input, new PlayerSource(player, this));
-                if (retrieved != null) {
-                    ItemStack newItems = retrieved.getItemStack();
+                final long retrieved = Platform
+                        .poweredExtraction(energy, storage, key, is.getMaxStackSize(), new PlayerSource(player, this));
+                if (retrieved > 0) {
+                    ItemStack newItems = key.wrapForDisplayOrFilter(retrieved);
+                    if (newItems == null) {
+                        return;
+                    }
                     Platform.addToPlayerInvOrDrop(player, newItems);
 
                     if (player.openContainer != null) {
@@ -180,27 +197,25 @@ public class PartConversionMonitor extends AbstractPartMonitor {
 
             try {
                 final IEnergySource energy = this.getProxy().getEnergy();
-                final IMEMonitor monitor = this.getProxy().getStorage().getMEMonitor(type);
-                if (monitor == null) return;
+                final MEStorage storage = this.getProxy().getStorage().getInventory();
+                final AEKey key = stack.getKey();
 
                 final PlayerSource source = new PlayerSource(player, this);
-                IAEStack<?> leftover = Platform.poweredInsert(energy, monitor, stack, source, Actionable.SIMULATE);
-                if (leftover != null && leftover.getStackSize() == stack.getStackSize()) return;
-
-                long amountToInject = leftover == null ? stack.getStackSize()
-                        : stack.getStackSize() - leftover.getStackSize();
+                final long amountToInject = Platform
+                        .poweredInsert(energy, storage, key, stack.getStackSize(), source, Actionable.SIMULATE);
+                if (amountToInject <= 0) return;
 
                 ObjectLongPair<ItemStack> drained = type
                         .drainStackFromContainer(hand, stack.setStackSize(amountToInject));
                 if (drained.rightLong() == 0 || drained.left() == null) return;
                 ItemStack result = drained.left();
 
-                final IAEStack<?> modulateLeftover = Platform
-                        .poweredInsert(energy, monitor, stack.setStackSize(drained.rightLong()), source);
+                final long inserted = Platform.poweredInsert(energy, storage, key, drained.rightLong(), source);
 
-                if (modulateLeftover != null) {
-                    if (modulateLeftover.getStackSize() == drained.rightLong()) return;
+                if (inserted < drained.rightLong()) {
+                    if (inserted <= 0) return;
 
+                    final IAEStack<?> modulateLeftover = key.toAEStack(drained.rightLong() - inserted);
                     ObjectLongPair<ItemStack> filled = type.fillContainer(result, modulateLeftover);
                     if (filled.left() != null) result = filled.left();
 
@@ -232,22 +247,23 @@ public class PartConversionMonitor extends AbstractPartMonitor {
 
         for (IAEStackType type : AEStackTypeRegistry.getAllTypes()) {
             if (!type.isContainerItemForType(hand)) continue;
+            if (displayed.getStackType() != type) continue;
 
             try {
                 final IEnergySource energy = this.getProxy().getEnergy();
-                final IMEMonitor monitor = this.getProxy().getStorage().getMEMonitor(type);
-                if (monitor == null) return;
+                final MEStorage storage = this.getProxy().getStorage().getInventory();
                 final PlayerSource src = new PlayerSource(player, this);
+                final AEKey key = displayed.getKey();
 
-                IAEStack<?> stored = monitor.extractItems(displayed, Actionable.SIMULATE, src);
-                if (stored == null || stored.getStackSize() <= 0) return;
+                final long storedAmount = storage.extract(key, displayed.getStackSize(), Actionable.SIMULATE, src);
+                if (storedAmount <= 0) return;
+                final IAEStack<?> stored = key.toAEStack(storedAmount);
 
                 long amountToFill = type.fillContainer(Platform.copyStackWithSizeOne(hand), stored).rightLong();
 
-                IAEStack<?> extracted = Platform
-                        .poweredExtraction(energy, monitor, stored.copy().setStackSize(amountToFill), src);
-
-                if (extracted == null) return;
+                final long extractedAmount = Platform.poweredExtraction(energy, storage, key, amountToFill, src);
+                if (extractedAmount <= 0) return;
+                final IAEStack<?> extracted = key.toAEStack(extractedAmount);
 
                 ObjectLongPair<ItemStack> filled = type.fillContainer(Platform.copyStackWithSizeOne(hand), extracted);
 
@@ -255,9 +271,10 @@ public class PartConversionMonitor extends AbstractPartMonitor {
 
                 final long leftoverAmount = extracted.getStackSize() - filled.rightLong();
                 if (leftoverAmount != 0) {
-                    final IAEStack<?> aes = monitor
-                            .injectItems(extracted.setStackSize(leftoverAmount), Actionable.MODULATE, src);
-                    if (aes != null) Platform.handleLeftover(player, aes);
+                    final long inserted = storage.insert(key, leftoverAmount, Actionable.MODULATE, src);
+                    if (inserted < leftoverAmount) {
+                        Platform.handleLeftover(player, key.toAEStack(leftoverAmount - inserted));
+                    }
                 }
 
                 if (result == null || filled.rightLong() == 0) return;

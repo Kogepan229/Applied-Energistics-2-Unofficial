@@ -20,6 +20,7 @@ import net.minecraft.world.IBlockAccess;
 import net.minecraftforge.client.IItemRenderer.ItemRenderType;
 import net.minecraftforge.common.util.ForgeDirection;
 
+import appeng.api.storage.CellState;
 import appeng.block.storage.BlockDrive;
 import appeng.client.render.BaseBlockRender;
 import appeng.client.texture.ExtraBlockTextures;
@@ -133,7 +134,7 @@ public class RenderDrive extends BaseBlockRender<BlockDrive, TileDrive> {
         }
         for (int yy = 0; yy < 5; yy++) {
             for (int xx = 0; xx < 2; xx++) {
-                final int stat = sp.getCellStatus(yy * 2 + (1 - xx));
+                final CellState stat = sp.getCellStatus(yy * 2 + (1 - xx));
                 final int type = sp.getCellType(yy * 2 + (1 - xx));
 
                 this.selectFace(renderer, west, up, forward, 2 + xx * 7, 7 + xx * 7, 1 + yy * 3, 3 + yy * 3);
@@ -149,7 +150,7 @@ public class RenderDrive extends BaseBlockRender<BlockDrive, TileDrive> {
                 // none 13 15
                 int m = 1 + type * 4;
                 int mx = 3 + type * 4;
-                if (stat == 0) {
+                if (stat == CellState.ABSENT) {
                     m = 13;
                     mx = 15;
                 }
@@ -328,7 +329,7 @@ public class RenderDrive extends BaseBlockRender<BlockDrive, TileDrive> {
                     this.selectFace(renderer, west, up, forward, 5 + xx * 7, 6 + xx * 7, 2 + yy * 3, 3 + yy * 3);
                 }
 
-                if (stat != 0) {
+                if (stat != CellState.ABSENT) {
                     final IIcon whiteIcon = ExtraBlockTextures.White.getIcon();
                     u1 = whiteIcon.getInterpolatedU((spin % 4 < 2) ? 1 : 6);
                     u2 = whiteIcon.getInterpolatedU(((spin + 1) % 4 < 2) ? 1 : 6);
@@ -342,20 +343,7 @@ public class RenderDrive extends BaseBlockRender<BlockDrive, TileDrive> {
 
                     if (sp.isPowered()) {
                         tess.setBrightness(15 << 20 | 15 << 4);
-
-                        switch (stat) {
-                            case 1:
-                                tess.setColorOpaque_I(0x00ff00);
-                                break;
-                            case 2:
-                                tess.setColorOpaque_I(0x00aaff);
-                                break;
-                            case 3:
-                                tess.setColorOpaque_I(0xffaa00);
-                                break;
-                            case 4:
-                                tess.setColorOpaque_I(0xff0000);
-                        }
+                        tess.setColorOpaque_I(stat.getStateColor());
                     } else {
                         tess.setColorOpaque_I(0x000000);
                         tess.setBrightness(0);

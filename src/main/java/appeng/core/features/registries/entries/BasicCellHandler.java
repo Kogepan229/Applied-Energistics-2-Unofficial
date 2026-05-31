@@ -18,17 +18,13 @@ import net.minecraft.util.IIcon;
 import appeng.api.implementations.items.IStorageCell;
 import appeng.api.implementations.tiles.IChestOrDrive;
 import appeng.api.storage.ICellHandler;
-import appeng.api.storage.ICellInventory;
-import appeng.api.storage.ICellInventoryHandler;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.IMEInventoryHandler;
 import appeng.api.storage.ISaveProvider;
+import appeng.api.storage.StorageCell;
 import appeng.api.storage.StorageChannel;
 import appeng.api.storage.data.IAEStackType;
 import appeng.client.texture.ExtraBlockTextures;
 import appeng.core.sync.GuiBridge;
 import appeng.me.storage.CellInventory;
-import appeng.me.storage.CellInventoryHandler;
 import appeng.util.Platform;
 
 public class BasicCellHandler implements ICellHandler {
@@ -39,8 +35,7 @@ public class BasicCellHandler implements ICellHandler {
     }
 
     @Override
-    public IMEInventoryHandler getCellInventory(final ItemStack is, final ISaveProvider container,
-            final IAEStackType<?> type) {
+    public StorageCell getCellInventory(final ItemStack is, final ISaveProvider container, final IAEStackType<?> type) {
         if (is != null && is.getItem() instanceof IStorageCell cell && cell.getStackType() == type) {
             return CellInventory.getCell(is, container, type);
         }
@@ -64,21 +59,12 @@ public class BasicCellHandler implements ICellHandler {
 
     @Override
     public void openChestGui(final EntityPlayer player, final IChestOrDrive chest, final ICellHandler cellHandler,
-            final IMEInventoryHandler inv, final ItemStack is, final StorageChannel chan) {
+            final StorageCell inv, final ItemStack is, final StorageChannel chan) {
         Platform.openGUI(player, (TileEntity) chest, chest.getUp(), GuiBridge.GUI_ME);
     }
 
     @Override
-    public int getStatusForCell(final ItemStack is, final IMEInventory handler) {
-        if (handler instanceof CellInventoryHandler ci) {
-            return ci.getStatusForCell();
-        }
-        return 0;
-    }
-
-    @Override
-    public double cellIdleDrain(final ItemStack is, final IMEInventory handler) {
-        final ICellInventory inv = ((ICellInventoryHandler) handler).getCellInv();
-        return inv.getIdleDrain();
+    public double cellIdleDrain(final ItemStack is, final StorageCell handler) {
+        return handler == null ? 0 : handler.getIdleDrain();
     }
 }

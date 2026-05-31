@@ -21,7 +21,8 @@ import appeng.api.config.PowerMultiplier;
 import appeng.api.config.Upgrades;
 import appeng.api.networking.energy.IEnergyGrid;
 import appeng.api.networking.energy.IEnergySource;
-import appeng.api.storage.IMEMonitor;
+import appeng.api.stacks.AEKey;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.helpers.Reflected;
@@ -46,14 +47,10 @@ public class PartImportBus extends PartBaseImportBus<IAEItemStack> implements II
             return false;
         }
 
-        final IAEItemStack out = this.destination.injectItems(
-                this.lastItemChecked = AEApi.instance().storage().createItemStack(stack),
-                Actionable.SIMULATE,
-                this.mySrc);
-        if (out == null) {
-            return true;
-        }
-        return out.getStackSize() != stack.stackSize;
+        this.lastItemChecked = AEApi.instance().storage().createItemStack(stack);
+        final AEKey key = this.lastItemChecked.getKey();
+
+        return this.destination.insert(key, stack.stackSize, Actionable.SIMULATE, this.mySrc) > 0;
     }
 
     @Override
@@ -72,9 +69,9 @@ public class PartImportBus extends PartBaseImportBus<IAEItemStack> implements II
     }
 
     @Override
-    protected IMEMonitor<IAEItemStack> getMonitor() {
+    protected MEStorage getInventory() {
         try {
-            return this.getProxy().getStorage().getItemInventory();
+            return this.getProxy().getStorage().getInventory();
         } catch (final GridAccessException e) {
             return null;
         }
@@ -108,8 +105,8 @@ public class PartImportBus extends PartBaseImportBus<IAEItemStack> implements II
     }
 
     @Override
-    protected boolean importStuff(final Object myTarget, final IAEItemStack whatToImport,
-            final IMEMonitor<IAEItemStack> inv, final IEnergySource energy, final FuzzyMode fzMode) {
+    protected boolean importStuff(final Object myTarget, final IAEItemStack whatToImport, final MEStorage inv,
+            final IEnergySource energy, final FuzzyMode fzMode) {
         if (!(this.getTarget() instanceof InventoryAdaptor adaptor)) {
             throw new IllegalStateException("Target is not a InventoryAdaptor");
         }
@@ -142,11 +139,21 @@ public class PartImportBus extends PartBaseImportBus<IAEItemStack> implements II
                 this.lastItemChecked.setStackSize(newItems.stackSize);
             }
 
-            final IAEItemStack failed = Platform
-                    .poweredInsert(energy, this.destination, this.lastItemChecked, this.mySrc);
+            final AEKey key = this.lastItemChecked.getKey();
+            final long inserted = key == null ? 0
+                    : Platform.poweredInsert(
+                            energy,
+                            this.destination,
+                            key,
+                            this.lastItemChecked.getStackSize(),
+                            this.mySrc);
 
-            if (failed != null) {
-                adaptor.addItems(failed.getItemStack());
+            if (inserted < this.lastItemChecked.getStackSize()) {
+                ItemStack leftover = key == null ? newItems
+                        : key.wrapForDisplayOrFilter(this.lastItemChecked.getStackSize() - inserted);
+                if (leftover != null) {
+                    adaptor.addItems(leftover);
+                }
                 return true;
             } else {
                 this.worked = true;
@@ -159,7 +166,7 @@ public class PartImportBus extends PartBaseImportBus<IAEItemStack> implements II
     }
 
     private int calculateMaximumAmountToImport(final InventoryAdaptor myAdaptor, final IAEItemStack whatToImport,
-            final IMEMonitor<IAEItemStack> inv, final FuzzyMode fzMode) {
+            final MEStorage inv, final FuzzyMode fzMode) {
         final int toSend = Math.min(this.itemToSend, 64);
         final ItemStack itemStackToImport;
 
@@ -169,30 +176,29 @@ public class PartImportBus extends PartBaseImportBus<IAEItemStack> implements II
             itemStackToImport = whatToImport.getItemStack();
         }
 
-        final IAEItemStack itemAmountNotStorable;
         final ItemStack simResult;
         if (this.getInstalledUpgrades(Upgrades.FUZZY) > 0) {
             simResult = myAdaptor.simulateSimilarRemove(toSend, itemStackToImport, fzMode, this.configDestination(inv));
         } else {
             simResult = myAdaptor.simulateRemove(toSend, itemStackToImport, this.configDestination(inv));
         }
-        itemAmountNotStorable = this.destination
-                .injectItems(AEItemStack.create(simResult), Actionable.SIMULATE, this.mySrc);
-
-        if (itemAmountNotStorable != null) {
-            return (int) Math.min(simResult.stackSize - itemAmountNotStorable.getStackSize(), toSend);
+        IAEItemStack simulatedStack = AEItemStack.create(simResult);
+        if (simulatedStack == null) {
+            return 0;
         }
+        AEKey key = simulatedStack.getKey();
+        long inserted = this.destination.insert(key, simulatedStack.getStackSize(), Actionable.SIMULATE, this.mySrc);
 
-        return toSend;
+        return (int) Math.min(inserted, toSend);
     }
 
-    private IInventoryDestination configDestination(final IMEMonitor<IAEItemStack> itemInventory) {
+    private IInventoryDestination configDestination(final MEStorage itemInventory) {
         this.destination = itemInventory;
         return this;
     }
 
     @Override
-    protected boolean doOreDict(final Object myTarget, IMEMonitor<IAEItemStack> inv, final IEnergyGrid energy,
+    protected boolean doOreDict(final Object myTarget, MEStorage inv, final IEnergyGrid energy,
             final FuzzyMode fzMode) {
         if (!(myTarget instanceof InventoryAdaptor myAdaptor)) return false;
         if (!oreFilterString.isEmpty()) {

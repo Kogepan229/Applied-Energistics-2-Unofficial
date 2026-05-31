@@ -14,26 +14,26 @@ import net.minecraft.tileentity.TileEntity;
 import net.minecraftforge.common.util.ForgeDirection;
 
 import appeng.api.networking.security.BaseActionSource;
+import appeng.api.stacks.AEKeyType;
 import appeng.api.storage.IExternalStorageHandler;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.StorageChannel;
+import appeng.api.storage.MEStorage;
 import appeng.integration.modules.FZ;
-import appeng.me.storage.MEMonitorIInventory;
+import appeng.me.storage.ExternalItemStorage;
 import appeng.util.inv.IMEAdaptor;
 
 public class FactorizationHandler implements IExternalStorageHandler {
 
     @Override
-    public boolean canHandle(final TileEntity te, final ForgeDirection d, final StorageChannel chan,
+    public boolean canHandle(final TileEntity te, final ForgeDirection d, final AEKeyType keyType,
             final BaseActionSource mySrc) {
-        return chan == StorageChannel.ITEMS && FZ.instance.isBarrel(te);
+        return keyType == AEKeyType.items() && FZ.instance.isBarrel(te);
     }
 
     @Override
-    public IMEInventory getInventory(final TileEntity te, final ForgeDirection d, final StorageChannel chan,
+    public MEStorage getStorage(final TileEntity te, final ForgeDirection d, final AEKeyType keyType,
             final BaseActionSource src) {
-        if (chan == StorageChannel.ITEMS) {
-            return new MEMonitorIInventory(new IMEAdaptor(FZ.instance.getFactorizationBarrel(te), src));
+        if (keyType == AEKeyType.items()) {
+            return new ExternalItemStorage(new IMEAdaptor(FZ.instance.getFactorizationBarrel(te), src));
         }
         return null;
     }

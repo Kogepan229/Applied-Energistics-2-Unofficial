@@ -56,7 +56,8 @@ import appeng.api.networking.security.IActionHost;
 import appeng.api.networking.security.ISecurityGrid;
 import appeng.api.networking.security.PlayerSource;
 import appeng.api.parts.IPart;
-import appeng.api.storage.IMEInventoryHandler;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageChannel;
 import appeng.api.storage.StorageName;
 import appeng.api.storage.data.IAEItemStack;
@@ -97,13 +98,11 @@ import appeng.items.materials.ItemMultiMaterial;
 import appeng.me.Grid;
 import appeng.me.MachineSet;
 import appeng.me.NetworkList;
-import appeng.me.storage.MEInventoryHandler;
 import appeng.parts.automation.UpgradeInventory;
 import appeng.parts.misc.PartStorageBus;
 import appeng.tile.inventory.IAEStackInventory;
 import appeng.tile.storage.TileChest;
 import appeng.tile.storage.TileDrive;
-import appeng.util.IterationCounter;
 import appeng.util.Platform;
 import appeng.util.item.AEItemStack;
 import io.netty.buffer.ByteBuf;
@@ -826,12 +825,13 @@ public abstract class AEBaseContainer extends Container {
 
                     if (machine instanceof TileDrive innerMachine) {
                         for (int i = 0; i < innerMachine.getSizeInventory(); i++) {
-                            IMEInventoryHandler<IAEItemStack> cell = innerMachine.getCellInvBySlot(i);
-                            if (cell == null || cell.getChannel() != slotItem.getChannel()) continue;
-
-                            IAEStack<IAEItemStack> result = cell
-                                    .getAvailableItem(slotItem, IterationCounter.fetchNewId());
-                            if (result == null) continue;
+                            MEStorage cell = innerMachine.getCellInventory(i);
+                            if (cell == null) continue;
+                            KeyCounter available = new KeyCounter();
+                            cell.getAvailableStacks(available);
+                            long amount = available.get(slotItem.getKey());
+                            if (amount <= 0) continue;
+                            IAEStack<IAEItemStack> result = slotItem.copy().setStackSize(amount);
 
                             coords.add(
                                     new ItemSearchDTO(
@@ -850,10 +850,12 @@ public abstract class AEBaseContainer extends Container {
                             continue;
                         }
 
-                        MEInventoryHandler<IAEItemStack> handler = innerMachine.getInternalHandler();
-                        if (handler == null) continue;
-                        IAEStack<IAEItemStack> result = handler
-                                .getAvailableItem(slotItem, IterationCounter.fetchNewId());
+                        MEStorage storage = innerMachine.getMountedStorage();
+                        KeyCounter available = new KeyCounter();
+                        storage.getAvailableStacks(available);
+                        long amount = available.get(slotItem.getKey());
+                        if (amount <= 0) continue;
+                        IAEStack<IAEItemStack> result = slotItem.copy().setStackSize(amount);
                         if (result == null) continue;
                         coords.add(
                                 new ItemSearchDTO(
@@ -863,19 +865,19 @@ public abstract class AEBaseContainer extends Container {
                                         machineNameData.translate));
                     }
                     if (machine instanceof TileChest innerMachine) {
-                        try {
-                            IMEInventoryHandler handler = innerMachine.getHandler(slotItem.getStackType());
-                            IAEStack result = handler.getAvailableItem(slotItem, IterationCounter.fetchNewId());
-                            if (result == null) continue;
-                            coords.add(
-                                    new ItemSearchDTO(
-                                            innerMachine.getLocation(),
-                                            result,
-                                            machineNameData.name,
-                                            machineNameData.translate));
-                        } catch (Exception e) {
-                            // :/
-                        }
+                        MEStorage storage = innerMachine.getCellInventory(0);
+                        if (storage == null) continue;
+                        KeyCounter available = new KeyCounter();
+                        storage.getAvailableStacks(available);
+                        long amount = available.get(slotItem.getKey());
+                        if (amount <= 0) continue;
+                        IAEStack<IAEItemStack> result = slotItem.copy().setStackSize(amount);
+                        coords.add(
+                                new ItemSearchDTO(
+                                        innerMachine.getLocation(),
+                                        result,
+                                        machineNameData.name,
+                                        machineNameData.translate));
                     }
                 }
 

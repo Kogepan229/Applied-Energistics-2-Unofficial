@@ -35,11 +35,11 @@ import java.util.concurrent.ThreadFactory;
 import java.util.function.Predicate;
 import java.util.stream.StreamSupport;
 
-import javax.annotation.Nonnull;
-
+import net.minecraft.util.ChatComponentText;
+import net.minecraft.util.IChatComponent;
 import net.minecraft.world.World;
 
-import org.jetbrains.annotations.NotNull;
+import org.jspecify.annotations.NullMarked;
 
 import com.google.common.collect.HashMultimap;
 import com.google.common.collect.ImmutableCollection;
@@ -48,7 +48,6 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Multimap;
 
-import appeng.api.config.AccessRestriction;
 import appeng.api.config.Actionable;
 import appeng.api.config.CraftingAllow;
 import appeng.api.config.CraftingMode;
@@ -77,10 +76,9 @@ import appeng.api.networking.events.MENetworkPostCacheConstruction;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.security.PlayerSource;
 import appeng.api.networking.storage.IStorageGrid;
-import appeng.api.storage.ICellProvider;
-import appeng.api.storage.IMEInventoryHandler;
-import appeng.api.storage.StorageChannel;
-import appeng.api.storage.data.AEStackTypeRegistry;
+import appeng.api.stacks.AEKey;
+import appeng.api.storage.AEKeyFilter;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
@@ -96,8 +94,7 @@ import appeng.tile.crafting.TileCraftingTile;
 import appeng.util.ItemSorters;
 import appeng.util.item.OreListMultiMap;
 
-public class CraftingGridCache
-        implements ICraftingGrid, ICraftingProviderHelper, ICellProvider, IMEInventoryHandler<IAEStack> {
+public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper {
 
     private static final ExecutorService CRAFTING_POOL;
     private static final Comparator<ICraftingPatternDetails> COMPARATOR = (firstDetail,
@@ -127,6 +124,30 @@ public class CraftingGridCache
     private IStorageGrid storageGrid;
     private IEnergyGrid energyGrid;
     private boolean updateList = false;
+    private final MEStorage craftingOutputStorage = new MEStorage() {
+
+        @Override
+        @NullMarked
+        public boolean isPreferredStorageFor(AEKey what, BaseActionSource source) {
+            return CraftingGridCache.this.canAccept(what.toAEStack(1));
+        }
+
+        @Override
+        @NullMarked
+        @SuppressWarnings({ "rawtypes", "unchecked" })
+        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+            MEStorage.checkPreconditions(what, amount, mode, source);
+            IAEStack input = what.toAEStack(amount);
+            IAEStack leftover = CraftingGridCache.this.injectItems(input, mode, source);
+            return leftover == null ? amount : amount - leftover.getStackSize();
+        }
+
+        @Override
+        @NullMarked
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Crafting Output");
+        }
+    };
     private static int pauseRebuilds = 0;
     private static Set<CraftingGridCache> rebuildNeeded = new HashSet<>();
 
@@ -142,7 +163,7 @@ public class CraftingGridCache
         this.storageGrid = this.grid.getCache(IStorageGrid.class);
         this.energyGrid = this.grid.getCache(IEnergyGrid.class);
 
-        this.storageGrid.registerCellProvider(this);
+        this.storageGrid.setCraftingOutputStorage(this.craftingOutputStorage);
     }
 
     @Override
@@ -263,17 +284,6 @@ public class CraftingGridCache
         }
 
         setPatternsFromCraftingMethods();
-
-        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-            List<IAEStack<?>> list = new ArrayList<>();
-            for (IAEStack<?> craftable : this.craftableItems.keySet()) {
-                if (craftable.getStackType() == type) {
-                    list.add(craftable);
-                }
-            }
-
-            this.storageGrid.postAlterationOfStoredItems(type, list, new BaseActionSource());
-        }
 
         for (final ICraftingPostPatternChangeListener listener : ImmutableList
                 .copyOf(this.postPatternChangeListeners)) {
@@ -396,27 +406,6 @@ public class CraftingGridCache
         this.emitableItems.add(someItem.copy());
     }
 
-    @Override
-    public @NotNull List<IMEInventoryHandler> getCellArray(IAEStackType<?> type) {
-        return Collections.singletonList(this);
-    }
-
-    @Override
-    public int getPriority() {
-        return Integer.MAX_VALUE;
-    }
-
-    @Override
-    public AccessRestriction getAccess() {
-        return AccessRestriction.WRITE;
-    }
-
-    @Override
-    public boolean isPrioritized(final IAEStack input) {
-        return true;
-    }
-
-    @Override
     public boolean canAccept(final IAEStack input) {
         for (final CraftingCPUCluster cpu : this.craftingCPUClusters) {
             if (cpu.canAccept(input)) {
@@ -427,22 +416,6 @@ public class CraftingGridCache
         return false;
     }
 
-    @Override
-    public int getSlot() {
-        return 0;
-    }
-
-    @Override
-    public boolean validForPass(final int i) {
-        return i == 1;
-    }
-
-    @Override
-    public boolean isAutoCraftingInventory() {
-        return true;
-    }
-
-    @Override
     public IAEStack injectItems(IAEStack input, final Actionable type, final BaseActionSource src) {
         for (final CraftingCPUCluster cpu : this.craftingCPUClusters) {
             if (input == null) break;
@@ -452,17 +425,10 @@ public class CraftingGridCache
         return input;
     }
 
-    @Override
-    public IAEStack extractItems(final IAEStack request, final Actionable mode, final BaseActionSource src) {
-        return null;
-    }
-
-    @Override
     public IItemList<IAEStack> getAvailableItems(final IItemList<IAEStack> out, int iteration) {
         return getAvailableItems(out, iteration, Optional.empty());
     }
 
-    @Override
     @SuppressWarnings({ "rawtypes", "unchecked" })
     public IItemList<IAEStack> getAvailableItems(final IItemList<IAEStack> out, int iteration,
             Optional<Predicate<IAEStack>> filter) {
@@ -488,18 +454,29 @@ public class CraftingGridCache
     }
 
     @Override
-    public IAEStack getAvailableItem(@Nonnull IAEStack request, int iteration) {
-        return null;
-    }
-
-    @Override
-    public StorageChannel getChannel() {
-        return null;
-    }
-
-    @Override
     public ImmutableMap<IAEStack<?>, ImmutableList<ICraftingPatternDetails>> getCraftingMultiPatterns() {
         return ImmutableMap.copyOf(this.craftableItems);
+    }
+
+    @Override
+    public Set<AEKey> getCraftables(final AEKeyFilter filter) {
+        final Set<AEKey> result = new HashSet<>();
+
+        for (final IAEStack<?> stack : this.craftableItems.keySet()) {
+            final AEKey key = stack.getKey();
+            if (key != null && filter.matches(key)) {
+                result.add(key);
+            }
+        }
+
+        for (final IAEStack<?> stack : this.emitableItems) {
+            final AEKey key = stack.getKey();
+            if (key != null && filter.matches(key)) {
+                result.add(key);
+            }
+        }
+
+        return result;
     }
 
     @Override

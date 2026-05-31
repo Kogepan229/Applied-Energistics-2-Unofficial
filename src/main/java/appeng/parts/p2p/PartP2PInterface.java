@@ -7,6 +7,9 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.inventory.IInventory;
 import net.minecraft.inventory.ISidedInventory;
@@ -17,9 +20,6 @@ import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.IIcon;
 import net.minecraft.util.Vec3;
 import net.minecraftforge.common.util.ForgeDirection;
-
-import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 import com.google.common.collect.ImmutableSet;
 
@@ -40,12 +40,10 @@ import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.ticking.IGridTickable;
 import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
-import appeng.api.storage.IMEMonitor;
+import appeng.api.storage.IMENetworkStorageAccess;
+import appeng.api.storage.IMEStorageAccess;
 import appeng.api.storage.IStorageMonitorable;
-import appeng.api.storage.data.IAEFluidStack;
-import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
-import appeng.api.storage.data.IAEStackType;
 import appeng.api.util.IConfigManager;
 import appeng.core.sync.GuiBridge;
 import appeng.helpers.DualityInterface;
@@ -66,8 +64,8 @@ import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 
 public class PartP2PInterface extends PartP2PTunnelStatic<PartP2PInterface>
-        implements IGridTickable, IStorageMonitorable, IInventoryDestination, IInterfaceHost, ISidedInventory,
-        IAEAppEngInventory, ITileStorageMonitorable, IPriorityHost, IPrimaryGuiIconProvider {
+        implements IGridTickable, IInventoryDestination, IInterfaceHost, ISidedInventory, IAEAppEngInventory,
+        ITileStorageMonitorable, IPriorityHost, IPrimaryGuiIconProvider {
 
     @Reflected
     public PartP2PInterface(ItemStack is) {
@@ -395,21 +393,6 @@ public class PartP2PInterface extends PartP2PTunnelStatic<PartP2PInterface>
     }
 
     @Override
-    public IMEMonitor<IAEItemStack> getItemInventory() {
-        return this.duality.getItemInventory();
-    }
-
-    @Override
-    public IMEMonitor<IAEFluidStack> getFluidInventory() {
-        return this.duality.getFluidInventory();
-    }
-
-    @Override
-    public @Nullable IMEMonitor<?> getMEMonitor(@NotNull IAEStackType<?> type) {
-        return this.duality.getMEMonitor(type);
-    }
-
-    @Override
     public TickingRequest getTickingRequest(final IGridNode node) {
         return this.duality.getTickingRequest(node);
     }
@@ -522,7 +505,7 @@ public class PartP2PInterface extends PartP2PTunnelStatic<PartP2PInterface>
 
     @Override
     public IStorageMonitorable getMonitorable(final ForgeDirection side, final BaseActionSource src) {
-        return this.duality.getMonitorable(side, src, this);
+        return this.duality.getMonitorable(side, src);
     }
 
     @Override
@@ -627,5 +610,16 @@ public class PartP2PInterface extends PartP2PTunnelStatic<PartP2PInterface>
     @Override
     public ItemStack getPrimaryGuiIcon() {
         return AEApi.instance().definitions().parts().p2PTunnelMEInterface().maybeStack(1).orNull();
+    }
+
+    @Override
+    public <T> @Nullable T getCapability(@Nonnull Class<T> capability, @Nonnull ForgeDirection side) {
+        if (capability == IMENetworkStorageAccess.class) {
+            return capability.cast(this.duality);
+        }
+        if (capability == IMEStorageAccess.class) {
+            return capability.cast(this.duality);
+        }
+        return super.getCapability(capability, side);
     }
 }

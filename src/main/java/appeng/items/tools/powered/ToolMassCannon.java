@@ -45,8 +45,11 @@ import appeng.api.config.FuzzyMode;
 import appeng.api.config.Upgrades;
 import appeng.api.implementations.items.IStorageCell;
 import appeng.api.networking.security.PlayerSource;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.ICellInventory;
-import appeng.api.storage.IMEInventory;
+import appeng.api.storage.StorageCell;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IItemList;
@@ -68,13 +71,12 @@ import appeng.items.contents.CellConfigLegacy;
 import appeng.items.contents.CellUpgrades;
 import appeng.items.misc.ItemPaintBall;
 import appeng.items.tools.powered.powersink.AEBasePoweredItem;
-import appeng.me.storage.CellInventoryHandler;
 import appeng.tile.inventory.IAEStackInventory;
 import appeng.tile.misc.TilePaint;
-import appeng.util.IterationCounter;
 import appeng.util.Platform;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 public class ToolMassCannon extends AEBasePoweredItem implements IStorageCell {
 
@@ -95,27 +97,24 @@ public class ToolMassCannon extends AEBasePoweredItem implements IStorageCell {
             final boolean displayMoreInfo) {
         super.addCheckedInformation(stack, player, lines, displayMoreInfo);
 
-        final IMEInventory<IAEItemStack> cdi = AEApi.instance().registries().cell()
+        final appeng.api.storage.StorageCell cdi = AEApi.instance().registries().cell()
                 .getCellInventory(stack, null, ITEM_STACK_TYPE);
 
-        if (cdi instanceof CellInventoryHandler<?>handler) {
-            final ICellInventory<?> cd = handler.getCellInv();
-            if (cd != null) {
-                lines.add(
-                        cd.getUsedBytes() + " "
-                                + GuiText.Of.getLocal()
-                                + ' '
-                                + NumberFormat.getInstance().format(cd.getTotalBytes())
-                                + ' '
-                                + GuiText.BytesUsed.getLocal());
-                lines.add(
-                        cd.getStoredItemTypes() + " "
-                                + GuiText.Of.getLocal()
-                                + ' '
-                                + NumberFormat.getInstance().format(cd.getTotalItemTypes())
-                                + ' '
-                                + GuiText.Types.getLocal());
-            }
+        if (cdi instanceof ICellInventory<?>cd) {
+            lines.add(
+                    cd.getUsedBytes() + " "
+                            + GuiText.Of.getLocal()
+                            + ' '
+                            + NumberFormat.getInstance().format(cd.getTotalBytes())
+                            + ' '
+                            + GuiText.BytesUsed.getLocal());
+            lines.add(
+                    cd.getStoredItemTypes() + " "
+                            + GuiText.Of.getLocal()
+                            + ' '
+                            + NumberFormat.getInstance().format(cd.getTotalItemTypes())
+                            + ' '
+                            + GuiText.Types.getLocal());
         }
     }
 
@@ -129,13 +128,16 @@ public class ToolMassCannon extends AEBasePoweredItem implements IStorageCell {
                 shots += cu.getInstalledUpgrades(Upgrades.SPEED);
             }
 
-            final IMEInventory inv = AEApi.instance().registries().cell().getCellInventory(item, null, ITEM_STACK_TYPE);
-            if (inv != null) {
-                final IItemList itemList = inv.getAvailableItems(
-                        AEApi.instance().storage().createSortedItemList(),
-                        IterationCounter.fetchNewId());
-                IAEStack aeAmmo = itemList.getFirstItem();
-                if (aeAmmo instanceof IAEItemStack) {
+            final StorageCell storage = AEApi.instance().registries().cell()
+                    .getCellInventory(item, null, ITEM_STACK_TYPE);
+            if (storage != null) {
+                IAEItemStack aeAmmo = this.getFirstAmmo(storage);
+                if (aeAmmo != null) {
+                    final AEItemKey ammoKey = AEItemKey.of(aeAmmo.getItemStack());
+                    if (ammoKey == null) {
+                        return item;
+                    }
+
                     shots = Math.min(shots, (int) aeAmmo.getStackSize());
                     for (int sh = 0; sh < shots; sh++) {
                         this.extractAEPower(item, 1600);
@@ -151,8 +153,9 @@ public class ToolMassCannon extends AEBasePoweredItem implements IStorageCell {
                         }
 
                         ammo.stackSize = 1;
-                        aeAmmo = inv.extractItems(aeAmmo, Actionable.MODULATE, new PlayerSource(p, null));
-                        if (aeAmmo == null) {
+                        final long extracted = storage
+                                .extract(ammoKey, 1, Actionable.MODULATE, new PlayerSource(p, null));
+                        if (extracted <= 0) {
                             return item;
                         }
 
@@ -195,6 +198,19 @@ public class ToolMassCannon extends AEBasePoweredItem implements IStorageCell {
             }
         }
         return item;
+    }
+
+    private IAEItemStack getFirstAmmo(final StorageCell storage) {
+        final KeyCounter availableStacks = new KeyCounter();
+        storage.getAvailableStacks(availableStacks);
+
+        final IItemList<IAEItemStack> itemList = AEApi.instance().storage().createSortedItemList();
+        for (final Object2LongMap.Entry<AEKey> entry : availableStacks) {
+            if (entry.getKey() instanceof AEItemKey itemKey) {
+                itemList.add(itemKey.toAEStack(entry.getLongValue()));
+            }
+        }
+        return itemList.getFirstItem();
     }
 
     private void shootPaintBalls(final ItemStack type, final World w, final EntityPlayer p, final Vec3 vec3,

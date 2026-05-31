@@ -24,6 +24,7 @@ import appeng.api.implementations.guiobjects.IGuiItemObject;
 import appeng.api.implementations.items.IItemGroup;
 import appeng.api.implementations.items.IStorageCell;
 import appeng.api.storage.ICellInventory;
+import appeng.api.storage.StorageCell;
 import appeng.core.AEConfig;
 import appeng.core.features.AEFeature;
 import appeng.core.localization.GuiText;
@@ -33,7 +34,6 @@ import appeng.items.contents.CellConfigLegacy;
 import appeng.items.contents.CellUpgrades;
 import appeng.items.contents.PortableCellViewer;
 import appeng.items.tools.powered.powersink.AEBasePoweredItem;
-import appeng.me.storage.CellInventoryHandler;
 import appeng.tile.inventory.IAEStackInventory;
 import appeng.util.Platform;
 import cpw.mods.fml.relauncher.Side;
@@ -64,33 +64,30 @@ public abstract class AEBasePortableCell extends AEBasePoweredItem implements IS
             final boolean displayMoreInfo) {
         super.addCheckedInformation(stack, player, lines, displayMoreInfo);
 
-        if (AEApi.instance().registries().cell()
-                .getCellInventory(stack, null, this.getStackType()) instanceof CellInventoryHandler<?>cih) {
-            final ICellInventory<?> cd = cih.getCellInv();
-            if (cd != null) {
-                lines.add(
-                        EnumChatFormatting.WHITE + NumberFormat.getInstance().format(cd.getUsedBytes())
-                                + EnumChatFormatting.GRAY
-                                + " "
-                                + GuiText.Of.getLocal()
-                                + " "
-                                + EnumChatFormatting.DARK_GREEN
-                                + cd.getTotalBytes()
-                                + " "
-                                + EnumChatFormatting.GRAY
-                                + GuiText.BytesUsed.getLocal());
-                lines.add(
-                        EnumChatFormatting.WHITE + NumberFormat.getInstance().format(cd.getStoredItemTypes())
-                                + EnumChatFormatting.GRAY
-                                + " "
-                                + GuiText.Of.getLocal()
-                                + " "
-                                + EnumChatFormatting.DARK_GREEN
-                                + cd.getTotalItemTypes()
-                                + " "
-                                + EnumChatFormatting.GRAY
-                                + GuiText.Types.getLocal());
-            }
+        StorageCell inventory = AEApi.instance().registries().cell().getCellInventory(stack, null, this.getStackType());
+        if (inventory instanceof ICellInventory<?>cd) {
+            lines.add(
+                    EnumChatFormatting.WHITE + NumberFormat.getInstance().format(cd.getUsedBytes())
+                            + EnumChatFormatting.GRAY
+                            + " "
+                            + GuiText.Of.getLocal()
+                            + " "
+                            + EnumChatFormatting.DARK_GREEN
+                            + cd.getTotalBytes()
+                            + " "
+                            + EnumChatFormatting.GRAY
+                            + GuiText.BytesUsed.getLocal());
+            lines.add(
+                    EnumChatFormatting.WHITE + NumberFormat.getInstance().format(cd.getStoredItemTypes())
+                            + EnumChatFormatting.GRAY
+                            + " "
+                            + GuiText.Of.getLocal()
+                            + " "
+                            + EnumChatFormatting.DARK_GREEN
+                            + cd.getTotalItemTypes()
+                            + " "
+                            + EnumChatFormatting.GRAY
+                            + GuiText.Types.getLocal());
         }
     }
 

@@ -13,9 +13,6 @@
 
 package appeng.api.storage;
 
-import static appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE;
-import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
-
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.IIcon;
@@ -39,17 +36,6 @@ public interface ICellHandler {
      */
     boolean isCell(ItemStack is);
 
-    @Deprecated
-    default IMEInventoryHandler getCellInventory(ItemStack is, ISaveProvider host, StorageChannel channel) {
-        if (channel == StorageChannel.ITEMS) {
-            return this.getCellInventory(is, host, ITEM_STACK_TYPE);
-        }
-        if (channel == StorageChannel.FLUIDS) {
-            return this.getCellInventory(is, host, FLUID_STACK_TYPE);
-        }
-        return null;
-    }
-
     /**
      * If you cannot handle the provided item, return null
      *
@@ -57,17 +43,9 @@ public interface ICellHandler {
      * @param host anytime the contents of your storage cell changes it should use this to request a save, please note,
      *             this value can be null.
      * @param type the stack type requested.
-     * @return a new IMEHandler for the provided item
+     * @return a new storage cell inventory for the provided item
      */
-    default IMEInventoryHandler getCellInventory(ItemStack is, ISaveProvider host, IAEStackType<?> type) {
-        if (type == ITEM_STACK_TYPE) {
-            return this.getCellInventory(is, host, StorageChannel.ITEMS);
-        }
-        if (type == FLUID_STACK_TYPE) {
-            return this.getCellInventory(is, host, StorageChannel.FLUIDS);
-        }
-        return null;
-    }
+    StorageCell getCellInventory(ItemStack is, ISaveProvider host, IAEStackType<?> type);
 
     /**
      * @return the ME Chest texture for light pixels this storage cell type, should be 10x10 with 3px of transparent
@@ -101,32 +79,15 @@ public interface ICellHandler {
      * @param player      player opening chest gui
      * @param chest       to be opened chest
      * @param cellHandler cell handler
-     * @param inv         inventory handler
+     * @param inv         cell inventory
      * @param is          item
      * @param chan        storage channel
      */
-    void openChestGui(EntityPlayer player, IChestOrDrive chest, ICellHandler cellHandler, IMEInventoryHandler inv,
-            ItemStack is, StorageChannel chan);
-
-    /**
-     * 0 - cell is missing.
-     * <p>
-     * 1 - green, ( usually means the cell is 100% free )
-     * <p>
-     * 2 - blue, ( usually means available room for types or items. )
-     * <p>
-     * 3 - orange, ( usually means available room for items, but not types. )
-     * <p>
-     * 4 - red, ( usually means the cell is 100% full )
-     *
-     * @param is      the cell item. ( use the handler for any details you can )
-     * @param handler the handler for the cell is provides for reference, you can cast this to your handler.
-     * @return get the status of the cell based on its contents.
-     */
-    int getStatusForCell(ItemStack is, IMEInventory handler);
+    void openChestGui(EntityPlayer player, IChestOrDrive chest, ICellHandler cellHandler, StorageCell inv, ItemStack is,
+            StorageChannel chan);
 
     /**
      * @return the ae/t to drain for this storage cell inside a chest/drive.
      */
-    double cellIdleDrain(ItemStack is, IMEInventory handler);
+    double cellIdleDrain(ItemStack is, StorageCell handler);
 }

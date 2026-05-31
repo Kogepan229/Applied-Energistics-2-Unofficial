@@ -12,14 +12,6 @@ package appeng.tile.storage;
 
 import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
-import java.util.List;
-import java.util.Map;
-
-import javax.annotation.Nonnull;
-
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.inventory.IInventory;
 import net.minecraft.item.ItemStack;
@@ -34,26 +26,29 @@ import appeng.api.implementations.tiles.IChestOrDrive;
 import appeng.api.implementations.tiles.IColorableTile;
 import appeng.api.networking.GridFlags;
 import appeng.api.networking.IGridNode;
-import appeng.api.networking.events.MENetworkCellArrayUpdate;
 import appeng.api.networking.events.MENetworkChannelsChanged;
 import appeng.api.networking.events.MENetworkEventSubscribe;
 import appeng.api.networking.events.MENetworkPowerStatusChange;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.security.MachineSource;
-import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.networking.ticking.IGridTickable;
 import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
-import appeng.api.storage.ICellCacheRegistry;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.CellState;
 import appeng.api.storage.ICellHandler;
 import appeng.api.storage.ICellInventory;
-import appeng.api.storage.ICellInventoryHandler;
 import appeng.api.storage.ICellWorkbenchItem;
 import appeng.api.storage.IMEInventory;
-import appeng.api.storage.IMEInventoryHandler;
 import appeng.api.storage.ISaveProvider;
+import appeng.api.storage.IStorageProvider;
+import appeng.api.storage.IStorageScanProvider;
+import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageCell;
+import appeng.api.storage.StorageMountOptions;
+import appeng.api.storage.StorageMounts;
+import appeng.api.storage.StorageScanTargets;
 import appeng.api.storage.data.AEStackTypeRegistry;
-import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.util.AECableType;
@@ -65,18 +60,16 @@ import appeng.items.AEBaseCell;
 import appeng.items.materials.ItemMultiMaterial;
 import appeng.items.storage.ItemBasicStorageCell;
 import appeng.me.GridAccessException;
-import appeng.me.storage.MEInventoryHandler;
 import appeng.tile.TileEvent;
 import appeng.tile.events.TileEventType;
 import appeng.tile.grid.AENetworkInvTile;
 import appeng.tile.inventory.AppEngInternalInventory;
 import appeng.tile.inventory.InvOperation;
-import appeng.util.IterationCounter;
 import appeng.util.Platform;
 import io.netty.buffer.ByteBuf;
 
-public class TileDrive extends AENetworkInvTile
-        implements IChestOrDrive, IPriorityHost, IGridTickable, IColorableTile, IPrimaryGuiIconProvider {
+public class TileDrive extends AENetworkInvTile implements IChestOrDrive, IPriorityHost, IGridTickable, IColorableTile,
+        IPrimaryGuiIconProvider, IStorageProvider, IStorageScanProvider {
 
     private static final int INV_SIZE = 10;
     /**
@@ -88,11 +81,9 @@ public class TileDrive extends AENetworkInvTile
     private final int[] sides = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
     private final AppEngInternalInventory inv = new AppEngInternalInventory(this, INV_SIZE);
     private final ICellHandler[] handlersBySlot = new ICellHandler[INV_SIZE];
-    private final MEInventoryHandler<IAEItemStack>[] invBySlot = new MEInventoryHandler[INV_SIZE];
+    private final StorageCell[] storageBySlot = new StorageCell[INV_SIZE];
     private final BaseActionSource mySrc;
     private boolean isCached = false;
-    @SuppressWarnings("rawtypes")
-    private final Map<IAEStackType<?>, List<IMEInventoryHandler>> cellsMap = new IdentityHashMap<>();
     private AEColor paintedColor = AEColor.Transparent;
     /**
      * Bit mask representing the state of all cells and the active status of the drive. The lower 20 bits represent the
@@ -122,24 +113,17 @@ public class TileDrive extends AENetworkInvTile
     }
 
     @Override
-    public int getCellStatus(final int slot) {
+    public CellState getCellStatus(final int slot) {
         if (Platform.isClient()) {
-            return (this.state >> (slot * 3)) & 0b111;
+            return CellState.fromOrdinal((this.state >> (slot * 3)) & 0b111);
         }
 
-        final ItemStack cell = this.inv.getStackInSlot(2);
-        final ICellHandler ch = this.handlersBySlot[slot];
-
-        final MEInventoryHandler<IAEItemStack> handler = this.invBySlot[slot];
-        if (handler == null) {
-            return 0;
+        final StorageCell storage = this.storageBySlot[slot];
+        if (storage == null) {
+            return CellState.ABSENT;
         }
 
-        if (ch != null) {
-            return ch.getStatusForCell(cell, handler.getInternal());
-        }
-
-        return 0;
+        return storage.getStatus();
     }
 
     @Override
@@ -148,25 +132,23 @@ public class TileDrive extends AENetworkInvTile
             return (this.type >> (slot * 2)) & 0b11;
         }
 
-        final MEInventoryHandler<IAEItemStack> handler = this.invBySlot[slot];
-        if (handler == null) {
+        final StorageCell storage = this.storageBySlot[slot];
+        if (storage == null) {
             return 0;
         }
-        if (handler.getInternal() instanceof ICellCacheRegistry iccr) {
-            switch (iccr.getCellType()) {
-                case ITEM:
-                    return 0;
-                case FLUID:
-                    return 1;
-                case ESSENTIA:
-                    return 2;
-            }
+        if (storage.getStackType() == appeng.util.item.AEItemStackType.ITEM_STACK_TYPE) {
+            return 0;
         }
-        return 0;
+        if (storage.getStackType() == appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE) {
+            return 1;
+        }
+        return 2;
     }
 
-    public MEInventoryHandler<IAEItemStack> getCellInvBySlot(final int slot) {
-        return this.invBySlot[slot];
+    @Override
+    public MEStorage getCellInventory(final int slot) {
+        this.updateState();
+        return this.storageBySlot[slot];
     }
 
     @Override
@@ -232,15 +214,11 @@ public class TileDrive extends AENetworkInvTile
 
         if (this.wasActive != currentActive) {
             this.wasActive = currentActive;
-            try {
-                this.getProxy().getGrid().postEvent(new MENetworkCellArrayUpdate());
-            } catch (final GridAccessException e) {
-                // :P
-            }
+            IStorageProvider.requestUpdate(this.getProxy().getNode());
         }
 
         for (int x = 0; x < this.getCellCount(); x++) {
-            newState |= ((this.getCellStatus(x) & 0b111) << (3 * x));
+            newState |= (this.getCellStatus(x).ordinal() << (3 * x));
             newType |= ((this.getCellType(x) & 0b11) << (2 * x));
         }
 
@@ -285,10 +263,8 @@ public class TileDrive extends AENetworkInvTile
         }
 
         try {
-            this.getProxy().getGrid().postEvent(new MENetworkCellArrayUpdate());
-
-            final IStorageGrid gs = this.getProxy().getStorage();
-            Platform.postChanges(gs, removed, added, this.mySrc);
+            IStorageProvider.requestUpdate(this.getProxy().getNode());
+            this.getProxy().getStorage().invalidateCache();
         } catch (final GridAccessException ignored) {}
 
         this.markForUpdate();
@@ -301,16 +277,11 @@ public class TileDrive extends AENetworkInvTile
 
     private void updateState() {
         if (!this.isCached) {
-            this.cellsMap.clear();
-            for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-                this.cellsMap.put(type, new ArrayList<>());
-            }
-
             double power = 2.0;
 
             for (int x = 0; x < this.inv.getSizeInventory(); x++) {
                 final ItemStack is = this.inv.getStackInSlot(x);
-                this.invBySlot[x] = null;
+                this.storageBySlot[x] = null;
                 this.handlersBySlot[x] = null;
 
                 if (is != null) {
@@ -318,17 +289,10 @@ public class TileDrive extends AENetworkInvTile
 
                     if (this.handlersBySlot[x] != null) {
                         for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-                            IMEInventoryHandler cell = this.handlersBySlot[x].getCellInventory(is, this, type);
-                            if (cell != null) {
-                                power += this.handlersBySlot[x].cellIdleDrain(is, cell);
-
-                                final MEInventoryHandler<IAEItemStack> ih = new DriveWatcher<IAEItemStack>(
-                                        cell,
-                                        cell.getStackType());
-                                ih.setPriority(this.priority);
-                                this.invBySlot[x] = ih;
-                                this.cellsMap.get(type).add(ih);
-
+                            StorageCell storage = this.handlersBySlot[x].getCellInventory(is, this, type);
+                            if (storage != null) {
+                                power += storage.getIdleDrain();
+                                this.storageBySlot[x] = storage;
                                 break;
                             }
                         }
@@ -342,12 +306,43 @@ public class TileDrive extends AENetworkInvTile
         }
     }
 
-    /// For compatibility with EquivalentEnergistics
-    /// https://github.com/GTNewHorizons/Applied-Energistics-2-Unofficial/issues/1225
-    private static class DriveWatcher<T extends IAEStack<T>> extends MEInventoryHandler<T> {
+    @Override
+    public void mountInventories(StorageMounts storageMounts) {
+        if (!this.getProxy().isActive()) {
+            return;
+        }
+        this.updateState();
+        for (int slot = 0; slot < this.storageBySlot.length; slot++) {
+            StorageCell storage = this.storageBySlot[slot];
+            if (storage != null) {
+                storageMounts.mount(
+                        storage,
+                        StorageMountOptions.builder().priority(this.priority).sticky(storage.isSticky()).build());
+            }
+        }
+    }
 
-        public DriveWatcher(final IMEInventory<T> i, final IAEStackType<T> type) {
-            super(i, type);
+    @Override
+    public void collectStorageScanTargets(StorageScanTargets targets) {
+        if (!this.getProxy().isActive()) {
+            return;
+        }
+        this.updateState();
+        final DimensionalCoord location = this.getLocation();
+        for (int slot = 0; slot < this.storageBySlot.length; slot++) {
+            if (this.storageBySlot[slot] instanceof ICellInventory<?>cell) {
+                targets.addCell(
+                        cell.getItemStack(),
+                        cell,
+                        cell.getStackType(),
+                        slot,
+                        cell.getConfigAEInventory(),
+                        location,
+                        cell.getStoredItemTypes(),
+                        cell.getTotalItemTypes(),
+                        cell.getUsedBytes(),
+                        cell.getTotalBytes());
+            }
         }
     }
 
@@ -355,17 +350,6 @@ public class TileDrive extends AENetworkInvTile
     public void onReady() {
         super.onReady();
         this.updateState();
-    }
-
-    @Override
-    @Nonnull
-    @SuppressWarnings("rawtypes")
-    public List<IMEInventoryHandler> getCellArray(IAEStackType<?> type) {
-        if (this.getProxy().isActive()) {
-            this.updateState();
-            return this.cellsMap.get(type);
-        }
-        return Collections.emptyList();
     }
 
     @Override
@@ -381,11 +365,7 @@ public class TileDrive extends AENetworkInvTile
         this.isCached = false; // recalculate the storage cell.
         this.updateState();
 
-        try {
-            this.getProxy().getGrid().postEvent(new MENetworkCellArrayUpdate());
-        } catch (final GridAccessException e) {
-            // :P
-        }
+        IStorageProvider.requestUpdate(this.getProxy().getNode());
     }
 
     @Override
@@ -393,25 +373,22 @@ public class TileDrive extends AENetworkInvTile
         this.worldObj.markTileEntityChunkModified(this.xCoord, this.yCoord, this.zCoord, this);
     }
 
-    public static void partitionStorageCellToItemsOnCell(ICellInventoryHandler handler) {
-        ICellInventory cellInventory = handler.getCellInv();
+    public static void partitionStorageCellToItemsOnCell(ICellInventory cellInventory) {
         if (cellInventory != null) {
             if (cellInventory.getStoredItemTypes() != 0) {
                 int idx = 0;
-                for (Object partitionStack : handler.getAvailableItems(
-                        cellInventory.getStackType().createPrimitiveList(),
-                        IterationCounter.fetchNewId())) {
-                    final IAEStack<?> aes = ((IAEStack<?>) partitionStack).copy();
-                    aes.setStackSize(1);
-                    cellInventory.getConfigAEInventory().putAEStackInSlot(idx++, aes);
+                KeyCounter available = new KeyCounter();
+                cellInventory.getAvailableStacks(available);
+                for (var entry : available) {
+                    final IAEStack<?> stack = entry.getKey().toAEStack(1);
+                    cellInventory.getConfigAEInventory().putAEStackInSlot(idx++, stack);
                 }
                 cellInventory.getConfigAEInventory().markDirty();
             }
         }
     }
 
-    public static void unpartitionStorageCell(ICellInventoryHandler handler) {
-        ICellInventory cellInventory = handler.getCellInv();
+    public static void unpartitionStorageCell(ICellInventory cellInventory) {
         if (cellInventory != null) {
             for (int i = 0; i < cellInventory.getConfigAEInventory().getSizeInventory(); i++) {
                 cellInventory.getConfigAEInventory().putAEStackInSlot(i, null);
@@ -422,13 +399,12 @@ public class TileDrive extends AENetworkInvTile
 
     public static boolean applyStickyCardToItemStorageCell(ICellHandler cellHandler, ItemStack cell, ISaveProvider host,
             ICellWorkbenchItem cellItem) {
-        final IMEInventoryHandler<?> inv = cellHandler.getCellInventory(
+        final StorageCell inv = cellHandler.getCellInventory(
                 cell,
                 host,
                 cell.getItem() instanceof AEBaseCell abc ? abc.getStackType() : ITEM_STACK_TYPE);
-        if (inv instanceof ICellInventoryHandler handler) {
-            final ICellInventory cellInventory = handler.getCellInv();
-            if (cellInventory != null && cellInventory.getStoredItemTypes() > 0) {
+        if (inv instanceof ICellInventory cellInventory) {
+            if (cellInventory.getStoredItemTypes() > 0) {
                 IInventory cellUpgrades = cellItem.getUpgradesInventory(cell);
                 int freeSlot = -1;
                 for (int i = 0; i < cellUpgrades.getSizeInventory(); i++) {
@@ -466,15 +442,15 @@ public class TileDrive extends AENetworkInvTile
             if (ItemBasicStorageCell.checkInvalidForLockingAndStickyCarding(cell, cellHandler)) {
                 continue;
             }
-            final IMEInventoryHandler<?> inv = cellHandler.getCellInventory(
+            final StorageCell inv = cellHandler.getCellInventory(
                     cell,
                     this,
                     cell.getItem() instanceof AEBaseCell abc ? abc.getStackType() : ITEM_STACK_TYPE);
-            if (inv instanceof ICellInventoryHandler handler) {
-                if (ItemBasicStorageCell.cellIsPartitioned(handler)) {
-                    unpartitionStorageCell(handler);
+            if (inv instanceof ICellInventory cellInventory) {
+                if (ItemBasicStorageCell.cellIsPartitioned(cellInventory)) {
+                    unpartitionStorageCell(cellInventory);
                 } else {
-                    partitionStorageCellToItemsOnCell(handler);
+                    partitionStorageCellToItemsOnCell(cellInventory);
                 }
                 res = true;
             }
@@ -483,9 +459,7 @@ public class TileDrive extends AENetworkInvTile
             this.isCached = false;
             this.updateState();
         }
-        try {
-            this.getProxy().getGrid().postEvent(new MENetworkCellArrayUpdate());
-        } catch (final GridAccessException ignored) {}
+        IStorageProvider.requestUpdate(this.getProxy().getNode());
         return res;
     }
 
@@ -508,9 +482,7 @@ public class TileDrive extends AENetworkInvTile
             this.isCached = false;
             this.updateState();
         }
-        try {
-            this.getProxy().getGrid().postEvent(new MENetworkCellArrayUpdate());
-        } catch (final GridAccessException ignored) {}
+        IStorageProvider.requestUpdate(this.getProxy().getNode());
         return res;
     }
 

@@ -28,7 +28,7 @@ import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.security.MachineSource;
 import appeng.api.networking.ticking.IGridTickable;
 import appeng.api.networking.ticking.TickRateModulation;
-import appeng.api.storage.IMEMonitor;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageName;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
@@ -237,7 +237,7 @@ public abstract class PartSharedItemBus<StackType extends IAEStack<StackType>> e
 
     public abstract IAEStackType<StackType> getStackType();
 
-    protected abstract IMEMonitor<StackType> getMonitor();
+    protected abstract MEStorage getInventory();
 
     protected boolean supportFuzzy() {
         return false;

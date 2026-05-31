@@ -47,10 +47,11 @@ import appeng.api.implementations.items.IItemGroup;
 import appeng.api.implementations.items.IStorageCell;
 import appeng.api.implementations.tiles.IColorableTile;
 import appeng.api.networking.security.BaseActionSource;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.ICellInventory;
-import appeng.api.storage.ICellInventoryHandler;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.StorageChannel;
+import appeng.api.storage.StorageCell;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IItemList;
@@ -73,15 +74,14 @@ import appeng.items.contents.CellConfigLegacy;
 import appeng.items.contents.CellUpgrades;
 import appeng.items.misc.ItemPaintBall;
 import appeng.items.tools.powered.powersink.AEBasePoweredItem;
-import appeng.me.storage.CellInventoryHandler;
 import appeng.tile.inventory.IAEStackInventory;
 import appeng.tile.misc.TilePaint;
 import appeng.util.ItemSorters;
-import appeng.util.IterationCounter;
 import appeng.util.Platform;
 import appeng.util.item.AEItemStack;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import xonin.backhand.api.core.BackhandUtils;
 import xonin.backhand.api.core.IBackhandPlayer;
 
@@ -182,9 +182,8 @@ public class ToolColorApplicator extends AEBasePoweredItem
             return false;
         }
 
-        final IMEInventory<IAEItemStack> inv = AEApi.instance().registries().cell()
-                .getCellInventory(stack, null, StorageChannel.ITEMS);
-        if (inv == null) {
+        final StorageCell storage = AEApi.instance().registries().cell().getCellInventory(stack, null, ITEM_STACK_TYPE);
+        if (storage == null) {
             return false;
         }
 
@@ -194,14 +193,12 @@ public class ToolColorApplicator extends AEBasePoweredItem
         }
         activeConfig.stackSize = 1;
 
-        final IAEItemStack extractedSim = inv
-                .extractItems(AEItemStack.create(activeConfig), Actionable.SIMULATE, new BaseActionSource());
-
-        if (extractedSim == null) {
+        final AEItemKey activeKey = AEItemKey.of(activeConfig);
+        if (activeKey == null || storage.extract(activeKey, 1, Actionable.SIMULATE, new BaseActionSource()) <= 0) {
             return false;
         }
 
-        ItemStack paintSource = extractedSim.getItemStack();
+        ItemStack paintSource = activeKey.toStack(1);
         AEColor paintColor = this.getColorFromItem(paintSource);
 
         TileEntity targetTe = world.getTileEntity(trueX, trueY, trueZ);
@@ -217,12 +214,10 @@ public class ToolColorApplicator extends AEBasePoweredItem
 
         if (success) {
             if (this.consumePowerAndItemsForTe(targetTe)) {
-                inv.extractItems(AEItemStack.create(paintSource), Actionable.MODULATE, new BaseActionSource());
+                storage.extract(activeKey, 1, Actionable.MODULATE, new BaseActionSource());
                 this.extractAEPower(stack, POWER_PER_USE);
 
-                final IAEItemStack newStack = inv
-                        .extractItems(AEItemStack.create(activeConfig), Actionable.SIMULATE, new BaseActionSource());
-                if (newStack == null) {
+                if (storage.extract(activeKey, 1, Actionable.SIMULATE, new BaseActionSource()) <= 0) {
                     this.cycleColors(stack, this.getColor(stack), 1);
 
                 }
@@ -339,12 +334,9 @@ public class ToolColorApplicator extends AEBasePoweredItem
     private ItemStack findNextColor(final ItemStack is, final ItemStack anchor, final int scrollOffset) {
         ItemStack newColor = null;
 
-        final IMEInventory<IAEItemStack> inv = AEApi.instance().registries().cell()
-                .getCellInventory(is, null, StorageChannel.ITEMS);
-        if (inv != null) {
-            final IItemList<IAEItemStack> itemList = inv.getAvailableItems(
-                    AEApi.instance().storage().createSortedItemList(),
-                    IterationCounter.fetchNewId());
+        final StorageCell storage = AEApi.instance().registries().cell().getCellInventory(is, null, ITEM_STACK_TYPE);
+        if (storage != null) {
+            final IItemList<IAEItemStack> itemList = this.getAvailableItemStacks(storage);
             if (anchor == null) {
                 final IAEItemStack firstItem = itemList.getFirstItem();
                 if (firstItem != null) {
@@ -364,9 +356,10 @@ public class ToolColorApplicator extends AEBasePoweredItem
                 }
 
                 IAEItemStack where = list.getFirst();
+                final IAEItemStack anchorStack = AEItemStack.create(anchor);
                 int cycles = 1 + list.size();
 
-                while (cycles > 0 && !where.equals(anchor)) {
+                while (cycles > 0 && !where.equals(anchorStack)) {
                     list.addLast(list.removeFirst());
                     cycles--;
                     where = list.getFirst();
@@ -389,6 +382,19 @@ public class ToolColorApplicator extends AEBasePoweredItem
         }
 
         return newColor;
+    }
+
+    private IItemList<IAEItemStack> getAvailableItemStacks(final StorageCell storage) {
+        final KeyCounter availableStacks = new KeyCounter();
+        storage.getAvailableStacks(availableStacks);
+
+        final IItemList<IAEItemStack> itemList = AEApi.instance().storage().createSortedItemList();
+        for (final Object2LongMap.Entry<AEKey> entry : availableStacks) {
+            if (entry.getKey() instanceof AEItemKey itemKey) {
+                itemList.add(itemKey.toAEStack(entry.getLongValue()));
+            }
+        }
+        return itemList;
     }
 
     public void setColor(final ItemStack is, final AEColor newColor) {
@@ -470,13 +476,10 @@ public class ToolColorApplicator extends AEBasePoweredItem
 
         Map<AEColor, Long> availableColors = new HashMap<>();
 
-        final IMEInventory<IAEItemStack> inv = AEApi.instance().registries().cell()
-                .getCellInventory(stack, null, StorageChannel.ITEMS);
+        final StorageCell storage = AEApi.instance().registries().cell().getCellInventory(stack, null, ITEM_STACK_TYPE);
 
-        if (inv != null) {
-            final IItemList<IAEItemStack> itemList = inv.getAvailableItems(
-                    AEApi.instance().storage().createSortedItemList(),
-                    IterationCounter.fetchNewId());
+        if (storage != null) {
+            final IItemList<IAEItemStack> itemList = this.getAvailableItemStacks(storage);
 
             for (final IAEItemStack aeItem : itemList) {
                 if (aeItem != null) {
@@ -503,27 +506,23 @@ public class ToolColorApplicator extends AEBasePoweredItem
             final boolean displayMoreInfo) {
         super.addCheckedInformation(stack, player, lines, displayMoreInfo);
 
-        final IMEInventory<IAEItemStack> cdi = AEApi.instance().registries().cell()
-                .getCellInventory(stack, null, StorageChannel.ITEMS);
+        final StorageCell cdi = AEApi.instance().registries().cell().getCellInventory(stack, null, ITEM_STACK_TYPE);
 
-        if (cdi instanceof CellInventoryHandler) {
-            final ICellInventory cd = ((ICellInventoryHandler) cdi).getCellInv();
-            if (cd != null) {
-                lines.add(
-                        cd.getUsedBytes() + " "
-                                + GuiText.Of.getLocal()
-                                + ' '
-                                + cd.getTotalBytes()
-                                + ' '
-                                + GuiText.BytesUsed.getLocal());
-                lines.add(
-                        cd.getStoredItemTypes() + " "
-                                + GuiText.Of.getLocal()
-                                + ' '
-                                + cd.getTotalItemTypes()
-                                + ' '
-                                + GuiText.Types.getLocal());
-            }
+        if (cdi instanceof ICellInventory cd) {
+            lines.add(
+                    cd.getUsedBytes() + " "
+                            + GuiText.Of.getLocal()
+                            + ' '
+                            + cd.getTotalBytes()
+                            + ' '
+                            + GuiText.BytesUsed.getLocal());
+            lines.add(
+                    cd.getStoredItemTypes() + " "
+                            + GuiText.Of.getLocal()
+                            + ' '
+                            + cd.getTotalItemTypes()
+                            + ' '
+                            + GuiText.Types.getLocal());
         }
     }
 

@@ -19,7 +19,6 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.Vec3;
 
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 import appeng.api.config.Settings;
 import appeng.api.config.SortDir;
@@ -27,12 +26,10 @@ import appeng.api.config.SortOrder;
 import appeng.api.config.ViewItems;
 import appeng.api.implementations.tiles.IViewCellStorage;
 import appeng.api.networking.IGrid;
-import appeng.api.storage.IMEMonitor;
 import appeng.api.storage.ITerminalHost;
 import appeng.api.storage.ITerminalPins;
 import appeng.api.storage.ITerminalTypeFilterProvider;
-import appeng.api.storage.data.IAEFluidStack;
-import appeng.api.storage.data.IAEItemStack;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.util.IConfigManager;
 import appeng.core.sync.GuiBridge;
@@ -40,6 +37,7 @@ import appeng.helpers.IPrimaryGuiIconProvider;
 import appeng.items.contents.PinsHandler;
 import appeng.items.contents.PinsHolder;
 import appeng.me.GridAccessException;
+import appeng.me.storage.NullMEStorage;
 import appeng.tile.inventory.AppEngInternalInventory;
 import appeng.tile.inventory.IAEAppEngInventory;
 import appeng.tile.inventory.InvOperation;
@@ -133,33 +131,13 @@ public abstract class AbstractPartTerminal extends AbstractPartDisplay implement
     }
 
     @Override
-    public IMEMonitor<IAEItemStack> getItemInventory() {
+    public MEStorage getInventory() {
         try {
-            return this.getProxy().getStorage().getItemInventory();
+            return this.getProxy().getStorage().getInventory();
         } catch (final GridAccessException e) {
             // err nope?
         }
-        return null;
-    }
-
-    @Override
-    public IMEMonitor<IAEFluidStack> getFluidInventory() {
-        try {
-            return this.getProxy().getStorage().getFluidInventory();
-        } catch (final GridAccessException e) {
-            // err nope?
-        }
-        return null;
-    }
-
-    @Override
-    public @Nullable IMEMonitor<?> getMEMonitor(@NotNull IAEStackType<?> type) {
-        try {
-            return this.getProxy().getStorage().getMEMonitor(type);
-        } catch (final GridAccessException e) {
-            // err nope?
-        }
-        return null;
+        return NullMEStorage.INSTANCE;
     }
 
     @Override

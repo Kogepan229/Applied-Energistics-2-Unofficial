@@ -31,12 +31,12 @@ import appeng.api.exceptions.MissingDefinition;
 import appeng.api.implementations.items.IItemGroup;
 import appeng.api.implementations.items.IStorageCell;
 import appeng.api.implementations.items.IUpgradeModule;
+import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.ICellHandler;
-import appeng.api.storage.ICellInventoryHandler;
-import appeng.api.storage.IMEInventoryHandler;
+import appeng.api.storage.ICellInventory;
+import appeng.api.storage.StorageCell;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
-import appeng.api.storage.data.IItemList;
 import appeng.core.AEConfig;
 import appeng.core.features.AEFeature;
 import appeng.core.localization.GuiText;
@@ -47,10 +47,8 @@ import appeng.items.contents.CellUpgrades;
 import appeng.items.materials.MaterialType;
 import appeng.items.storage.ItemBasicStorageCell;
 import appeng.me.storage.CellInventory;
-import appeng.me.storage.CellInventoryHandler;
 import appeng.tile.inventory.IAEStackInventory;
 import appeng.util.InventoryAdaptor;
-import appeng.util.IterationCounter;
 import appeng.util.Platform;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
@@ -108,25 +106,20 @@ public abstract class AEBaseCell extends AEBaseItem implements IStorageCell, IIt
                 || (cell.getItem() instanceof ItemBasicStorageCell storageCell && storageCell.getTotalTypes(cell) == 0);
     }
 
-    public static boolean cellIsPartitioned(ICellInventoryHandler cellHandler) {
-        return cellHandler != null && cellHandler.getCellInv() != null
-                && cellHandler.getCellInv().getConfigAEInventory() != null
-                && IntStream.range(0, cellHandler.getCellInv().getConfigAEInventory().getSizeInventory())
-                        .anyMatch(i -> cellHandler.getCellInv().getConfigAEInventory().getAEStackInSlot(i) != null);
+    public static boolean cellIsPartitioned(ICellInventory<?> cellInventory) {
+        return cellInventory != null && cellInventory.getConfigAEInventory() != null
+                && IntStream.range(0, cellInventory.getConfigAEInventory().getSizeInventory())
+                        .anyMatch(i -> cellInventory.getConfigAEInventory().getAEStackInSlot(i) != null);
     }
 
     @SideOnly(Side.CLIENT)
     @Override
     public void addCheckedInformation(final ItemStack stack, final EntityPlayer player, final List<String> lines,
             final boolean displayMoreInfo) {
-        final IMEInventoryHandler<?> inventory = AEApi.instance().registries().cell()
+        final StorageCell inventory = AEApi.instance().registries().cell()
                 .getCellInventory(stack, null, this.getStackType());
 
-        if (!(inventory instanceof CellInventoryHandler handler)) {
-            return;
-        }
-
-        if (!(handler.getCellInv() instanceof CellInventory cellInventory)) {
+        if (!(inventory instanceof CellInventory cellInventory)) {
             return;
         }
 
@@ -156,19 +149,20 @@ public abstract class AEBaseCell extends AEBaseItem implements IStorageCell, IIt
                         + GuiText.Types.getLocal());
 
         if (cellInventory.getTotalItemTypes() == 1 && cellInventory.getStoredItemTypes() != 0) {
-            IAEStack<?> aes = handler.getAvailableItems(
-                    cellInventory.getStackType().createPrimitiveList(),
-                    IterationCounter.fetchNewId()).getFirstItem();
+            KeyCounter stacks = new KeyCounter();
+            cellInventory.getAvailableStacks(stacks);
+            IAEStack<?> aes = stacks.getFirstKey().toAEStack();
             lines.add(GuiText.Contains.getLocal() + ": " + aes.getDisplayName());
         }
 
-        if (handler.isPreformatted()) {
+        if (cellInventory.isPreformatted()) {
             String filter = cellInventory.getOreFilter();
             if (filter.isEmpty()) {
-                final String list = (handler.getIncludeExcludeMode() == IncludeExclude.WHITELIST ? GuiText.Included
+                final String list = (cellInventory.getIncludeExcludeMode() == IncludeExclude.WHITELIST
+                        ? GuiText.Included
                         : GuiText.Excluded).getLocal();
 
-                if (handler.isFuzzy()) {
+                if (cellInventory.isFuzzy()) {
                     lines.add(GuiText.Partitioned.getLocal() + " - " + list + ' ' + GuiText.Fuzzy.getLocal());
                 } else {
                     lines.add(GuiText.Partitioned.getLocal() + " - " + list + ' ' + GuiText.Precise.getLocal());
@@ -200,7 +194,7 @@ public abstract class AEBaseCell extends AEBaseItem implements IStorageCell, IIt
                 lines.add(GuiText.PartitionedOre.getLocal() + " : " + filter);
             }
 
-            if (handler.getSticky()) {
+            if (cellInventory.isSticky()) {
                 lines.add(GuiText.Sticky.getLocal());
             }
         }
@@ -316,12 +310,12 @@ public abstract class AEBaseCell extends AEBaseItem implements IStorageCell, IIt
                 return false;
             }
             final InventoryPlayer playerInventory = player.inventory;
-            final IMEInventoryHandler inv = AEApi.instance().registries().cell()
+            final StorageCell inv = AEApi.instance().registries().cell()
                     .getCellInventory(stack, null, this.getStackType());
             if (inv != null && playerInventory.getCurrentItem() == stack) {
                 final InventoryAdaptor ia = InventoryAdaptor.getAdaptor(player, ForgeDirection.UNKNOWN);
-                final IItemList<?> list = inv
-                        .getAvailableItems(this.getStackType().createList(), IterationCounter.fetchNewId());
+                final KeyCounter list = new KeyCounter();
+                inv.getAvailableStacks(list);
                 if (list.isEmpty() && ia != null) {
                     playerInventory.setInventorySlotContents(playerInventory.currentItem, null);
 

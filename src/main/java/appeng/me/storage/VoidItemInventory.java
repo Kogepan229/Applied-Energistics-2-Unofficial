@@ -12,16 +12,15 @@ package appeng.me.storage;
 
 import javax.annotation.Nonnull;
 
-import appeng.api.config.AccessRestriction;
 import appeng.api.config.Actionable;
 import appeng.api.networking.security.BaseActionSource;
-import appeng.api.storage.IMEInventoryHandler;
+import appeng.api.storage.IMEInventory;
 import appeng.api.storage.StorageChannel;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IItemList;
 import appeng.tile.misc.TileCondenser;
 
-public class VoidItemInventory implements IMEInventoryHandler<IAEItemStack> {
+public class VoidItemInventory implements IMEInventory<IAEItemStack> {
 
     private final TileCondenser target;
 
@@ -61,33 +60,4 @@ public class VoidItemInventory implements IMEInventoryHandler<IAEItemStack> {
         return StorageChannel.ITEMS;
     }
 
-    @Override
-    public AccessRestriction getAccess() {
-        return AccessRestriction.WRITE;
-    }
-
-    @Override
-    public boolean isPrioritized(final IAEItemStack input) {
-        return false;
-    }
-
-    @Override
-    public boolean canAccept(final IAEItemStack input) {
-        return true;
-    }
-
-    @Override
-    public int getPriority() {
-        return 0;
-    }
-
-    @Override
-    public int getSlot() {
-        return 0;
-    }
-
-    @Override
-    public boolean validForPass(final int i) {
-        return i == 2;
-    }
 }

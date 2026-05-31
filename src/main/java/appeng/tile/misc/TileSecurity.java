@@ -21,6 +21,7 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.util.ChatComponentText;
 import net.minecraft.world.World;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.util.ForgeDirection;
@@ -43,11 +44,9 @@ import appeng.api.networking.events.MENetworkEventSubscribe;
 import appeng.api.networking.events.MENetworkPowerStatusChange;
 import appeng.api.networking.events.MENetworkSecurityChange;
 import appeng.api.networking.security.ISecurityProvider;
-import appeng.api.storage.IMEInventoryHandler;
-import appeng.api.storage.IMEMonitor;
+import appeng.api.storage.IMEInventory;
 import appeng.api.storage.ITerminalHost;
-import appeng.api.storage.MEMonitorHandler;
-import appeng.api.storage.data.IAEFluidStack;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.util.AECableType;
 import appeng.api.util.AEColor;
@@ -56,6 +55,7 @@ import appeng.api.util.IConfigManager;
 import appeng.core.localization.GuiText;
 import appeng.helpers.PlayerSecurityWrapper;
 import appeng.me.GridAccessException;
+import appeng.me.storage.IMEInventoryStorageAdapter;
 import appeng.me.storage.SecurityInventory;
 import appeng.tile.TileEvent;
 import appeng.tile.events.TileEventType;
@@ -75,7 +75,10 @@ public class TileSecurity extends AENetworkTile implements ITerminalHost, IAEApp
     private final AppEngInternalInventory configSlot = new AppEngInternalInventory(this, 1);
     private final IConfigManager cm = new ConfigManager(this);
     private final SecurityInventory inventory = new SecurityInventory(this);
-    private final MEMonitorHandler<IAEItemStack> securityMonitor = new MEMonitorHandler<>(this.inventory);
+    private final MEStorage securityInventory = new IMEInventoryStorageAdapter(
+            this.inventory,
+            this.inventory.getStackType(),
+            new ChatComponentText("Security Terminal"));
     private long securityKey;
     private AEColor paintedColor = AEColor.Transparent;
     private boolean isActive = false;
@@ -110,7 +113,7 @@ public class TileSecurity extends AENetworkTile implements ITerminalHost, IAEApp
         }
     }
 
-    IMEInventoryHandler<IAEItemStack> getSecurityInventory() {
+    IMEInventory<IAEItemStack> getSecurityInventory() {
         return this.inventory;
     }
 
@@ -229,13 +232,8 @@ public class TileSecurity extends AENetworkTile implements ITerminalHost, IAEApp
     }
 
     @Override
-    public IMEMonitor<IAEItemStack> getItemInventory() {
-        return this.securityMonitor;
-    }
-
-    @Override
-    public IMEMonitor<IAEFluidStack> getFluidInventory() {
-        return null;
+    public MEStorage getInventory() {
+        return this.securityInventory;
     }
 
     @Override

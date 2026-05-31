@@ -10,8 +10,9 @@
 
 package appeng.tile.storage;
 
-import java.util.Iterator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import net.minecraft.block.Block;
 import net.minecraft.inventory.IInventory;
@@ -34,21 +35,25 @@ import appeng.api.networking.IGridNode;
 import appeng.api.networking.energy.IEnergySource;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.security.MachineSource;
+import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.networking.ticking.IGridTickable;
 import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.IMEMonitor;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageCell;
 import appeng.api.storage.data.AEStackTypeRegistry;
-import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
-import appeng.api.storage.data.IItemList;
 import appeng.api.util.AECableType;
 import appeng.api.util.DimensionalCoord;
 import appeng.api.util.IConfigManager;
 import appeng.core.settings.TickRates;
 import appeng.helpers.Reflected;
 import appeng.me.GridAccessException;
+import appeng.me.cache.GridStorageCache;
+import appeng.me.storage.NetworkStorage;
+import appeng.me.storage.StorageScanContext;
 import appeng.parts.automation.BlockUpgradeInventory;
 import appeng.parts.automation.UpgradeInventory;
 import appeng.tile.TileEvent;
@@ -59,9 +64,9 @@ import appeng.tile.inventory.InvOperation;
 import appeng.util.ConfigManager;
 import appeng.util.IConfigManagerHost;
 import appeng.util.InventoryAdaptor;
-import appeng.util.IterationCounter;
 import appeng.util.Platform;
 import appeng.util.inv.WrapperInventoryRange;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 public class TileIOPort extends AENetworkInvTile implements IUpgradeableHost, IConfigManagerHost, IGridTickable {
 
@@ -100,7 +105,7 @@ public class TileIOPort extends AENetworkInvTile implements IUpgradeableHost, IC
     private YesNo lastRedstoneState;
     private boolean pendingRedstonePulse;
     private ItemStack currentCell;
-    private IMEInventory<?> cachedInventory;
+    private StorageCell cachedInventory;
     private int[] moveQueue = { 0, 0, 0, 0, 0, 0 };
 
     private static final class TransferResult {
@@ -366,21 +371,31 @@ public class TileIOPort extends AENetworkInvTile implements IUpgradeableHost, IC
                         return TickRateModulation.URGENT;
                     }
 
-                    final IMEInventory<?> inv = this.getInv(is);
-                    IMEMonitor<?> monitor = null;
+                    final StorageCell inv = this.getInv(is);
                     boolean sourceEmptyAfterTransfer = false;
                     boolean didWork = false;
                     boolean destinationFull = false;
                     if (inv != null) {
-                        monitor = this.getProxy().getStorage().getMEMonitor(inv.getStackType());
-                        if (monitor != null) {
-                            final long amountPerUnit = inv.getStackType().getAmountPerUnit();
+                        final IStorageGrid storageGrid = this.getProxy().getStorage();
+                        final MEStorage network = storageGrid.getInventory();
+                        if (network != null) {
+                            final long amountPerUnit = this.getAmountPerUnit(is);
                             final long transferBudget = amountToMove * amountPerUnit;
                             final TransferResult transferResult;
                             if (operationMode == OperationMode.EMPTY) {
-                                transferResult = this.transferContents(energy, inv, monitor, transferBudget);
+                                transferResult = this
+                                        .transferContents(energy, inv, network, null, null, transferBudget);
                             } else {
-                                transferResult = this.transferContents(energy, monitor, inv, transferBudget);
+                                final NetworkStorage prioritySource = storageGrid instanceof GridStorageCache gridStorageCache
+                                        ? gridStorageCache.getNetworkStorage()
+                                        : null;
+                                transferResult = this.transferContents(
+                                        energy,
+                                        network,
+                                        inv,
+                                        storageGrid.getCachedInventory(),
+                                        prioritySource,
+                                        transferBudget);
                             }
 
                             amountToMove = Platform.ceilDiv(transferResult.itemsLeftToMove, amountPerUnit);
@@ -439,12 +454,12 @@ public class TileIOPort extends AENetworkInvTile implements IUpgradeableHost, IC
         return this.upgrades.getInstalledUpgrades(u);
     }
 
-    private IMEInventory<?> getInv(final ItemStack is) {
+    private StorageCell getInv(final ItemStack is) {
         if (this.currentCell != is) {
             this.currentCell = is;
             this.cachedInventory = null;
             for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-                IMEInventory<?> inventory = AEApi.instance().registries().cell().getCellInventory(is, null, type);
+                StorageCell inventory = AEApi.instance().registries().cell().getCellInventory(is, null, type);
                 if (inventory != null) {
                     this.cachedInventory = inventory;
                     break;
@@ -455,64 +470,53 @@ public class TileIOPort extends AENetworkInvTile implements IUpgradeableHost, IC
         return this.cachedInventory;
     }
 
-    private TransferResult transferContents(final IEnergySource energy, final IMEInventory src,
-            final IMEInventory destination, long itemsToMove) {
-        final Iterator<? extends IAEStack<?>> it;
-        if (src instanceof IMEMonitor monitor) {
-            it = monitor.getAvailableItemsWithPriority(IterationCounter.fetchNewId()).getItems(true).distinct()
-                    .iterator();
-        } else {
-            it = src.getAvailableItems(src.getStackType().createList(), IterationCounter.fetchNewId()).iterator();
-        }
-
+    private TransferResult transferContents(final IEnergySource energy, final MEStorage src,
+            final MEStorage destination, final KeyCounter cachedSourceList, final NetworkStorage prioritySource,
+            long itemsToMove) {
         boolean didStuff;
-        boolean sourceHasRemainingItems = false;
         boolean destinationFull = false;
 
         do {
             didStuff = false;
 
-            while (it.hasNext()) {
-                final IAEStack<?> s = it.next();
-                final long availableBeforeExtract = s.getStackSize();
-                if (availableBeforeExtract > 0) {
-                    final IAEStack<?> extractStack = s.copy();
-                    extractStack.setStackSize(itemsToMove);
-                    final IAEStack<?> remainder = Platform
-                            .poweredInsert(energy, destination, extractStack, this.mySrc, Actionable.SIMULATE);
-
-                    long possible = extractStack.getStackSize();
-                    if (remainder != null) {
-                        possible -= remainder.getStackSize();
-                    }
-
-                    if (possible > 0) {
-                        extractStack.setStackSize(possible);
-
-                        final IAEStack<?> extracted = src.extractItems(extractStack, Actionable.MODULATE, this.mySrc);
-                        if (extracted != null) {
-                            possible = extracted.getStackSize();
-                            final IAEStack<?> failed = Platform
-                                    .poweredInsert(energy, destination, extracted.setCraftable(false), this.mySrc);
-
-                            if (failed != null) {
-                                possible -= failed.getStackSize();
-                                src.injectItems(failed, Actionable.MODULATE, this.mySrc);
-                                sourceHasRemainingItems = true;
+            if (prioritySource != null) {
+                final boolean[] moved = { false };
+                final long[] remainingItemsToMove = { itemsToMove };
+                final Set<AEKey> seenPriorityKeys = new HashSet<>();
+                prioritySource.buildAvailableStacksByPriority(new StorageScanContext())
+                        .forEach(true, (what, amount) -> {
+                            if (moved[0] || amount <= 0 || !seenPriorityKeys.add(what)) {
+                                return;
                             }
-
-                            if (possible > 0) {
-                                itemsToMove -= possible;
-                                didStuff = true;
-                                if (availableBeforeExtract > possible) {
-                                    sourceHasRemainingItems = true;
-                                }
+                            long remaining = this.transferStack(
+                                    energy,
+                                    src,
+                                    destination,
+                                    what,
+                                    remainingItemsToMove[0],
+                                    remainingItemsToMove[0]);
+                            if (remaining != remainingItemsToMove[0]) {
+                                remainingItemsToMove[0] = remaining;
+                                moved[0] = true;
                             }
+                        });
+                itemsToMove = remainingItemsToMove[0];
+                didStuff = moved[0];
+            } else {
+                final KeyCounter sourceList = new KeyCounter();
+                if (cachedSourceList == null) {
+                    src.getAvailableStacks(sourceList);
+                } else {
+                    sourceList.addAll(cachedSourceList);
+                }
 
-                            break;
-                        }
-                    } else {
-                        sourceHasRemainingItems = true;
+                for (Object2LongMap.Entry<AEKey> entry : sourceList) {
+                    long remaining = this
+                            .transferStack(energy, src, destination, entry.getKey(), entry.getLongValue(), itemsToMove);
+                    if (remaining != itemsToMove) {
+                        itemsToMove = remaining;
+                        didStuff = true;
+                        break;
                     }
                 }
             }
@@ -520,10 +524,36 @@ public class TileIOPort extends AENetworkInvTile implements IUpgradeableHost, IC
         if (itemsToMove > 0 && !didStuff) {
             destinationFull = true;
         }
-        return new TransferResult(itemsToMove, !sourceHasRemainingItems && !it.hasNext(), destinationFull);
+        final KeyCounter remaining = new KeyCounter();
+        src.getAvailableStacks(remaining);
+        return new TransferResult(itemsToMove, remaining.isEmpty(), destinationFull);
     }
 
-    private boolean shouldMove(final IMEInventory<?> inventory, final boolean sourceEmptyAfterTransfer,
+    private long transferStack(final IEnergySource energy, final MEStorage src, final MEStorage destination,
+            final AEKey what, final long availableBeforeExtract, final long itemsToMove) {
+        if (availableBeforeExtract <= 0) {
+            return itemsToMove;
+        }
+
+        long possible = destination
+                .insert(what, Math.min(availableBeforeExtract, itemsToMove), Actionable.SIMULATE, this.mySrc);
+
+        if (possible > 0) {
+            possible = Math.min(possible, itemsToMove);
+            final long extracted = src.extract(what, possible, Actionable.MODULATE, this.mySrc);
+            if (extracted > 0) {
+                final long inserted = Platform.poweredInsert(energy, destination, what, extracted, this.mySrc);
+                if (inserted < extracted) {
+                    src.insert(what, extracted - inserted, Actionable.MODULATE, this.mySrc);
+                }
+                return itemsToMove - inserted;
+            }
+        }
+
+        return itemsToMove;
+    }
+
+    private boolean shouldMove(final StorageCell inventory, final boolean sourceEmptyAfterTransfer,
             final boolean destinationFull, final boolean didWork, final boolean moveOnEmptyWhileFilling,
             final OperationMode om, final FullnessMode fm) {
         if (moveOnEmptyWhileFilling && didWork) {
@@ -550,13 +580,13 @@ public class TileIOPort extends AENetworkInvTile implements IUpgradeableHost, IC
         return false;
     }
 
-    private boolean matches(final FullnessMode fm, final OperationMode om, final IMEInventory src,
-            final boolean didWork) {
+    private boolean matches(final FullnessMode fm, final OperationMode om, final MEStorage src, final boolean didWork) {
         if (fm == FullnessMode.HALF) {
             return true;
         }
 
-        final IItemList<? extends IAEStack> myList = this.getAvailableStacks(src);
+        final KeyCounter myList = new KeyCounter();
+        src.getAvailableStacks(myList);
 
         if (fm == FullnessMode.EMPTY) {
             // If filling from network and mode is set to "Move on empty", move when network is empty
@@ -567,10 +597,9 @@ public class TileIOPort extends AENetworkInvTile implements IUpgradeableHost, IC
             }
         }
 
-        final IAEStack<?> test = myList.getFirstItem();
+        final Object2LongMap.Entry<AEKey> test = myList.getFirstEntry();
         if (test != null) {
-            test.setStackSize(1);
-            return src.injectItems(test, Actionable.SIMULATE, this.mySrc) != null;
+            return src.insert(test.getKey(), 1, Actionable.SIMULATE, this.mySrc) == 0;
         } else if (om == OperationMode.EMPTY) {
             // If emptying into network and mode is set to "Move on full", move when network is full
             return didWork;
@@ -578,13 +607,11 @@ public class TileIOPort extends AENetworkInvTile implements IUpgradeableHost, IC
         return false;
     }
 
-    @SuppressWarnings({ "unchecked", "rawtypes" })
-    private IItemList<? extends IAEStack> getAvailableStacks(final IMEInventory inventory) {
-        if (inventory instanceof IMEMonitor<?>monitor) {
-            return monitor.getStorageList();
+    private long getAmountPerUnit(final ItemStack is) {
+        if (is != null && is.getItem() instanceof appeng.api.implementations.items.IStorageCell cell) {
+            return cell.getStackType().getAmountPerUnit();
         }
-
-        return inventory.getAvailableItems(inventory.getStackType().createList(), IterationCounter.fetchNewId());
+        return 1;
     }
 
     /**

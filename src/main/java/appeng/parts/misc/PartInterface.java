@@ -28,8 +28,6 @@ import net.minecraft.util.IIcon;
 import net.minecraft.util.Vec3;
 import net.minecraftforge.common.util.ForgeDirection;
 
-import org.jetbrains.annotations.NotNull;
-
 import com.google.common.collect.ImmutableSet;
 import com.gtnewhorizon.gtnhlib.capability.item.ItemIO;
 import com.gtnewhorizon.gtnhlib.capability.item.ItemSink;
@@ -53,12 +51,10 @@ import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
 import appeng.api.parts.IPartCollisionHelper;
 import appeng.api.parts.IPartRenderHelper;
-import appeng.api.storage.IMEMonitor;
+import appeng.api.storage.IMENetworkStorageAccess;
+import appeng.api.storage.IMEStorageAccess;
 import appeng.api.storage.IStorageMonitorable;
-import appeng.api.storage.data.IAEFluidStack;
-import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
-import appeng.api.storage.data.IAEStackType;
 import appeng.api.util.IConfigManager;
 import appeng.capabilities.MEItemIO;
 import appeng.client.texture.CableBusTextures;
@@ -77,9 +73,8 @@ import appeng.util.inv.IInventoryDestination;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 
-public class PartInterface extends PartBasicState
-        implements IGridTickable, IStorageMonitorable, IInventoryDestination, IInterfaceHost, ISidedInventory,
-        IAEAppEngInventory, ITileStorageMonitorable, IPriorityHost, IPrimaryGuiIconProvider {
+public class PartInterface extends PartBasicState implements IGridTickable, IInventoryDestination, IInterfaceHost,
+        ISidedInventory, IAEAppEngInventory, ITileStorageMonitorable, IPriorityHost, IPrimaryGuiIconProvider {
 
     private final DualityInterface duality = new DualityInterface(this.getProxy(), this);
 
@@ -248,21 +243,6 @@ public class PartInterface extends PartBasicState
     }
 
     @Override
-    public IMEMonitor<IAEItemStack> getItemInventory() {
-        return this.duality.getItemInventory();
-    }
-
-    @Override
-    public IMEMonitor<IAEFluidStack> getFluidInventory() {
-        return this.duality.getFluidInventory();
-    }
-
-    @Override
-    public @Nullable IMEMonitor<?> getMEMonitor(@NotNull IAEStackType<?> type) {
-        return this.duality.getMEMonitor(type);
-    }
-
-    @Override
     public TickingRequest getTickingRequest(final IGridNode node) {
         return this.duality.getTickingRequest(node);
     }
@@ -375,7 +355,7 @@ public class PartInterface extends PartBasicState
 
     @Override
     public IStorageMonitorable getMonitorable(final ForgeDirection side, final BaseActionSource src) {
-        return this.duality.getMonitorable(side, src, this);
+        return this.duality.getMonitorable(side, src);
     }
 
     @Override
@@ -438,6 +418,12 @@ public class PartInterface extends PartBasicState
 
     @Override
     public <T> @Nullable T getCapability(@Nonnull Class<T> capability, @Nonnull ForgeDirection side) {
+        if (capability == IMENetworkStorageAccess.class) {
+            return capability.cast(this.duality);
+        }
+        if (capability == IMEStorageAccess.class) {
+            return capability.cast(this.duality);
+        }
         if (capability == ItemSource.class || capability == ItemSink.class || capability == ItemIO.class) {
             return capability.cast(getItemIO());
         }

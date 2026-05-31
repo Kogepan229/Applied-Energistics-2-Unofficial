@@ -15,20 +15,19 @@ import javax.annotation.Nonnull;
 import com.mojang.authlib.GameProfile;
 
 import appeng.api.AEApi;
-import appeng.api.config.AccessRestriction;
 import appeng.api.config.Actionable;
 import appeng.api.config.SecurityPermissions;
 import appeng.api.implementations.items.IBiometricCard;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.security.PlayerSource;
-import appeng.api.storage.IMEInventoryHandler;
+import appeng.api.storage.IMEInventory;
 import appeng.api.storage.StorageChannel;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IItemList;
 import appeng.me.GridAccessException;
 import appeng.tile.misc.TileSecurity;
 
-public class SecurityInventory implements IMEInventoryHandler<IAEItemStack> {
+public class SecurityInventory implements IMEInventory<IAEItemStack> {
 
     private final IItemList<IAEItemStack> storedItems = AEApi.instance().storage().createItemList();
     private final TileSecurity securityTile;
@@ -116,17 +115,6 @@ public class SecurityInventory implements IMEInventoryHandler<IAEItemStack> {
         return StorageChannel.ITEMS;
     }
 
-    @Override
-    public AccessRestriction getAccess() {
-        return AccessRestriction.READ_WRITE;
-    }
-
-    @Override
-    public boolean isPrioritized(final IAEItemStack input) {
-        return false;
-    }
-
-    @Override
     public boolean canAccept(final IAEItemStack input) {
         if (input.getItem() instanceof IBiometricCard tbc) {
             final GameProfile newUser = tbc.getProfile(input.getItemStack());
@@ -152,21 +140,6 @@ public class SecurityInventory implements IMEInventoryHandler<IAEItemStack> {
             return true;
         }
         return false;
-    }
-
-    @Override
-    public int getPriority() {
-        return 0;
-    }
-
-    @Override
-    public int getSlot() {
-        return 0;
-    }
-
-    @Override
-    public boolean validForPass(final int i) {
-        return true;
     }
 
     public IItemList<IAEItemStack> getStoredItems() {

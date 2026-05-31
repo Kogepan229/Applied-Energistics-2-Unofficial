@@ -17,9 +17,8 @@ import net.minecraft.util.IIcon;
 
 import appeng.api.implementations.tiles.IChestOrDrive;
 import appeng.api.storage.ICellHandler;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.IMEInventoryHandler;
 import appeng.api.storage.ISaveProvider;
+import appeng.api.storage.StorageCell;
 import appeng.api.storage.StorageChannel;
 import appeng.api.storage.data.IAEStackType;
 import appeng.client.texture.ExtraBlockTextures;
@@ -35,8 +34,7 @@ public class CreativeCellHandler implements ICellHandler {
     }
 
     @Override
-    public IMEInventoryHandler getCellInventory(final ItemStack is, final ISaveProvider container,
-            final IAEStackType<?> type) {
+    public StorageCell getCellInventory(final ItemStack is, final ISaveProvider container, final IAEStackType<?> type) {
         if (is != null && is.getItem() instanceof AEBaseInfiniteCell cell && type == cell.getStackType()) {
             return cell.getCellInventory(is);
         }
@@ -61,17 +59,12 @@ public class CreativeCellHandler implements ICellHandler {
 
     @Override
     public void openChestGui(final EntityPlayer player, final IChestOrDrive chest, final ICellHandler cellHandler,
-            final IMEInventoryHandler inv, final ItemStack is, final StorageChannel chan) {
+            final StorageCell inv, final ItemStack is, final StorageChannel chan) {
         Platform.openGUI(player, (TileEntity) chest, chest.getUp(), GuiBridge.GUI_ME);
     }
 
     @Override
-    public int getStatusForCell(final ItemStack is, final IMEInventory handler) {
-        return 2;
-    }
-
-    @Override
-    public double cellIdleDrain(final ItemStack is, final IMEInventory handler) {
+    public double cellIdleDrain(final ItemStack is, final StorageCell handler) {
         return 0;
     }
 }

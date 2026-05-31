@@ -13,15 +13,12 @@
 
 package appeng.api.storage;
 
-import static appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE;
-import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
-
 import net.minecraft.tileentity.TileEntity;
 import net.minecraftforge.common.util.ForgeDirection;
 
 import appeng.api.IAppEngApi;
 import appeng.api.networking.security.BaseActionSource;
-import appeng.api.storage.data.IAEStackType;
+import appeng.api.stacks.AEKeyType;
 
 /**
  * A Registry of External Storage handlers.
@@ -37,25 +34,13 @@ public interface IExternalStorageRegistry {
      */
     void addExternalStorageInterface(IExternalStorageHandler esh);
 
-    @Deprecated
-    IExternalStorageHandler getHandler(TileEntity te, ForgeDirection opposite, StorageChannel channel,
-            BaseActionSource mySrc);
-
     /**
      * @param te       tile entity
      * @param opposite direction
-     * @param type     stack type
+     * @param keyType  key type
      * @param mySrc    source
      * @return the handler for a given tile / forge direction
      */
-    default IExternalStorageHandler getHandler(TileEntity te, ForgeDirection opposite, IAEStackType<?> type,
-            BaseActionSource mySrc) {
-        if (type == ITEM_STACK_TYPE) {
-            return this.getHandler(te, opposite, StorageChannel.ITEMS, mySrc);
-        }
-        if (type == FLUID_STACK_TYPE) {
-            return this.getHandler(te, opposite, StorageChannel.FLUIDS, mySrc);
-        }
-        return null;
-    }
+    IExternalStorageHandler getHandler(TileEntity te, ForgeDirection opposite, AEKeyType keyType,
+            BaseActionSource mySrc);
 }

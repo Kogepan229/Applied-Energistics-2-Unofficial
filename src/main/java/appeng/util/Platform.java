@@ -19,7 +19,6 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.Iterator;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Random;
 import java.util.UUID;
@@ -68,6 +67,7 @@ import net.minecraftforge.oredict.OreDictionary;
 
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.NotNull;
+import org.jspecify.annotations.NullMarked;
 
 import com.glodblock.github.common.item.ItemFluidDrop;
 import com.glodblock.github.common.item.ItemFluidPacket;
@@ -98,16 +98,14 @@ import appeng.api.networking.security.IActionHost;
 import appeng.api.networking.security.ISecurityGrid;
 import appeng.api.networking.security.MachineSource;
 import appeng.api.networking.security.PlayerSource;
-import appeng.api.networking.storage.IStorageGrid;
+import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.IMEInventory;
-import appeng.api.storage.IMEMonitor;
-import appeng.api.storage.IMEMonitorHandlerReceiver;
-import appeng.api.storage.data.AEStackTypeRegistry;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEFluidStack;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
-import appeng.api.storage.data.IAEStackType;
 import appeng.api.storage.data.IAETagCompound;
 import appeng.api.storage.data.IItemList;
 import appeng.api.util.AEColor;
@@ -145,6 +143,7 @@ import cpw.mods.fml.relauncher.ReflectionHelper;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 import io.netty.buffer.ByteBuf;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 /**
  * @author AlgorithmX2
@@ -1131,6 +1130,43 @@ public class Platform {
         return poweredExtraction(energy, cell, key, amount, src, Actionable.MODULATE);
     }
 
+    @NullMarked
+    public static long poweredExtraction(final IEnergySource energy, final MEStorage storage, final AEKey key,
+            final long amount, final BaseActionSource src) {
+        return poweredExtraction(energy, storage, key, amount, src, Actionable.MODULATE);
+    }
+
+    @NullMarked
+    public static long poweredExtraction(final IEnergySource energy, final MEStorage storage, final AEKey key,
+            final long amount, final BaseActionSource src, final Actionable mode) {
+        final long possible = storage.extract(key, amount, Actionable.SIMULATE, src);
+        if (possible <= 0) return 0;
+
+        final int typeMultiplier = key.getAmountPerOperation();
+        final double availablePower = energy.extractAEPower(
+                Platform.ceilDiv(possible, typeMultiplier),
+                Actionable.SIMULATE,
+                PowerMultiplier.CONFIG);
+
+        final long amountToExtract = Math.min((long) (availablePower * typeMultiplier + 0.9), possible);
+        if (amountToExtract <= 0) {
+            return 0;
+        }
+
+        if (mode == Actionable.MODULATE) {
+            energy.extractAEPower(
+                    Platform.ceilDiv(amountToExtract, typeMultiplier),
+                    Actionable.MODULATE,
+                    PowerMultiplier.CONFIG);
+        }
+
+        final long extracted = storage.extract(key, amountToExtract, mode, src);
+        if (mode == Actionable.MODULATE && extracted > 0 && src.isPlayer()) {
+            Stats.ItemsExtracted.addToPlayer(((PlayerSource) src).player, (int) extracted);
+        }
+        return extracted;
+    }
+
     /**
      * Tries to extract items using available power.
      *
@@ -1196,7 +1232,7 @@ public class Platform {
     public static <StackType extends IAEStack> StackType poweredExtraction(@Nonnull final IEnergySource energy,
             @Nonnull final IMEInventory<StackType> cell, @Nonnull final StackType request,
             @Nonnull final BaseActionSource src, @Nonnull final Actionable mode) {
-        final AEKey key = requireKey(request);
+        final AEKey key = request.getKey();
         final long extracted = poweredExtraction(energy, cell, key, request.getStackSize(), src, mode);
         return extracted == 0 ? null : stackFromKey(key, extracted);
     }
@@ -1209,6 +1245,43 @@ public class Platform {
     public static long poweredInsert(@Nonnull final IEnergySource energy, @Nonnull final IMEInventory<?> cell,
             @Nonnull final AEKey key, final long amount, @Nonnull final BaseActionSource src) {
         return poweredInsert(energy, cell, key, amount, src, Actionable.MODULATE);
+    }
+
+    @NullMarked
+    public static long poweredInsert(final IEnergySource energy, final MEStorage storage, final AEKey key,
+            final long amount, final BaseActionSource src) {
+        return poweredInsert(energy, storage, key, amount, src, Actionable.MODULATE);
+    }
+
+    @NullMarked
+    public static long poweredInsert(final IEnergySource energy, final MEStorage storage, final AEKey key,
+            final long amount, final BaseActionSource src, final Actionable mode) {
+        final long possible = storage.insert(key, amount, Actionable.SIMULATE, src);
+        if (possible <= 0) return 0;
+
+        final int typeMultiplier = key.getAmountPerOperation();
+        final double availablePower = energy.extractAEPower(
+                Platform.ceilDiv(possible, typeMultiplier),
+                Actionable.SIMULATE,
+                PowerMultiplier.CONFIG);
+
+        final long amountToInsert = Math.min((long) (availablePower * typeMultiplier + 0.9), possible);
+        if (amountToInsert <= 0) {
+            return 0;
+        }
+
+        if (mode == Actionable.MODULATE) {
+            energy.extractAEPower(
+                    Platform.ceilDiv(amountToInsert, typeMultiplier),
+                    Actionable.MODULATE,
+                    PowerMultiplier.CONFIG);
+        }
+
+        final long inserted = storage.insert(key, amountToInsert, mode, src);
+        if (mode == Actionable.MODULATE && inserted > 0 && src.isPlayer()) {
+            Stats.ItemsInserted.addToPlayer(((PlayerSource) src).player, (int) inserted);
+        }
+        return inserted;
     }
 
     /**
@@ -1274,17 +1347,9 @@ public class Platform {
     public static <StackType extends IAEStack> StackType poweredInsert(@Nonnull final IEnergySource energy,
             @Nonnull final IMEInventory<StackType> cell, @Nonnull final StackType input,
             @Nonnull final BaseActionSource src, @Nonnull final Actionable mode) {
-        final AEKey key = requireKey(input);
+        final AEKey key = input.getKey();
         final long inserted = poweredInsert(energy, cell, key, input.getStackSize(), src, mode);
         return inserted >= input.getStackSize() ? null : stackFromKey(key, input.getStackSize() - inserted);
-    }
-
-    private static AEKey requireKey(final IAEStack<?> stack) {
-        final AEKey key = stack.getKey();
-        if (key == null) {
-            throw new IllegalArgumentException("IAEStack cannot be converted to AEKey: " + stack);
-        }
-        return key;
     }
 
     @SuppressWarnings("unchecked")
@@ -1302,62 +1367,6 @@ public class Platform {
     private static IAEStack<?> extractItems(final IMEInventory cell, final IAEStack<?> request, final Actionable mode,
             final BaseActionSource src) {
         return cell.extractItems(request, mode, src);
-    }
-
-    @SuppressWarnings({ "unchecked", "rawtypes" })
-    public static void postChanges(final IStorageGrid gs, final ItemStack removed, final ItemStack added,
-            final BaseActionSource src) {
-        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-            IItemList changeList = null;
-
-            if (removed != null) {
-                IMEInventory<?> inventory = AEApi.instance().registries().cell().getCellInventory(removed, null, type);
-                if (inventory != null) {
-                    changeList = type.createPrimitiveList();
-                    for (final Object obj : inventory.getAvailableItems(changeList, IterationCounter.fetchNewId())) {
-                        IAEStack<?> aes = (IAEStack<?>) obj;
-                        aes.setStackSize(-aes.getStackSize());
-                    }
-                }
-            }
-
-            if (added != null) {
-                IMEInventory<?> inventory = AEApi.instance().registries().cell().getCellInventory(added, null, type);
-                if (inventory != null) {
-                    if (changeList == null) {
-                        changeList = type.createPrimitiveList();
-                    }
-                    inventory.getAvailableItems(changeList, IterationCounter.fetchNewId());
-                }
-            }
-
-            if (changeList != null) {
-                gs.postAlterationOfStoredItems(type, changeList, src);
-            }
-        }
-    }
-
-    public static <T extends IAEStack<T>> void postListChanges(final IItemList<T> before, final IItemList<T> after,
-            final IMEMonitorHandlerReceiver meMonitorPassthrough, final BaseActionSource source) {
-        final LinkedList<IAEStack<?>> changes = new LinkedList<>();
-
-        for (final T is : before) {
-            is.setStackSize(-is.getStackSize());
-        }
-
-        for (final T is : after) {
-            before.add(is);
-        }
-
-        for (final T is : before) {
-            if (is.getStackSize() != 0) {
-                changes.add(is);
-            }
-        }
-
-        if (!changes.isEmpty()) {
-            meMonitorPassthrough.postChange(null, changes, source);
-        }
     }
 
     public static int generateTileHash(final TileEntity target) {
@@ -1536,9 +1545,8 @@ public class Platform {
     }
 
     public static ItemStack extractItemsByRecipe(final IEnergySource energySrc, final BaseActionSource mySrc,
-            final IMEMonitor<IAEItemStack> src, final World w, final IRecipe r, final ItemStack output,
-            final InventoryCrafting ci, final ItemStack providedTemplate, final int slot,
-            final IItemList<IAEItemStack> items, final Actionable realForFake,
+            final MEStorage src, final World w, final IRecipe r, final ItemStack output, final InventoryCrafting ci,
+            final ItemStack providedTemplate, final int slot, final KeyCounter items, final Actionable realForFake,
             final IPartitionList<IAEItemStack> filter) {
         return extractItemsByRecipe(
                 energySrc,
@@ -1557,50 +1565,54 @@ public class Platform {
     }
 
     public static ItemStack extractItemsByRecipe(final IEnergySource energySrc, final BaseActionSource mySrc,
-            final IMEMonitor<IAEItemStack> src, final World w, final IRecipe r, final ItemStack output,
-            final InventoryCrafting ci, final ItemStack providedTemplate, final int slot,
-            final IItemList<IAEItemStack> items, final Actionable realForFake,
+            final MEStorage src, final World w, final IRecipe r, final ItemStack output, final InventoryCrafting ci,
+            final ItemStack providedTemplate, final int slot, final KeyCounter items, final Actionable realForFake,
             final IPartitionList<IAEItemStack> filter, int multiple) {
         if (energySrc.extractAEPower(multiple, Actionable.SIMULATE, PowerMultiplier.CONFIG) > 0.9) {
             if (providedTemplate == null) {
                 return null;
             }
 
-            final AEItemStack ae_req = AEItemStack.create(providedTemplate);
-            ae_req.setStackSize(multiple);
+            final AEItemKey requestKey = AEItemKey.of(providedTemplate);
+            if (requestKey == null) {
+                return null;
+            }
 
-            if (filter == null || filter.isListed(ae_req)) {
-                final IAEItemStack ae_ext = src.extractItems(ae_req, realForFake, mySrc);
-                if (ae_ext != null) {
-                    final ItemStack extracted = ae_ext.getItemStack();
-                    if (extracted != null) {
-                        energySrc.extractAEPower(multiple, realForFake, PowerMultiplier.CONFIG);
-                        return extracted;
-                    }
+            final IAEItemStack aeReq = requestKey.toAEStack(multiple);
+
+            if (filter == null || filter.isListed(aeReq)) {
+                final long extracted = src.extract(requestKey, multiple, realForFake, mySrc);
+                if (extracted > 0) {
+                    energySrc.extractAEPower(multiple, realForFake, PowerMultiplier.CONFIG);
+                    return requestKey.toStack(extracted);
                 }
             }
 
-            final boolean checkFuzzy = ae_req.isOre()
+            final boolean checkFuzzy = OreHelper.INSTANCE.getReference(requestKey) != null
                     || providedTemplate.getItemDamage() == OreDictionary.WILDCARD_VALUE
                     || providedTemplate.hasTagCompound()
                     || providedTemplate.isItemStackDamageable();
 
             if (items != null && checkFuzzy) {
-                for (final IAEItemStack x : items) {
-                    final ItemStack sh = x.getItemStack();
-                    if ((Platform.isSameItemType(providedTemplate, sh) || ae_req.sameOre(x))
-                            && !Platform.isSameItem(sh, output)) { // Platform.isSameItemType( sh, providedTemplate )
+                for (final it.unimi.dsi.fastutil.objects.Object2LongMap.Entry<AEKey> entry : items) {
+                    if (!(entry.getKey() instanceof AEItemKey itemKey)) {
+                        continue;
+                    }
+
+                    final ItemStack sh = itemKey.toStack(entry.getLongValue());
+                    final IAEItemStack candidateStack = itemKey.toAEStack(entry.getLongValue());
+                    if ((Platform.isSameItemType(providedTemplate, sh) || aeReq.sameOre(candidateStack))
+                            && !Platform.isSameItem(sh, output)) {
                         final ItemStack cp = Platform.cloneItemStack(sh);
                         cp.stackSize = 1;
                         ci.setInventorySlotContents(slot, cp);
                         if (r.matches(ci, w) && Platform.isSameItem(r.getCraftingResult(ci), output)) {
-                            final IAEItemStack ax = x.copy();
-                            ax.setStackSize(multiple);
+                            final IAEItemStack ax = itemKey.toAEStack(multiple);
                             if (filter == null || filter.isListed(ax)) {
-                                final IAEItemStack ex = src.extractItems(ax, realForFake, mySrc);
-                                if (ex != null) {
+                                final long extracted = src.extract(itemKey, multiple, realForFake, mySrc);
+                                if (extracted > 0) {
                                     energySrc.extractAEPower(multiple, realForFake, PowerMultiplier.CONFIG);
-                                    return ex.getItemStack();
+                                    return itemKey.toStack(extracted);
                                 }
                             }
                         }
@@ -1937,6 +1949,21 @@ public class Platform {
         return out;
     }
 
+    public static NBTTagList writeKeyCounterNBT(final KeyCounter counter) {
+        return writeKeyCounterNBT(counter, new NBTTagList());
+    }
+
+    public static NBTTagList writeKeyCounterNBT(final KeyCounter counter, NBTTagList out) {
+        for (final Object2LongMap.Entry<AEKey> entry : counter) {
+            NBTTagCompound tag = new NBTTagCompound();
+            tag.setTag("key", entry.getKey().toNBT());
+            tag.setLong("amount", entry.getLongValue());
+            out.appendTag(tag);
+        }
+
+        return out;
+    }
+
     public static IAEStack<?> readStackNBT(NBTTagCompound tag) {
         return readStackNBT(tag, false);
     }
@@ -1976,6 +2003,51 @@ public class Platform {
                 final IAEStack<?> ais = readStackNBT(tag.getCompoundTagAt(x), convert);
                 if (ais != null) out.add(ais);
             }
+        }
+
+        return out;
+    }
+
+    public static KeyCounter readKeyCounterNBT(final NBTTagList tag) {
+        final KeyCounter out = new KeyCounter();
+
+        if (tag != null) {
+            for (int x = 0; x < tag.tagCount(); x++) {
+                NBTTagCompound entryTag = tag.getCompoundTagAt(x);
+                if (!entryTag.hasKey("key", NBT.TAG_COMPOUND) || !entryTag.hasKey("amount", NBT.TAG_LONG)) {
+                    continue;
+                }
+
+                AEKey key = AEKey.fromNBT(entryTag.getCompoundTag("key"));
+                if (key != null) {
+                    out.add(key, entryTag.getLong("amount"));
+                }
+            }
+        }
+
+        return out;
+    }
+
+    public static KeyCounter keyCounterFromAEStackList(final IItemList<?> list) {
+        return addAEStackListToKeyCounter(list, new KeyCounter());
+    }
+
+    public static KeyCounter addAEStackListToKeyCounter(final IItemList<?> list, final KeyCounter out) {
+        for (final IAEStack<?> stack : list) {
+            out.add(stack.getKey(), stack.getStackSize());
+        }
+
+        return out;
+    }
+
+    public static IItemList<IAEStack<?>> aeStackListFromKeyCounter(final KeyCounter counter) {
+        return addKeyCounterToAEStackList(counter, AEApi.instance().storage().createAEStackList());
+    }
+
+    public static IItemList<IAEStack<?>> addKeyCounterToAEStackList(final KeyCounter counter,
+            final IItemList<IAEStack<?>> out) {
+        for (final Object2LongMap.Entry<AEKey> entry : counter) {
+            out.add(entry.getKey().toAEStack(entry.getLongValue()));
         }
 
         return out;

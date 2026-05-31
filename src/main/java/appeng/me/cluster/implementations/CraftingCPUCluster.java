@@ -79,6 +79,7 @@ import appeng.api.networking.IGridHost;
 import appeng.api.networking.IGridNode;
 import appeng.api.networking.crafting.CraftingItemList;
 import appeng.api.networking.crafting.ICraftingCPU;
+import appeng.api.networking.crafting.ICraftingCPUListener;
 import appeng.api.networking.crafting.ICraftingGrid;
 import appeng.api.networking.crafting.ICraftingJob;
 import appeng.api.networking.crafting.ICraftingLink;
@@ -92,9 +93,8 @@ import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.security.MachineSource;
 import appeng.api.networking.security.PlayerSource;
 import appeng.api.networking.storage.IStorageGrid;
-import appeng.api.storage.IMEMonitor;
-import appeng.api.storage.IMEMonitorHandlerReceiver;
-import appeng.api.storage.data.IAEFluidStack;
+import appeng.api.stacks.AEKey;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IItemList;
@@ -106,7 +106,6 @@ import appeng.api.util.IInterfaceViewable;
 import appeng.api.util.NamedDimensionalCoord;
 import appeng.api.util.WorldCoord;
 import appeng.container.ContainerNull;
-import appeng.container.implementations.ContainerCraftingCPU;
 import appeng.core.AELog;
 import appeng.core.localization.GuiText;
 import appeng.core.localization.PlayerMessages;
@@ -146,7 +145,7 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
     // INSTANCE sate
     private final LinkedList<TileCraftingTile> tiles = new LinkedList<>();
     private final LinkedList<TileCraftingMonitorTile> status = new LinkedList<>();
-    private final HashMap<IMEMonitorHandlerReceiver, Object> listeners = new HashMap<>();
+    private final List<ICraftingCPUListener> listeners = new ArrayList<>();
     private final HashMap<IAEStack<?>, List<NamedDimensionalCoord>> providers = new HashMap<>();
     private ICraftingLink myLastLink;
     private String myName = "";
@@ -275,20 +274,21 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
         this.craftUpdateListeners.add(onCraftingStatusUpdate);
     }
 
-    /**
-     * add a new Listener to the monitor, be sure to properly remove yourself when your done.
-     */
     @Override
-    public void addListener(final IMEMonitorHandlerReceiver l, final Object verificationToken) {
-        this.listeners.put(l, verificationToken);
+    public void addListener(final ICraftingCPUListener listener) {
+        if (this.isDestroyed) {
+            listener.onCraftingCPUDestroyed();
+            return;
+        }
+
+        if (!this.listeners.contains(listener)) {
+            this.listeners.add(listener);
+        }
     }
 
-    /**
-     * remove a Listener to the monitor.
-     */
     @Override
-    public void removeListener(final IMEMonitorHandlerReceiver l) {
-        this.listeners.remove(l);
+    public void removeListener(final ICraftingCPUListener listener) {
+        this.listeners.remove(listener);
     }
 
     public MECraftingInventory getInventory() {
@@ -311,6 +311,8 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
 
         CraftingNotificationManager.unregister(this.unreadNotifications);
 
+        this.notifyListenersDestroyed();
+
         boolean posted = false;
 
         for (final TileCraftingTile r : this.tiles) {
@@ -325,6 +327,13 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
 
             r.updateStatus(null);
         }
+    }
+
+    private void notifyListenersDestroyed() {
+        for (ICraftingCPUListener listener : new ArrayList<>(this.listeners)) {
+            listener.onCraftingCPUDestroyed();
+        }
+        this.listeners.clear();
     }
 
     @Override
@@ -509,22 +518,9 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
     }
 
     private void postChange(final IAEStack<?> diff, final BaseActionSource src) {
-        final Iterator<Entry<IMEMonitorHandlerReceiver, Object>> i = this.getListeners();
-
-        // protect integrity
-        if (i.hasNext()) {
-            final ImmutableList<IAEStack<?>> single = ImmutableList.of(diff.copy());
-
-            while (i.hasNext()) {
-                final Entry<IMEMonitorHandlerReceiver, Object> o = i.next();
-                final IMEMonitorHandlerReceiver receiver = o.getKey();
-
-                if (receiver.isValid(o.getValue())) {
-                    receiver.postChange(null, single, src);
-                } else {
-                    i.remove();
-                }
-            }
+        AEKey what = diff.getKey();
+        for (ICraftingCPUListener listener : new ArrayList<>(this.listeners)) {
+            listener.onStackChange(what);
         }
     }
 
@@ -594,10 +590,6 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
         for (final TileCraftingMonitorTile t : this.status) {
             t.setJob(send);
         }
-    }
-
-    private Iterator<Entry<IMEMonitorHandlerReceiver, Object>> getListeners() {
-        return this.listeners.entrySet().iterator();
     }
 
     private TileCraftingTile getCore() {
@@ -1026,7 +1018,6 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
         }
     }
 
-    @SuppressWarnings({ "unchecked", "rawtypes" })
     private void storeItems() {
         final IGrid g = this.getGrid();
         if (g == null) {
@@ -1034,18 +1025,20 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
         }
 
         final IStorageGrid sg = g.getCache(IStorageGrid.class);
+        final MEStorage networkInventory = sg.getInventory();
 
         for (var inventory : this.inventory.getInventoryMap().entrySet()) {
-            IMEMonitor monitor = sg.getMEMonitor(inventory.getKey());
-            assert monitor != null;
-
             for (IAEStack<?> is : inventory.getValue()) {
                 is = this.inventory.extractItems(is.copy(), Actionable.MODULATE);
 
                 if (is != null) {
                     this.postChange(is, this.machineSrc);
-                    is = monitor.injectItems(is, Actionable.MODULATE, this.machineSrc);
-
+                    final AEKey key = is.getKey();
+                    if (key != null) {
+                        final long inserted = networkInventory
+                                .insert(key, is.getStackSize(), Actionable.MODULATE, this.machineSrc);
+                        is = inserted >= is.getStackSize() ? null : key.toAEStack(is.getStackSize() - inserted);
+                    }
                 }
 
                 if (is != null) {
@@ -1739,11 +1732,8 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
             this.playersFollowingCurrentCraft.add(name);
         }
 
-        final Iterator<Entry<IMEMonitorHandlerReceiver, Object>> i = this.getListeners();
-        while (i.hasNext()) {
-            if (i.next().getKey() instanceof ContainerCraftingCPU cccpu) {
-                cccpu.sendUpdateFollowPacket(playersFollowingCurrentCraft);
-            }
+        for (ICraftingCPUListener listener : new ArrayList<>(this.listeners)) {
+            listener.onFollowStatusChange(this.playersFollowingCurrentCraft);
         }
     }
 
@@ -1874,23 +1864,24 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
                 if (grid != null) {
                     final IStorageGrid pg = grid.getCache(IStorageGrid.class);
                     if (pg != null) {
-                        IAEStack<?> extractedItems = null;
-                        if (waitingForItem instanceof IAEItemStack ais) {
-                            extractedItems = pg.getItemInventory()
-                                    .extractItems(ais, Actionable.MODULATE, this.machineSrc);
-                        } else if (waitingForItem instanceof IAEFluidStack ifs) {
-                            extractedItems = pg.getFluidInventory()
-                                    .extractItems(ifs, Actionable.MODULATE, this.machineSrc);
-                        }
+                        final AEKey key = waitingForItem.getKey();
+
+                        final MEStorage networkInventory = pg.getInventory();
+                        final long extractedAmount = networkInventory
+                                .extract(key, waitingForItem.getStackSize(), Actionable.MODULATE, this.machineSrc);
+                        final IAEStack<?> extractedItems = extractedAmount <= 0 ? null : key.toAEStack(extractedAmount);
 
                         if (extractedItems != null) {
                             IAEStack<?> notInjected = injectItems(extractedItems, Actionable.MODULATE, this.machineSrc);
                             if (notInjected != null) { // not sure if this even need, but still
                                 AELog.logSimple(Level.INFO, "MISSING MODE OVERFLOW! TELL DEVS ASAP!");
-                                if (notInjected instanceof IAEItemStack ais) {
-                                    pg.getItemInventory().injectItems(ais, Actionable.MODULATE, this.machineSrc);
-                                } else if (notInjected instanceof IAEFluidStack ifs) {
-                                    pg.getFluidInventory().injectItems(ifs, Actionable.MODULATE, this.machineSrc);
+                                final AEKey notInjectedKey = notInjected.getKey();
+                                if (notInjectedKey != null) {
+                                    networkInventory.insert(
+                                            notInjectedKey,
+                                            notInjected.getStackSize(),
+                                            Actionable.MODULATE,
+                                            this.machineSrc);
                                 }
                                 waitingForItem.setStackSize(0);
                             }

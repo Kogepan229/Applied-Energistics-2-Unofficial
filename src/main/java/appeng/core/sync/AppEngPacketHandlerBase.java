@@ -59,6 +59,7 @@ import appeng.core.sync.packets.PacketRemoteRename;
 import appeng.core.sync.packets.PacketSpatialAction;
 import appeng.core.sync.packets.PacketSwapSlots;
 import appeng.core.sync.packets.PacketSwitchGuis;
+import appeng.core.sync.packets.PacketTerminalInventoryUpdate;
 import appeng.core.sync.packets.PacketToggleInterfaceVisibility;
 import appeng.core.sync.packets.PacketTransitionEffect;
 import appeng.core.sync.packets.PacketValueConfig;
@@ -80,6 +81,8 @@ public class AppEngPacketHandlerBase {
         PACKET_INVENTORY_ACTION(PacketInventoryAction.class),
 
         PACKET_ME_INVENTORY_UPDATE(PacketMEInventoryUpdate.class),
+
+        PACKET_TERMINAL_INVENTORY_UPDATE(PacketTerminalInventoryUpdate.class),
 
         PACKET_CONFIG_BUTTON(PacketConfigButton.class),
 

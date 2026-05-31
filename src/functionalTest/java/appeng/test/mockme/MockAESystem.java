@@ -1,37 +1,39 @@
 package appeng.test.mockme;
 
-import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
-
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
+import net.minecraft.util.ChatComponentText;
+import net.minecraft.util.IChatComponent;
 import net.minecraft.world.World;
+
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.NullMarked;
 
 import appeng.api.AEApi;
 import appeng.api.config.Actionable;
 import appeng.api.networking.crafting.ICraftingGrid;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.storage.IStorageGrid;
-import appeng.api.storage.ICellProvider;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.IMEInventoryHandler;
-import appeng.api.storage.StorageChannel;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.AEKeyType;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.IStorageProvider;
+import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageMountOptions;
+import appeng.api.storage.StorageMounts;
 import appeng.api.storage.data.IAEItemStack;
-import appeng.api.storage.data.IAEStack;
-import appeng.crafting.MECraftingInventory;
 import appeng.crafting.v2.CraftingJobV2;
 import appeng.helpers.PatternHelper;
 import appeng.me.cache.CraftingGridCache;
 import appeng.me.cache.GridStorageCache;
-import appeng.me.storage.MEPassThrough;
 import appeng.util.Platform;
 import appeng.util.item.AEItemStack;
 
-public class MockAESystem implements ICellProvider {
+public class MockAESystem implements IStorageProvider {
 
     public final World world;
     public final MockGrid grid = new MockGrid();
@@ -44,16 +46,13 @@ public class MockAESystem implements ICellProvider {
         this.world = world;
         this.cgCache = grid.getCache(ICraftingGrid.class);
         this.sgCache = grid.getCache(IStorageGrid.class);
-        sgCache.registerCellProvider(this);
+        sgCache.addGlobalStorageProvider(this);
     }
 
     public MockAESystem addStoredItem(ItemStack stack) {
         final IAEItemStack aeStack = AEItemStack.create(stack);
-        this.itemStorage.injectItems(aeStack, Actionable.MODULATE);
-        this.sgCache.postAlterationOfStoredItems(
-                StorageChannel.ITEMS,
-                Collections.singletonList(aeStack),
-                dummyActionSource);
+        this.itemStorage.add(aeStack);
+        this.sgCache.invalidateCache();
         return this;
     }
 
@@ -157,18 +156,67 @@ public class MockAESystem implements ICellProvider {
     }
 
     // Simulated inventories
-    private final MECraftingInventory itemStorage = new MECraftingInventory();
-    private final IMEInventoryHandler<IAEStack> storageHandler = new MEPassThrough<>(
-            (IMEInventory) itemStorage,
-            ITEM_STACK_TYPE);
+    private final InfiniteItemStorage itemStorage = new InfiniteItemStorage();
 
     @Override
-    public List<IMEInventoryHandler> getCellArray(StorageChannel channel) {
-        return Collections.singletonList(storageHandler);
+    public void mountInventories(@NonNull StorageMounts storageMounts) {
+        storageMounts.mount(this.itemStorage, StorageMountOptions.priority(0));
     }
 
-    @Override
-    public int getPriority() {
-        return 0;
+    @NullMarked
+    private static class InfiniteItemStorage implements MEStorage {
+
+        private final KeyCounter stored = new KeyCounter();
+
+        public void add(IAEItemStack input) {
+            AEKey key = input.getKey();
+            if (key != null && input.getStackSize() > 0) {
+                this.stored.add(key, input.getStackSize());
+            }
+        }
+
+        @Override
+        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+            MEStorage.checkPreconditions(what, amount, mode, source);
+            if (what.getType() != AEKeyType.items()) {
+                return 0;
+            }
+
+            if (mode == Actionable.MODULATE) {
+                this.stored.add(what, amount);
+            }
+            return amount;
+        }
+
+        @Override
+        public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+            MEStorage.checkPreconditions(what, amount, mode, source);
+            if (what.getType() != AEKeyType.items()) {
+                return 0;
+            }
+
+            long storedAmount = this.stored.get(what);
+            if (storedAmount <= 0) {
+                return 0;
+            }
+
+            long extracted = Math.min(amount, storedAmount);
+            if (mode == Actionable.MODULATE) {
+                this.stored.remove(what, extracted);
+                this.stored.removeZeros();
+            }
+            return extracted;
+        }
+
+        @Override
+        public void getAvailableStacks(KeyCounter out) {
+            this.stored.removeZeros();
+            out.addAll(this.stored);
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Mock ME Storage");
+        }
     }
 }

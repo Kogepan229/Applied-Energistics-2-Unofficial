@@ -20,25 +20,36 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.util.ChatComponentText;
+import net.minecraft.util.IChatComponent;
+
+import org.jspecify.annotations.NullMarked;
 
 import com.gtnewhorizon.gtnhlib.item.ItemStackNBT;
 
 import appeng.api.config.Actionable;
 import appeng.api.config.FuzzyMode;
+import appeng.api.config.IncludeExclude;
 import appeng.api.config.Upgrades;
 import appeng.api.exceptions.AppEngException;
 import appeng.api.implementations.items.IStorageCell;
 import appeng.api.implementations.items.IUpgradeModule;
 import appeng.api.networking.security.BaseActionSource;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.CellState;
 import appeng.api.storage.ICellInventory;
-import appeng.api.storage.IMEInventoryHandler;
 import appeng.api.storage.ISaveProvider;
-import appeng.api.storage.StorageChannel;
+import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageCell;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
-import appeng.api.storage.data.IItemList;
 import appeng.tile.inventory.IAEStackInventory;
+import appeng.util.prioitylist.DefaultPriorityList;
+import appeng.util.prioitylist.FuzzyPriorityList;
+import appeng.util.prioitylist.IPartitionList;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 public abstract class CellInventory<StackType extends IAEStack<StackType>> implements ICellInventory<StackType> {
 
@@ -49,11 +60,14 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
     private int maxTypes = 63;
     protected short storedTypes = 0;
     protected long storedCount = 0;
-    protected final IItemList<StackType> cellStacks;
+    protected final KeyCounter cellStacks;
     private final ItemStack cellItem;
     private final IStorageCell cellType;
     private boolean cardVoidOverflow = false;
     private boolean cardDistribution = false;
+    private boolean sticky = false;
+    private IncludeExclude partitionMode = IncludeExclude.WHITELIST;
+    private IPartitionList<StackType> partitionList = new DefaultPriorityList<>();
     private byte restrictionTypes = 0;
     private long restrictionLong = 0;
     private int typeWeight = 1;
@@ -95,10 +109,14 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
         this.restrictionTypes = this.tagCompound.getByte("cellRestrictionTypes");
         this.restrictionLong = this.tagCompound.getLong("cellRestrictionAmount");
 
-        this.cellStacks = (IItemList<StackType>) this.getStackType().createPrimitiveList();
+        this.cellStacks = new KeyCounter();
         this.loadCellStacks();
 
         final IInventory upgrades = this.getUpgradesInventory();
+        final IAEStackInventory config = this.getConfigAEInventory();
+        boolean hasInverter = false;
+        boolean hasFuzzy = false;
+        boolean hasOreFilter = false;
         for (int x = 0; x < upgrades.getSizeInventory(); x++) {
             final ItemStack is = upgrades.getStackInSlot(x);
             if (is != null && is.getItem() instanceof IUpgradeModule) {
@@ -107,16 +125,23 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
                     switch (u) {
                         case VOID_OVERFLOW -> cardVoidOverflow = true;
                         case DISTRIBUTION -> cardDistribution = true;
+                        case INVERTER -> hasInverter = true;
+                        case FUZZY -> hasFuzzy = true;
+                        case ORE_FILTER -> hasOreFilter = true;
+                        case STICKY -> sticky = true;
                         default -> {}
                     }
                 }
             }
         }
 
+        this.partitionMode = hasInverter ? IncludeExclude.BLACKLIST : IncludeExclude.WHITELIST;
+        this.partitionList = this
+                .createPartitionList(hasFuzzy, config, this.getFuzzyMode(), hasOreFilter, this.getOreFilter());
+
         if (this.restrictionTypes > 0) this.distTypesCount = this.restrictionTypes;
         else {
             int types = 0;
-            final IAEStackInventory config = this.getConfigAEInventory();
             for (int i = 0; i < config.getSizeInventory(); i++) {
                 if (config.getAEStackInSlot(i) != null) types++;
             }
@@ -157,17 +182,15 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
         return false;
     }
 
-    public static IMEInventoryHandler<?> getCell(final ItemStack o, final ISaveProvider container2,
-            IAEStackType<?> type) {
+    public static StorageCell getCell(final ItemStack o, final ISaveProvider container2, IAEStackType<?> type) {
         try {
-            if (type == ITEM_STACK_TYPE) return new ItemCellInventoryHandler(new ItemCellInventory(o, container2));
-            if (type == FLUID_STACK_TYPE) return new FluidCellInventoryHandler(new FluidCellInventory(o, container2));
+            if (type == ITEM_STACK_TYPE) return new ItemCellInventory(o, container2);
+            if (type == FLUID_STACK_TYPE) return new FluidCellInventory(o, container2);
         } catch (final AppEngException ignored) {}
         return null;
     }
 
-    @Override
-    public StackType injectItems(final StackType input, final Actionable mode, final BaseActionSource src) {
+    private StackType insertStack(final StackType input, final Actionable mode, final BaseActionSource src) {
         if (input == null) {
             return null;
         }
@@ -176,19 +199,29 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
             return null;
         }
 
+        if (!this.partitionList.isEmpty()) {
+            final boolean listed = this.partitionList.isListed(input);
+            if (this.partitionMode == IncludeExclude.WHITELIST && !listed) {
+                return input;
+            }
+            if (this.partitionMode == IncludeExclude.BLACKLIST && listed) {
+                return input;
+            }
+        }
+
         if (this.cellType.isBlackListed(input)) {
             return input;
         }
 
         if (CellInventory.isStorageCell(input)) {
             final ItemStack cellStack = ((IAEItemStack) input).getItemStack();
-            final CellInventoryHandler<?> cellInventory = (CellInventoryHandler<?>) getCell(
+            final StorageCell cellInventory = getCell(
                     cellStack,
                     null,
                     ((IStorageCell) cellStack.getItem()).getStackType());
 
             // same as isEmpty but less effort
-            if (cellInventory != null && cellInventory.getUsedBytes() > 0) {
+            if (cellInventory != null && !cellInventory.canFitInsideCell()) {
                 return input;
             }
         }
@@ -197,12 +230,14 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
             input.setCraftable(false);
         }
 
-        final StackType l = this.getCellStacks().findPrecise(input);
+        final AEKey inputKey = input.getKey();
 
-        if (l != null) {
+        final long currentAmount = this.cellStacks.get(inputKey);
+
+        if (currentAmount > 0) {
             long remainingItemSlots;
             if (cardDistribution) {
-                remainingItemSlots = this.getRemainingItemsCountDist(l);
+                remainingItemSlots = this.getRemainingItemsCountDist(this.toCellStack(inputKey, currentAmount));
             } else {
                 remainingItemSlots = this.getRemainingItemCount();
             }
@@ -219,7 +254,7 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
                 r.setStackSize(r.getStackSize() - remainingItemSlots);
 
                 if (mode == Actionable.MODULATE) {
-                    l.setStackSize(l.getStackSize() + remainingItemSlots);
+                    this.cellStacks.add(inputKey, remainingItemSlots);
                     this.updateItemCount(remainingItemSlots);
                     this.saveChanges();
                 }
@@ -227,7 +262,7 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
                 return cardVoidOverflow ? null : r;
             } else {
                 if (mode == Actionable.MODULATE) {
-                    l.setStackSize(l.getStackSize() + input.getStackSize());
+                    this.cellStacks.add(inputKey, input.getStackSize());
                     this.updateItemCount(input.getStackSize());
                     this.saveChanges();
                 }
@@ -258,7 +293,7 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
                         final StackType toWrite = input.copy();
                         toWrite.setStackSize(remainingItemCount);
 
-                        this.cellStacks.add(toWrite);
+                        this.cellStacks.add(inputKey, toWrite.getStackSize());
                         this.updateItemCount(toWrite.getStackSize());
                         this.saveChanges();
                     }
@@ -267,7 +302,7 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
 
                 if (mode == Actionable.MODULATE) {
                     this.updateItemCount(input.getStackSize());
-                    this.cellStacks.add(input);
+                    this.cellStacks.add(inputKey, input.getStackSize());
                     this.saveChanges();
                 }
 
@@ -278,8 +313,7 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
         return input;
     }
 
-    @Override
-    public StackType extractItems(final StackType request, final Actionable mode, final BaseActionSource src) {
+    private StackType extractStack(final StackType request, final Actionable mode, final BaseActionSource src) {
         if (request == null) {
             return null;
         }
@@ -288,24 +322,25 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
 
         StackType results = null;
 
-        final StackType l = this.getCellStacks().findPrecise(request);
+        final AEKey requestKey = request.getKey();
+        final long currentAmount = this.cellStacks.get(requestKey);
 
-        if (l != null) {
-            results = l.copy();
+        if (currentAmount > 0) {
+            results = request.copy();
 
-            if (l.getStackSize() <= size) {
-                results.setStackSize(l.getStackSize());
+            if (currentAmount <= size) {
+                results.setStackSize(currentAmount);
 
                 if (mode == Actionable.MODULATE) {
-                    this.updateItemCount(-l.getStackSize());
-                    l.setStackSize(0);
+                    this.updateItemCount(-currentAmount);
+                    this.cellStacks.remove(requestKey);
                     this.saveChanges();
                 }
             } else {
                 results.setStackSize(size);
 
                 if (mode == Actionable.MODULATE) {
-                    l.setStackSize(l.getStackSize() - size);
+                    this.cellStacks.remove(requestKey, size);
                     this.updateItemCount(-size);
                     this.saveChanges();
                 }
@@ -315,7 +350,7 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
         return results;
     }
 
-    private IItemList<StackType> getCellStacks() {
+    private KeyCounter getCellStacks() {
         return this.cellStacks;
     }
 
@@ -331,8 +366,12 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
         // add new pretty stuff...
         int x = 0;
 
-        for (final StackType v : this.cellStacks) {
-            itemCount += v.getStackSize();
+        for (final Object2LongMap.Entry<AEKey> entry : this.cellStacks) {
+            final StackType v = this.toCellStack(entry.getKey(), entry.getLongValue());
+            if (v == null) {
+                continue;
+            }
+            itemCount += entry.getLongValue();
 
             final NBTBase c = this.tagCompound.getTag(STACK_SLOT + x);
 
@@ -344,7 +383,7 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
                 this.tagCompound.setTag(STACK_SLOT + x, g);
             }
 
-            this.tagCompound.setLong(STACK_SLOT_COUNT + x, v.getStackSize());
+            this.tagCompound.setLong(STACK_SLOT_COUNT + x, entry.getLongValue());
 
             x++;
         }
@@ -374,7 +413,7 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
         }
 
         if (this.container != null) {
-            this.container.saveChanges(this);
+            this.container.saveChanges();
         }
     }
 
@@ -385,13 +424,14 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
             final StackType ias = readStack(this.tagCompound.getCompoundTag(STACK_SLOT + x));
             if (ias != null) {
                 ias.setStackSize(this.tagCompound.getLong(STACK_SLOT_COUNT + x));
+                final AEKey key = ias.getKey();
                 if (ias.getStackSize() > 0) {
-                    this.cellStacks.add(ias);
+                    this.cellStacks.add(key, ias.getStackSize());
                 } else {
                     // Dirty Compact for EC2
                     ias.setStackSize(this.tagCompound.getCompoundTag(STACK_SLOT + x).getLong("Cnt"));
                     if (ias.getStackSize() > 0) {
-                        this.cellStacks.add(ias);
+                        this.cellStacks.add(key, ias.getStackSize());
                     }
                 }
             }
@@ -406,28 +446,91 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
     protected abstract StackType readStack(NBTTagCompound tag);
 
     @Override
-    public IItemList<StackType> getAvailableItems(final IItemList<StackType> out, int iteration) {
-        for (final StackType i : this.getCellStacks()) {
-            out.add(i);
+    @NullMarked
+    public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, mode, source);
+        final StackType stack = this.toCellStack(what, amount);
+        if (stack == null) {
+            return 0;
         }
 
-        return out;
+        final StackType leftover = this.insertStack(stack, mode, source);
+        return leftover == null ? amount : amount - leftover.getStackSize();
     }
 
     @Override
-    public StackType getAvailableItem(@Nonnull StackType request, int iteration) {
-        long count = 0;
-        for (final StackType is : this.getCellStacks()) {
-            if (is != null && is.getStackSize() > 0 && is.isSameType(request)) {
-                count += is.getStackSize();
-                if (count < 0) {
-                    // overflow
-                    count = Long.MAX_VALUE;
-                    break;
-                }
-            }
+    @NullMarked
+    public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, mode, source);
+        final StackType stack = this.toCellStack(what, amount);
+        if (stack == null) {
+            return 0;
         }
-        return count == 0 ? null : request.copy().setStackSize(count);
+
+        final StackType extracted = this.extractStack(stack, mode, source);
+        return extracted == null ? 0 : extracted.getStackSize();
+    }
+
+    @Override
+    @NullMarked
+    public void getAvailableStacks(KeyCounter out) {
+        out.addAll(this.cellStacks);
+    }
+
+    @Override
+    @NullMarked
+    public boolean isPreferredStorageFor(AEKey what, BaseActionSource source) {
+        final StackType stack = this.toCellStack(what, 1);
+        if (stack == null) {
+            return false;
+        }
+        if (this.partitionMode == IncludeExclude.WHITELIST && this.partitionList.isListed(stack)) {
+            return true;
+        }
+        return this.cellStacks.get(what) > 0;
+    }
+
+    @Override
+    @NullMarked
+    public IChatComponent getDescription() {
+        return new ChatComponentText(this.cellItem.getDisplayName());
+    }
+
+    @Override
+    public CellState getStatus() {
+        if (this.getStoredItemCount() == 0) {
+            return CellState.EMPTY;
+        }
+        if (this.canHoldNewItem()) {
+            return CellState.NOT_EMPTY;
+        }
+        if (this.getRemainingItemCount() > 0) {
+            return CellState.TYPES_FULL;
+        }
+        return CellState.FULL;
+    }
+
+    @Override
+    public boolean canFitInsideCell() {
+        return this.cellType.storableInStorageCell() || this.cellStacks.isEmpty();
+    }
+
+    @Override
+    public boolean isSticky() {
+        return this.sticky;
+    }
+
+    @Override
+    public void persist() {
+        this.saveChanges();
+    }
+
+    private StackType toCellStack(AEKey what, long amount) {
+        final IAEStack<?> stack = what.toAEStack(amount);
+        if (stack.getStackType() != this.getStackType()) {
+            return null;
+        }
+        return (StackType) stack;
     }
 
     @Override
@@ -448,6 +551,23 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
     @Override
     public String getOreFilter() {
         return this.cellType.getOreFilter(this.cellItem);
+    }
+
+    public boolean isPreformatted() {
+        return !this.partitionList.isEmpty();
+    }
+
+    public boolean isFuzzy() {
+        return this.partitionList instanceof FuzzyPriorityList;
+    }
+
+    public IncludeExclude getIncludeExcludeMode() {
+        return this.partitionMode;
+    }
+
+    protected IPartitionList<StackType> createPartitionList(boolean hasFuzzy, IAEStackInventory config,
+            FuzzyMode fzMode, boolean hasOreFilter, String filter) {
+        return new DefaultPriorityList<>();
     }
 
     @Override
@@ -575,32 +695,6 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
         }
 
         return (int) (this.typeWeight - div);
-    }
-
-    @Override
-    public int getStatusForCell() {
-        if (this.getStoredItemCount() == 0) {
-            return 1;
-        }
-        if (this.canHoldNewItem()) {
-            return 2;
-        }
-        if (this.getRemainingItemCount() > 0) {
-            return 3;
-        }
-        return 4;
-    }
-
-    @Override
-    public StorageChannel getChannel() {
-        IAEStackType<?> type = this.getStackType();
-        if (type == ITEM_STACK_TYPE) {
-            return StorageChannel.ITEMS;
-        }
-        if (type == FLUID_STACK_TYPE) {
-            return StorageChannel.FLUIDS;
-        }
-        return null;
     }
 
     @Override

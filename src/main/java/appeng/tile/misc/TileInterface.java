@@ -27,8 +27,6 @@ import net.minecraft.tileentity.TileEntity;
 import net.minecraft.world.World;
 import net.minecraftforge.common.util.ForgeDirection;
 
-import org.jetbrains.annotations.NotNull;
-
 import com.google.common.collect.ImmutableSet;
 import com.gtnewhorizon.gtnhlib.capability.item.ItemIO;
 import com.gtnewhorizon.gtnhlib.capability.item.ItemSink;
@@ -50,12 +48,10 @@ import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.ticking.IGridTickable;
 import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
-import appeng.api.storage.IMEMonitor;
+import appeng.api.storage.IMENetworkStorageAccess;
+import appeng.api.storage.IMEStorageAccess;
 import appeng.api.storage.IStorageMonitorable;
-import appeng.api.storage.data.IAEFluidStack;
-import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
-import appeng.api.storage.data.IAEStackType;
 import appeng.api.util.AECableType;
 import appeng.api.util.DimensionalCoord;
 import appeng.api.util.IConfigManager;
@@ -77,9 +73,8 @@ import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 import io.netty.buffer.ByteBuf;
 
-public class TileInterface extends AENetworkInvTile
-        implements IGridTickable, ITileStorageMonitorable, IStorageMonitorable, IInventoryDestination, IInterfaceHost,
-        IPriorityHost, IPowerChannelState, IPrimaryGuiIconProvider {
+public class TileInterface extends AENetworkInvTile implements IGridTickable, ITileStorageMonitorable,
+        IInventoryDestination, IInterfaceHost, IPriorityHost, IPowerChannelState, IPrimaryGuiIconProvider {
 
     private static final long STUCK_HIGHLIGHT_REFRESH_MS = 2000L;
     private final DualityInterface duality = new DualityInterface(this.getProxy(), this);
@@ -189,21 +184,6 @@ public class TileInterface extends AENetworkInvTile
     }
 
     @Override
-    public IMEMonitor<IAEItemStack> getItemInventory() {
-        return this.duality.getItemInventory();
-    }
-
-    @Override
-    public IMEMonitor<IAEFluidStack> getFluidInventory() {
-        return this.duality.getFluidInventory();
-    }
-
-    @Override
-    public @Nullable IMEMonitor<?> getMEMonitor(@NotNull IAEStackType<?> type) {
-        return this.duality.getMEMonitor(type);
-    }
-
-    @Override
     public IInventory getInventoryByName(final String name) {
         return this.duality.getInventoryByName(name);
     }
@@ -254,7 +234,7 @@ public class TileInterface extends AENetworkInvTile
 
     @Override
     public IStorageMonitorable getMonitorable(final ForgeDirection side, final BaseActionSource src) {
-        return this.duality.getMonitorable(side, src, this);
+        return this.duality.getMonitorable(side, src);
     }
 
     @Override
@@ -409,6 +389,12 @@ public class TileInterface extends AENetworkInvTile
 
     @Override
     public <T> @Nullable T getCapability(@Nonnull Class<T> capability, @Nonnull ForgeDirection side) {
+        if (capability == IMENetworkStorageAccess.class) {
+            return capability.cast(this.duality);
+        }
+        if (capability == IMEStorageAccess.class) {
+            return capability.cast(this.duality);
+        }
         if (capability == ItemSource.class || capability == ItemSink.class || capability == ItemIO.class) {
             return capability.cast(getItemIO());
         }

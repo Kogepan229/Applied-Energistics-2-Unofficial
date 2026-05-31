@@ -10,18 +10,17 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 
 import appeng.api.config.PinsRows;
-import appeng.api.storage.data.IAEStack;
+import appeng.api.stacks.AEKey;
 import appeng.core.sync.AppEngPacket;
 import appeng.core.sync.network.INetworkInfo;
 import appeng.helpers.IPinsHandler;
-import appeng.util.Platform;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 
 public class PacketPinsUpdate extends AppEngPacket {
 
     @Nullable
-    private final IAEStack<?>[] list;
+    private final AEKey[] list;
     private final int craftingRowsOrdinal;
     private final int playerRowsOrdinal;
 
@@ -35,15 +34,13 @@ public class PacketPinsUpdate extends AppEngPacket {
             return;
         }
 
-        list = new IAEStack<?>[arrLength];
+        list = new AEKey[arrLength];
         for (int i = 0; i < list.length; i++) {
-            if (stream.readBoolean()) {
-                list[i] = Platform.readStackByte(stream);
-            }
+            list[i] = AEKey.readKey(stream);
         }
     }
 
-    public PacketPinsUpdate(IAEStack<?>[] arr, PinsRows craftingRows, PinsRows playerRows) throws IOException {
+    public PacketPinsUpdate(AEKey[] arr, PinsRows craftingRows, PinsRows playerRows) throws IOException {
         list = arr;
         this.craftingRowsOrdinal = craftingRows.ordinal();
         this.playerRowsOrdinal = playerRows.ordinal();
@@ -54,13 +51,8 @@ public class PacketPinsUpdate extends AppEngPacket {
         data.writeInt(craftingRowsOrdinal);
         data.writeInt(playerRowsOrdinal);
 
-        for (IAEStack<?> aeItemStack : arr) {
-            if (aeItemStack != null) {
-                data.writeBoolean(true);
-                Platform.writeStackByte(aeItemStack, data);
-            } else {
-                data.writeBoolean(false);
-            }
+        for (AEKey key : arr) {
+            AEKey.writeKey(data, key);
         }
         this.configureWrite(data);
     }

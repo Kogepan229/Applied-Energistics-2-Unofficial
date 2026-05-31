@@ -19,12 +19,12 @@ import net.minecraft.util.ResourceLocation;
 import appeng.api.AEApi;
 import appeng.api.config.TerminalFontSize;
 import appeng.api.implementations.items.IStorageCell;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.ICellInventory;
 import appeng.api.storage.data.IAEStack;
-import appeng.api.storage.data.IItemList;
 import appeng.client.render.StackSizeRenderer;
 import appeng.core.localization.GuiColors;
 import appeng.core.localization.GuiText;
-import appeng.me.storage.CellInventoryHandler;
 import appeng.util.Platform;
 import codechicken.nei.PositionedStack;
 import codechicken.nei.api.IOverlayHandler;
@@ -52,22 +52,22 @@ public class NEICellViewHandler implements IUsageHandler {
     private static final int ROW_ITEM_NUM = 9;
 
     private final ArrayList<ViewItemStack> stacks = new ArrayList<>();
-    private CellInventoryHandler cellHandler;
+    private ICellInventory<?> cellHandler;
 
     @Override
     public IUsageHandler getUsageHandler(String inputId, Object... ingredients) {
         if (ingredients.length > 0 && ingredients[0] instanceof ItemStack ingredient
                 && ingredient.getItem() instanceof IStorageCell sc
                 && AEApi.instance().registries().cell()
-                        .getCellInventory(ingredient, null, sc.getStackType()) instanceof CellInventoryHandler handler
+                        .getCellInventory(ingredient, null, sc.getStackType()) instanceof ICellInventory<?>handler
                 && handler.getTotalBytes() > 0) {
             this.cellHandler = handler;
 
-            IItemList<IAEStack<?>> list = AEApi.instance().storage().createAEStackList();
-            handler.getAvailableItems(list, appeng.util.IterationCounter.fetchNewId());
+            KeyCounter keys = new KeyCounter();
+            handler.getAvailableStacks(keys);
 
             List<IAEStack<?>> sortedStacks = new ArrayList<>();
-            list.iterator().forEachRemaining(sortedStacks::add);
+            keys.iterator().forEachRemaining(entry -> sortedStacks.add(entry.getKey().toAEStack(entry.getLongValue())));
             sortedStacks.sort(Comparator.comparing(IAEStack::getStackSize, Comparator.reverseOrder()));
 
             stacks.clear();
@@ -117,7 +117,7 @@ public class NEICellViewHandler implements IUsageHandler {
 
         final Tessellator tessellator = Tessellator.instance;
         tessellator.startDrawingQuads();
-        for (int i = 0; i < this.cellHandler.getTotalTypes(); i++) {
+        for (int i = 0; i < this.cellHandler.getTotalItemTypes(); i++) {
             final int line = i % ROW_ITEM_NUM;
             final int row = i / ROW_ITEM_NUM;
             tessellator.addVertexWithUV(OFFSET_X + 18 * (line + 1), ITEMS_OFFSET_Y + 18 * row, 0, 1, 0);
@@ -139,10 +139,10 @@ public class NEICellViewHandler implements IUsageHandler {
                 INFO_OFFSET_Y,
                 GuiColors.NEICellView.getColor());
         fontRenderer.drawString(
-                NumberFormat.getInstance().format(cellHandler.getUsedTypes()) + " "
+                NumberFormat.getInstance().format(cellHandler.getStoredItemTypes()) + " "
                         + GuiText.Of.getLocal()
                         + ' '
-                        + NumberFormat.getInstance().format(cellHandler.getTotalTypes())
+                        + NumberFormat.getInstance().format(cellHandler.getTotalItemTypes())
                         + ' '
                         + GuiText.Types.getLocal(),
                 OFFSET_X,

@@ -8,36 +8,27 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 
-import net.minecraft.inventory.IInventory;
 import net.minecraft.item.ItemStack;
 
 import appeng.api.networking.IGrid;
 import appeng.api.networking.storage.IStorageGrid;
-import appeng.api.storage.ICellProvider;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.IMEInventoryHandler;
-import appeng.api.storage.StorageName;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageScanTargets;
 import appeng.api.storage.data.AEStackTypeRegistry;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
-import appeng.api.storage.data.IItemList;
 import appeng.api.util.DimensionalCoord;
 import appeng.container.guisync.IGuiPacketWritable;
 import appeng.core.AELog;
 import appeng.me.cache.GridStorageCache;
-import appeng.me.helpers.IGridProxyable;
-import appeng.me.storage.CellInventory;
-import appeng.me.storage.MEInventoryHandler;
-import appeng.parts.misc.PartStorageBus;
 import appeng.tile.inventory.IAEStackInventory;
-import appeng.util.IterationCounter;
 import appeng.util.Platform;
 import appeng.util.item.AEItemStack;
-import appeng.util.item.IAEStackList;
 import cpw.mods.fml.common.network.ByteBufUtils;
 import io.netty.buffer.ByteBuf;
 
-public class ScanTask implements IGuiPacketWritable {
+public class ScanTask implements IGuiPacketWritable, StorageScanTargets {
 
     private final Map<IAEStackType<?>, Map<IAEStack<?>, List<ScanRecord>>> scanData = new IdentityHashMap<>();
     private final List<ScanRecord> scanCellsData = new ArrayList<>();
@@ -163,99 +154,81 @@ public class ScanTask implements IGuiPacketWritable {
     }
 
     public void scanGrid(final IGrid grid) {
-        final GridStorageCache gsc = grid.getCache(IStorageGrid.class);
-        for (ICellProvider icp : gsc.getActiveCellProviders()) {
-            if (icp instanceof IGridProxyable igp) {
-                final DimensionalCoord dc = igp.getLocation();
-
-                if (igp instanceof PartStorageBus sb) {
-                    final MEInventoryHandler<?> handler = sb.getInternalHandler();
-                    if (handler == null) continue;
-                    scan(
-                            sb.getPrimaryGuiIcon(),
-                            sb.getInternalHandler(),
-                            sb.getStackType(),
-                            -1,
-                            sb.getAEInventoryByName(StorageName.CONFIG),
-                            dc,
-                            -1,
-                            -1,
-                            -1,
-                            -1);
-                    continue;
-                }
-
-                for (IAEStackType<?> stackType : AEStackTypeRegistry.getAllTypes()) {
-                    inv: for (IMEInventoryHandler<?> inv : icp.getCellArray(stackType)) {
-                        IMEInventory<?> target = inv;
-                        while (target instanceof IMEInventoryHandler<?>next) {
-                            target = next.getInternal();
-                        }
-
-                        if (target instanceof CellInventory<?>ci) {
-                            final ItemStack cell = ci.getItemStack();
-
-                            if (igp instanceof IInventory iinv) {
-                                for (int i = 0; i < iinv.getSizeInventory(); i++) {
-                                    if (iinv.getStackInSlot(i) == cell) {
-                                        scan(
-                                                cell,
-                                                target,
-                                                ci.getStackType(),
-                                                i,
-                                                ci.getConfigAEInventory(),
-                                                dc,
-                                                ci.getStoredItemTypes(),
-                                                ci.getTotalItemTypes(),
-                                                ci.getUsedBytes(),
-                                                ci.getTotalBytes());
-                                        continue inv;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        if (grid.getCache(IStorageGrid.class) instanceof GridStorageCache storageGrid) {
+            storageGrid.collectStorageScanTargets(this);
         }
 
         this.trimRecords();
     }
 
-    private void scan(ItemStack is, IMEInventory<?> inv, IAEStackType<?> type, int slot, IAEStackInventory configInv,
-            DimensionalCoord dc, long typesUsed, long typesTotal, long bytesUsed, long bytesTotal) {
+    @Override
+    public void addPartitionedStorage(ItemStack displayStack, IAEStackType<?> type, IAEStackInventory configInv,
+            DimensionalCoord location) {
+        if (displayStack == null || configInv == null) {
+            return;
+        }
+
+        for (int i = 0; i < configInv.getSizeInventory(); i++) {
+            IAEStack<?> filterStack = configInv.getAEStackInSlot(i);
+            if (filterStack == null) continue;
+
+            final Map<IAEStack<?>, List<ScanRecord>> map = this.scanData.get(type);
+            final List<ScanRecord> list = map.getOrDefault(filterStack, new ArrayList<>());
+            list.add(new ScanRecord(-1, displayStack, -1, -1, -1, -1, location, new ArrayList<>()));
+            map.put(filterStack, list);
+        }
+    }
+
+    @Override
+    public void addCell(ItemStack displayStack, MEStorage storage, IAEStackType<?> type, int slot,
+            IAEStackInventory configInv, DimensionalCoord location, long typesUsed, long typesTotal, long bytesUsed,
+            long bytesTotal) {
+        if (displayStack == null || storage == null) {
+            return;
+        }
+
         if (configInv != null) {
             for (int i = 0; i < configInv.getSizeInventory(); i++) {
                 IAEStack<?> filterStack = configInv.getAEStackInSlot(i);
                 if (filterStack == null) continue;
                 final Map<IAEStack<?>, List<ScanRecord>> map = this.scanData.get(type);
                 final List<ScanRecord> list = map.getOrDefault(filterStack, new ArrayList<>());
-                list.add(new ScanRecord(slot, is, typesUsed, typesTotal, bytesUsed, bytesTotal, dc, new ArrayList<>()));
+                list.add(
+                        new ScanRecord(
+                                slot,
+                                displayStack,
+                                typesUsed,
+                                typesTotal,
+                                bytesUsed,
+                                bytesTotal,
+                                location,
+                                new ArrayList<>()));
                 map.put(filterStack, list);
             }
         }
 
-        if (inv instanceof CellInventory<?>) {
-            this.scanCellsData.add(
-                    new ScanRecord(
-                            slot,
-                            is,
-                            typesUsed,
-                            typesTotal,
-                            bytesUsed,
-                            bytesTotal,
-                            dc,
-                            collectTopStoredItems(inv, 5)));
-        }
+        this.scanCellsData.add(
+                new ScanRecord(
+                        slot,
+                        displayStack,
+                        typesUsed,
+                        typesTotal,
+                        bytesUsed,
+                        bytesTotal,
+                        location,
+                        collectTopStoredItems(storage, 5)));
     }
 
-    private static List<IAEStack<?>> collectTopStoredItems(IMEInventory<?> cellInv, int maxItems) {
+    private static List<IAEStack<?>> collectTopStoredItems(MEStorage cellInv, int maxItems) {
         final List<IAEStack<?>> entries = new ArrayList<>();
         try {
 
             final List<IAEStack<?>> allStacks = new ArrayList<>();
-            cellInv.getAvailableItems((IItemList) new IAEStackList(), IterationCounter.fetchNewId())
-                    .forEach(stack -> allStacks.add((IAEStack<?>) stack));
+            KeyCounter available = new KeyCounter();
+            cellInv.getAvailableStacks(available);
+            for (var entry : available) {
+                allStacks.add(entry.getKey().toAEStack(entry.getLongValue()));
+            }
 
             allStacks.sort(Comparator.comparingLong(s -> -s.getStackSize()));
 

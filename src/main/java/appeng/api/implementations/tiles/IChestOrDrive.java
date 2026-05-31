@@ -16,7 +16,9 @@ package appeng.api.implementations.tiles;
 import net.minecraft.item.ItemStack;
 
 import appeng.api.networking.IGridHost;
+import appeng.api.storage.CellState;
 import appeng.api.storage.ICellContainer;
+import appeng.api.storage.MEStorage;
 import appeng.api.util.IOrientable;
 
 public interface IChestOrDrive extends ICellContainer, IGridHost, IOrientable {
@@ -27,22 +29,10 @@ public interface IChestOrDrive extends ICellContainer, IGridHost, IOrientable {
     int getCellCount();
 
     /**
-     * 0 - cell is missing.
-     * <p>
-     * 1 - green, ( usually means the cell is 100% free )
-     * <p>
-     * 2 - blue, ( usually means available room for types or items. )
-     * <p>
-     * 3 - orange, ( usually means available room for items, but not types. )
-     * <p>
-     * 4 - red, ( usually means the cell is 100% full )
-     *
      * @param slot slot index
-     * @return status of the slot, one of the above indices.
+     * @return status of the slot.
      */
-    default int getCellStatus(int slot) {
-        return 0;
-    }
+    CellState getCellStatus(int slot);
 
     /**
      * 0 - item cell,
@@ -57,6 +47,8 @@ public interface IChestOrDrive extends ICellContainer, IGridHost, IOrientable {
     default int getCellType(int slot) {
         return 0;
     }
+
+    MEStorage getCellInventory(int slot);
 
     /**
      * @return if the device is online you should check this before providing any other information.

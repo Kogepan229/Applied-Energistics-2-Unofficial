@@ -15,14 +15,12 @@ import net.minecraftforge.common.util.ForgeDirection;
 
 import appeng.api.networking.energy.IEnergySource;
 import appeng.api.networking.security.BaseActionSource;
-import appeng.api.storage.IMEMonitor;
-import appeng.api.storage.data.IAEItemStack;
+import appeng.api.stacks.AEItemKey;
 import appeng.container.implementations.ContainerMEMonitorable;
 import appeng.core.sync.AppEngPacket;
 import appeng.core.sync.network.INetworkInfo;
 import appeng.util.InventoryAdaptor;
 import appeng.util.Platform;
-import appeng.util.item.AEItemStack;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 
@@ -62,18 +60,26 @@ public class PacketNEIBookmark extends AppEngPacket {
         final Container con = pmp.openContainer;
 
         if (con instanceof ContainerMEMonitorable monitorable) {
-            final IMEMonitor<IAEItemStack> monitor = monitorable.getItemMonitor();
-            if (monitor != null) {
-                final IEnergySource energy = monitorable.getPowerSource();
-                final BaseActionSource actionSource = monitorable.getActionSource();
+            final IEnergySource energy = monitorable.getPowerSource();
+            if (energy == null) {
+                return;
+            }
+            final BaseActionSource actionSource = monitorable.getActionSource();
 
-                final AEItemStack request = AEItemStack.create(bookmarkItem);
-                final IAEItemStack out = Platform.poweredExtraction(energy, monitor, request, actionSource);
-                if (out != null) {
-                    final InventoryAdaptor adp = InventoryAdaptor.getAdaptor(player, ForgeDirection.UNKNOWN);
-                    ItemStack outItem = out.getItemStack();
-                    adp.addItems(outItem);
-                }
+            final AEItemKey request = AEItemKey.of(bookmarkItem);
+            if (request == null) {
+                return;
+            }
+
+            final long extracted = Platform.poweredExtraction(
+                    energy,
+                    monitorable.getStorageInventory(),
+                    request,
+                    bookmarkItem.stackSize,
+                    actionSource);
+            if (extracted > 0) {
+                final InventoryAdaptor adp = InventoryAdaptor.getAdaptor(player, ForgeDirection.UNKNOWN);
+                adp.addItems(request.toStack(extracted));
             }
         }
     }

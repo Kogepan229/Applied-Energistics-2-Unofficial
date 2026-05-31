@@ -12,12 +12,11 @@ import appeng.api.AEApi;
 import appeng.api.config.FuzzyMode;
 import appeng.api.implementations.items.IStorageCell;
 import appeng.api.storage.ICellInventory;
-import appeng.api.storage.IMEInventoryHandler;
+import appeng.api.storage.StorageCell;
 import appeng.api.storage.data.IAEStack;
 import appeng.core.localization.GuiText;
 import appeng.items.contents.CellConfig;
 import appeng.items.contents.CellUpgrades;
-import appeng.me.storage.CellInventoryHandler;
 import appeng.tile.inventory.IAEStackInventory;
 
 public abstract class AEBaseInfiniteCell extends AEBaseItem implements IStorageCell {
@@ -25,15 +24,11 @@ public abstract class AEBaseInfiniteCell extends AEBaseItem implements IStorageC
     @Override
     protected void addCheckedInformation(ItemStack stack, EntityPlayer player, List<String> lines,
             boolean displayMoreInfo) {
-        final IMEInventoryHandler<?> inventory = AEApi.instance().registries().cell()
+        final StorageCell inventory = AEApi.instance().registries().cell()
                 .getCellInventory(stack, null, this.getStackType());
-        if (!(inventory instanceof CellInventoryHandler<?>handler)) {
-            return;
-        }
-        ICellInventory<?> cellInventory = handler.getCellInv();
-        if (cellInventory == null) return;
+        if (!(inventory instanceof ICellInventory<?>cellInventory)) return;
 
-        if (handler.isPreformatted()) {
+        if (cellInventory instanceof appeng.me.storage.CellInventory<?>cell && cell.isPreformatted()) {
             lines.add(GuiText.Partitioned.getLocal());
             if (GuiScreen.isShiftKeyDown()) {
                 int usedFilters = 0;
@@ -116,5 +111,5 @@ public abstract class AEBaseInfiniteCell extends AEBaseItem implements IStorageC
 
     }
 
-    public abstract IMEInventoryHandler getCellInventory(ItemStack stack);
+    public abstract StorageCell getCellInventory(ItemStack stack);
 }

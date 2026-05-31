@@ -6,9 +6,8 @@ import net.minecraft.util.IIcon;
 
 import appeng.api.implementations.tiles.IChestOrDrive;
 import appeng.api.storage.ICellHandler;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.IMEInventoryHandler;
 import appeng.api.storage.ISaveProvider;
+import appeng.api.storage.StorageCell;
 import appeng.api.storage.StorageChannel;
 import appeng.api.storage.data.IAEStackType;
 import appeng.client.texture.ExtraBlockTextures;
@@ -23,8 +22,7 @@ public class VoidCellHandler implements ICellHandler {
     }
 
     @Override
-    @SuppressWarnings("rawtypes")
-    public IMEInventoryHandler getCellInventory(ItemStack is, ISaveProvider host, IAEStackType<?> type) {
+    public StorageCell getCellInventory(ItemStack is, ISaveProvider host, IAEStackType<?> type) {
         if (is.getItem() instanceof ItemVoidStorageCell isc && isc.getStackType() == type) {
             return VoidCellInventory.getCell(is, type);
         }
@@ -47,19 +45,13 @@ public class VoidCellHandler implements ICellHandler {
     }
 
     @Override
-    public void openChestGui(EntityPlayer player, IChestOrDrive chest, ICellHandler cellHandler,
-            IMEInventoryHandler inv, ItemStack is, StorageChannel chan) {
+    public void openChestGui(EntityPlayer player, IChestOrDrive chest, ICellHandler cellHandler, StorageCell inv,
+            ItemStack is, StorageChannel chan) {
         // NO-OP
     }
 
     @Override
-    public int getStatusForCell(ItemStack is, IMEInventory handler) {
-        // There is always room to void items.
-        return 1;
-    }
-
-    @Override
-    public double cellIdleDrain(ItemStack is, IMEInventory handler) {
+    public double cellIdleDrain(ItemStack is, StorageCell handler) {
         // Power free
         return 0;
     }

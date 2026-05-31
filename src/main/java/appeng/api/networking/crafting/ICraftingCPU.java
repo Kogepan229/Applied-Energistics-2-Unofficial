@@ -19,14 +19,13 @@ import javax.annotation.Nullable;
 
 import appeng.api.config.CraftingAllow;
 import appeng.api.networking.security.BaseActionSource;
-import appeng.api.networking.storage.IBaseMonitor;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.util.CraftCancelListener;
 import appeng.api.util.CraftCompleteListener;
 import appeng.api.util.CraftUpdateListener;
 
-public interface ICraftingCPU extends IBaseMonitor {
+public interface ICraftingCPU {
 
     /**
      * @return true if the CPU currently has a job.
@@ -37,6 +36,10 @@ public interface ICraftingCPU extends IBaseMonitor {
      * @return the action source for the CPU.
      */
     BaseActionSource getActionSource();
+
+    void addListener(ICraftingCPUListener listener);
+
+    void removeListener(ICraftingCPUListener listener);
 
     /**
      * @return the available storage in bytes

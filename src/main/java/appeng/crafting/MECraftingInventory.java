@@ -31,10 +31,11 @@ import appeng.api.config.Actionable;
 import appeng.api.config.FuzzyMode;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.security.PlayerSource;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.IMEMonitor;
+import appeng.api.networking.storage.IStorageGrid;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.IStorageMonitorable;
-import appeng.api.storage.StorageChannel;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.AEStackTypeRegistry;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
@@ -42,12 +43,13 @@ import appeng.api.storage.data.IItemList;
 import appeng.core.AELog;
 import appeng.core.localization.PlayerMessages;
 import appeng.util.Platform;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
-public class MECraftingInventory implements IMEInventory<IAEStack> {
+public class MECraftingInventory {
 
     private final MECraftingInventory par;
 
-    private final IStorageMonitorable target;
+    private final MEStorage target;
     private final Map<IAEStackType<?>, IItemList<IAEStack>> inventoryMap = new IdentityHashMap<>();
 
     private final boolean logExtracted;
@@ -115,6 +117,16 @@ public class MECraftingInventory implements IMEInventory<IAEStack> {
 
     public MECraftingInventory(final IStorageMonitorable target, final boolean logExtracted,
             final boolean logInjections, final boolean logMissing) {
+        this(target.getInventory(), logExtracted, logInjections, logMissing);
+    }
+
+    public MECraftingInventory(final IStorageGrid target, final boolean logExtracted, final boolean logInjections,
+            final boolean logMissing) {
+        this(target.getInventory(), logExtracted, logInjections, logMissing);
+    }
+
+    public MECraftingInventory(final MEStorage target, final boolean logExtracted, final boolean logInjections,
+            final boolean logMissing) {
         this.target = target;
         this.logExtracted = logExtracted;
         this.logInjections = logInjections;
@@ -139,11 +151,14 @@ public class MECraftingInventory implements IMEInventory<IAEStack> {
         }
 
         for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-            IItemList list = type.createList();
-            this.inventoryMap.put(type, list);
-            for (final IAEStack<?> is : target.getMEMonitor(type).getStorageList()) {
-                list.add(is.copy());
-            }
+            this.inventoryMap.put(type, (IItemList) type.createList());
+        }
+
+        KeyCounter availableStacks = new KeyCounter();
+        target.getAvailableStacks(availableStacks);
+        for (Object2LongMap.Entry<AEKey> entry : availableStacks) {
+            IAEStack<?> stack = entry.getKey().toAEStack(entry.getLongValue());
+            this.inventoryMap.get(stack.getStackType()).add(stack);
         }
 
         this.par = null;
@@ -160,8 +175,8 @@ public class MECraftingInventory implements IMEInventory<IAEStack> {
         }
     }
 
-    public <StackType extends IAEStack<StackType>> StackType extractItems(final StackType request,
-            final Actionable mode) {
+    @SuppressWarnings({ "unchecked", "rawtypes" })
+    public <StackType extends IAEStack> StackType extractItems(final StackType request, final Actionable mode) {
         if (request == null) return null;
 
         IAEStack<?> stack = this.inventoryMap.get(request.getStackType()).findPrecise(request);
@@ -178,7 +193,7 @@ public class MECraftingInventory implements IMEInventory<IAEStack> {
             return request;
         }
 
-        final StackType ret = request.copy();
+        final StackType ret = (StackType) request.copy();
         ret.setStackSize(stack.getStackSize());
 
         if (mode == Actionable.MODULATE) {
@@ -287,10 +302,16 @@ public class MECraftingInventory implements IMEInventory<IAEStack> {
         if (this.logInjections) {
             for (final IAEStack<?> inject : this.injectedCache) {
 
-                IMEMonitor monitor = this.target.getMEMonitor(inject.getStackType());
-                IAEStack<?> result = monitor.injectItems(inject, Actionable.MODULATE, src);
+                AEKey key = inject.getKey();
 
-                added.add(result);
+                MEStorage storage = this.target;
+                long inserted = storage.insert(key, inject.getStackSize(), Actionable.MODULATE, src);
+                IAEStack<?> result = inserted >= inject.getStackSize() ? null
+                        : key.toAEStack(inject.getStackSize() - inserted);
+
+                if (inserted > 0) {
+                    added.add(key.toAEStack(inserted));
+                }
 
                 if (result != null) {
                     failed = true;
@@ -301,8 +322,10 @@ public class MECraftingInventory implements IMEInventory<IAEStack> {
 
         if (failed) {
             for (final IAEStack<?> is : added) {
-                IMEMonitor monitor = this.target.getMEMonitor(is.getStackType());
-                monitor.extractItems(is, Actionable.MODULATE, src);
+                AEKey key = is.getKey();
+                if (key != null) {
+                    this.target.extract(key, is.getStackSize(), Actionable.MODULATE, src);
+                }
             }
 
             return false;
@@ -310,10 +333,14 @@ public class MECraftingInventory implements IMEInventory<IAEStack> {
 
         if (this.logExtracted) {
             for (final IAEStack<?> extra : this.extractedCache) {
-                IMEMonitor monitor = this.target.getMEMonitor(extra.getStackType());
-                IAEStack<?> result = monitor.extractItems(extra, Actionable.MODULATE, src);
+                AEKey key = extra.getKey();
 
-                pulled.add(result);
+                long extracted = this.target.extract(key, extra.getStackSize(), Actionable.MODULATE, src);
+                IAEStack<?> result = extracted <= 0 ? null : key.toAEStack(extracted);
+
+                if (result != null) {
+                    pulled.add(result);
+                }
 
                 if (result == null || result.getStackSize() != extra.getStackSize()) {
                     if (isMissingMode) {
@@ -342,13 +369,17 @@ public class MECraftingInventory implements IMEInventory<IAEStack> {
 
         if (failed) {
             for (final IAEStack<?> is : added) {
-                IMEMonitor monitor = this.target.getMEMonitor(is.getStackType());
-                monitor.extractItems(is, Actionable.MODULATE, src);
+                AEKey key = is.getKey();
+                if (key != null) {
+                    this.target.extract(key, is.getStackSize(), Actionable.MODULATE, src);
+                }
             }
 
             for (final IAEStack<?> is : pulled) {
-                IMEMonitor monitor = this.target.getMEMonitor(is.getStackType());
-                monitor.injectItems(is, Actionable.MODULATE, src);
+                AEKey key = is.getKey();
+                if (key != null) {
+                    this.target.insert(key, is.getStackSize(), Actionable.MODULATE, src);
+                }
             }
 
             return false;
@@ -390,8 +421,9 @@ public class MECraftingInventory implements IMEInventory<IAEStack> {
             String expectedCount = EnumChatFormatting.RED
                     + NumberFormat.getNumberInstance(Locale.getDefault()).format(expected.getStackSize())
                     + EnumChatFormatting.RESET;
+            long extractedAmount = extracted == null ? 0 : extracted.getStackSize();
             String extractedCount = EnumChatFormatting.RED
-                    + NumberFormat.getNumberInstance(Locale.getDefault()).format(extracted.getStackSize())
+                    + NumberFormat.getNumberInstance(Locale.getDefault()).format(extractedAmount)
                     + EnumChatFormatting.RESET;
 
             player.addChatMessage(
@@ -406,21 +438,4 @@ public class MECraftingInventory implements IMEInventory<IAEStack> {
         }
     }
 
-    @Override
-    @SuppressWarnings({ "rawtypes" })
-    public IAEStack injectItems(IAEStack input, Actionable type, BaseActionSource src) {
-        this.injectItems(input, type);
-        return null;
-    }
-
-    @Override
-    @SuppressWarnings({ "unchecked", "rawtypes" })
-    public IAEStack extractItems(IAEStack request, Actionable mode, BaseActionSource src) {
-        return this.extractItems(request, mode);
-    }
-
-    @Override
-    public StorageChannel getChannel() {
-        return StorageChannel.ITEMS;
-    }
 }

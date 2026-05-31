@@ -13,11 +13,8 @@ package appeng.parts.misc;
 import static appeng.util.Platform.readAEStackListNBT;
 import static appeng.util.Platform.writeAEStackListNBT;
 
-import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
 
@@ -28,6 +25,8 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.ChatComponentText;
+import net.minecraft.util.IChatComponent;
 import net.minecraft.util.IIcon;
 import net.minecraft.util.Vec3;
 import net.minecraftforge.common.util.ForgeDirection;
@@ -35,7 +34,6 @@ import net.minecraftforge.common.util.ForgeDirection;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 
-import appeng.api.AEApi;
 import appeng.api.config.Actionable;
 import appeng.api.networking.IGridNode;
 import appeng.api.networking.crafting.ICraftingGrid;
@@ -50,12 +48,12 @@ import appeng.api.networking.events.MENetworkEventSubscribe;
 import appeng.api.networking.events.MENetworkPowerStatusChange;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.security.MachineSource;
-import appeng.api.networking.storage.IStorageInterceptor;
 import appeng.api.parts.IPartCollisionHelper;
 import appeng.api.parts.IPartRenderHelper;
-import appeng.api.storage.data.AEStackTypeRegistry;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEStack;
-import appeng.api.storage.data.IAEStackType;
 import appeng.api.storage.data.IItemList;
 import appeng.api.util.DimensionalCoord;
 import appeng.client.texture.CableBusTextures;
@@ -63,10 +61,7 @@ import appeng.core.localization.PlayerMessages;
 import appeng.helpers.Reflected;
 import appeng.me.GridAccessException;
 import appeng.me.cache.CraftingGridCache;
-import appeng.me.cache.NetworkMonitor;
 import appeng.me.helpers.AENetworkProxy;
-import appeng.me.storage.MEMonitorPassThrough;
-import appeng.me.storage.NullInventory;
 import appeng.parts.PartBasicState;
 import appeng.tile.networking.TileCableBus;
 import appeng.util.Platform;
@@ -74,32 +69,23 @@ import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 
 public class PartPatternRepeater extends PartBasicState
-        implements ICraftingProvider, IStorageInterceptor, ICraftingPostPatternChangeListener {
+        implements ICraftingProvider, ICraftingPostPatternChangeListener {
 
     private final Set<ICraftingPatternDetails> craftingList = new HashSet<>();
-    private IItemList<IAEStack<?>> waitingStacks = AEApi.instance().storage().createAEStackList();
+    private final KeyCounter waitingStacks = new KeyCounter();
+    private final MEStorage forwardingStorage = new ForwardingStorage();
     private CraftingGridCache targetCraftingGrid = null;
     private CraftingGridCache currentCraftingGrid = null;
     private AENetworkProxy targetNetworkProxy = null;
     private boolean provider = false;
     private PartPatternRepeater pairPatternRepeater = null;
-
-    @SuppressWarnings({ "rawtypes" })
-    private final Map<IAEStackType<?>, MEMonitorPassThrough> monitors = new IdentityHashMap<>();
     private final MachineSource actionSource;
 
     @Reflected
-    @SuppressWarnings({ "unchecked", "rawtypes" })
     public PartPatternRepeater(final ItemStack is) {
         super(is);
 
         this.actionSource = new MachineSource(this);
-
-        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-            MEMonitorPassThrough monitor = new MEMonitorPassThrough(new NullInventory<>(), type);
-            monitor.setChangeSource(actionSource);
-            this.monitors.put(type, monitor);
-        }
     }
 
     @Override
@@ -140,22 +126,10 @@ public class PartPatternRepeater extends PartBasicState
     }
 
     @Override
-    @SuppressWarnings({ "unchecked", "rawtypes" })
     public void gridChanged() {
         this.init();
 
-        if (this.provider) {
-            try {
-                for (Map.Entry<IAEStackType<?>, MEMonitorPassThrough> entry : monitors.entrySet()) {
-                    entry.getValue().setInternal(this.getProxy().getStorage().getMEMonitor(entry.getKey()));
-                }
-            } catch (final GridAccessException gae) {
-                for (MEMonitorPassThrough monitor : monitors.values()) {
-                    monitor.setInternal(new NullInventory<>());
-                }
-            }
-
-        } else if (this.pairPatternRepeater != null) {
+        if (!this.provider && this.pairPatternRepeater != null) {
             this.pairPatternRepeater.addInterception();
         }
     }
@@ -218,13 +192,16 @@ public class PartPatternRepeater extends PartBasicState
 
     @Override
     public void writeToNBT(NBTTagCompound data) {
-        data.setTag("waitingStacks", writeAEStackListNBT(this.waitingStacks));
+        data.setTag("waitingStacks", writeAEStackListNBT(this.getWaitingStacks()));
         data.setBoolean("provider", this.provider);
     }
 
     @Override
     public void readFromNBT(NBTTagCompound data) {
-        this.waitingStacks = readAEStackListNBT((NBTTagList) data.getTag("waitingStacks"));
+        this.waitingStacks.clear();
+        Platform.addAEStackListToKeyCounter(
+                readAEStackListNBT((NBTTagList) data.getTag("waitingStacks")),
+                waitingStacks);
         this.provider = data.getBoolean("provider");
     }
 
@@ -234,7 +211,8 @@ public class PartPatternRepeater extends PartBasicState
             for (ICraftingMedium medium : this.targetCraftingGrid.getMediums(patternDetails)) {
                 if (medium.pushPattern(patternDetails, table)) {
                     for (IAEStack<?> outputStack : patternDetails.getCondensedAEOutputs()) {
-                        this.waitingStacks.add(outputStack.copy());
+                        final AEKey key = outputStack.getKey();
+                        this.waitingStacks.add(key, outputStack.getStackSize());
                     }
 
                     this.addInterception();
@@ -266,6 +244,7 @@ public class PartPatternRepeater extends PartBasicState
     public void init() {
         if (this.duringFletchPatterns) return;
         this.unregisterPostPatternChangeListener();
+        this.removeInterception();
         this.craftingList.clear();
         this.targetCraftingGrid = null;
         this.targetNetworkProxy = null;
@@ -301,6 +280,8 @@ public class PartPatternRepeater extends PartBasicState
 
                 this.triggerPatternUpdate();
 
+                this.addInterception();
+
                 this.duringFletchPatterns = false;
             } else {
                 final IGridNode gn = this.getGridNode(ForgeDirection.UNKNOWN);
@@ -325,7 +306,8 @@ public class PartPatternRepeater extends PartBasicState
         if (Platform.isClient()) return true;
 
         if (player.isSneaking()) {
-            this.waitingStacks.resetStatus();
+            this.waitingStacks.clear();
+            this.removeInterception();
             return true;
         }
 
@@ -351,68 +333,20 @@ public class PartPatternRepeater extends PartBasicState
         return false;
     }
 
-    @Override
-    public boolean canAccept(IAEStack<?> stack) {
-        return this.waitingStacks.findPrecise(stack) != null;
-    }
-
-    @Override
-    @SuppressWarnings({ "unchecked" })
-    public IAEStack<?> injectItems(final IAEStack<?> input, final Actionable type, final BaseActionSource src) {
-        if (input == null) return null;
-
-        final IAEStack<?> waitingStack = this.waitingStacks.findPrecise(input);
-
-        final long inputSize = input.getStackSize();
-        final long waitingSize = waitingStack.getStackSize();
-
-        final IAEStack<?> tempStack = input.copy();
-        long leftOver = 0;
-
-        if (inputSize > waitingSize) {
-            leftOver = inputSize - waitingSize;
-            tempStack.setStackSize(waitingSize);
-        }
-
-        final long tempStackSize = tempStack.getStackSize();
-
-        final IAEStack<?> result = this.monitors.get(tempStack.getStackType())
-                .injectItems(tempStack, type, this.actionSource);
-
-        final long reducedSize;
-        if (result == null) reducedSize = 0;
-        else reducedSize = result.getStackSize();
-
-        final long returnSize = reducedSize + leftOver;
-
-        if (type == Actionable.MODULATE) waitingStack.setStackSize(waitingSize - tempStackSize + reducedSize);
-
-        return returnSize > 0 ? input.copy().setStackSize(returnSize) : null;
-    }
-
-    @Override
-    public boolean shouldRemoveInterceptor(IAEStack<?> stack) {
-        return this.waitingStacks.isEmpty();
-    }
-
     private void addInterception() {
         if (waitingStacks.isEmpty() || this.targetNetworkProxy == null) return;
 
-        List<IAEStackType<?>> types = new ArrayList<>(AEStackTypeRegistry.getAllTypes());
+        try {
+            this.targetNetworkProxy.getStorage().addCraftingOutputStorage(this.forwardingStorage);
+        } catch (GridAccessException ignored) {}
+    }
 
-        for (IAEStack<?> aes : this.waitingStacks) {
-            IAEStackType<?> type = aes.getStackType();
-            if (types.contains(type)) {
-                types.remove(type);
-                try {
-                    if (this.targetNetworkProxy.getStorage().getMEMonitor(type) instanceof NetworkMonitor<?>nm) {
-                        nm.addStorageInterceptor(this);
-                    }
-                } catch (GridAccessException ignored) {}
-            }
+    private void removeInterception() {
+        if (this.targetNetworkProxy == null) return;
 
-            if (types.isEmpty()) break;
-        }
+        try {
+            this.targetNetworkProxy.getStorage().removeCraftingOutputStorage(this.forwardingStorage);
+        } catch (GridAccessException ignored) {}
     }
 
     @Override
@@ -423,14 +357,7 @@ public class PartPatternRepeater extends PartBasicState
     @Override
     public void getDrops(List<ItemStack> drops, boolean wrenched) {
         this.unregisterPostPatternChangeListener();
-        if (this.targetNetworkProxy != null) try {
-            if (this.targetNetworkProxy.getStorage().getItemInventory() instanceof NetworkMonitor<?>nm) {
-                nm.removeStorageInterceptor(this);
-            }
-            if (this.targetNetworkProxy.getStorage().getFluidInventory() instanceof NetworkMonitor<?>nm) {
-                nm.removeStorageInterceptor(this);
-            }
-        } catch (GridAccessException ignored) {}
+        this.removeInterception();
 
         super.getDrops(drops, wrenched);
     }
@@ -447,10 +374,45 @@ public class PartPatternRepeater extends PartBasicState
     }
 
     public IItemList<IAEStack<?>> getWaitingStacks() {
-        return this.waitingStacks;
+        return Platform.aeStackListFromKeyCounter(this.waitingStacks);
     }
 
     public PartPatternRepeater getPair() {
         return this.pairPatternRepeater;
+    }
+
+    private class ForwardingStorage implements MEStorage {
+
+        @Override
+        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+            MEStorage.checkPreconditions(what, amount, mode, source);
+            final long waitingAmount = waitingStacks.get(what);
+            if (waitingAmount <= 0) {
+                return 0;
+            }
+
+            final long toForward = Math.min(amount, waitingAmount);
+            final long forwarded;
+            try {
+                forwarded = getProxy().getStorage().getInventory().insert(what, toForward, mode, actionSource);
+            } catch (GridAccessException ignored) {
+                return 0;
+            }
+
+            if (mode == Actionable.MODULATE && forwarded > 0) {
+                waitingStacks.remove(what, forwarded);
+                waitingStacks.removeZeros();
+                if (waitingStacks.isEmpty()) {
+                    removeInterception();
+                }
+            }
+
+            return forwarded;
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Pattern Repeater Forwarding");
+        }
     }
 }

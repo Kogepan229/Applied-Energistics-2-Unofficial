@@ -29,21 +29,17 @@ import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.util.Vec3;
 import net.minecraftforge.common.util.ForgeDirection;
 
-import org.jetbrains.annotations.Nullable;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 
 import appeng.api.implementations.parts.IPartStorageMonitor;
-import appeng.api.networking.security.BaseActionSource;
-import appeng.api.networking.storage.IStackWatcher;
+import appeng.api.networking.IStackWatcher;
 import appeng.api.networking.storage.IStackWatcherHost;
 import appeng.api.parts.IPartRenderHelper;
-import appeng.api.storage.IMEMonitor;
-import appeng.api.storage.StorageChannel;
+import appeng.api.stacks.AEKey;
 import appeng.api.storage.data.AEStackTypeRegistry;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
-import appeng.api.storage.data.IItemList;
 import appeng.core.AELog;
 import appeng.core.localization.PlayerMessages;
 import appeng.helpers.Reflected;
@@ -186,7 +182,7 @@ public abstract class AbstractPartMonitor extends AbstractPartDisplay
                     if (type.isContainerItemForType(hand)) {
                         this.configuredItem = type.getStackFromContainerItem(hand);
                     } else {
-                        this.configuredItem = type.convertStackFromItem(hand);
+                        this.configuredItem = type.convertStackFromItem(Platform.copyStackWithSize(hand, 1));
                     }
 
                     if (this.configuredItem != null) break;
@@ -207,17 +203,17 @@ public abstract class AbstractPartMonitor extends AbstractPartDisplay
     // update the system...
     private void configureWatchers() {
         if (this.myWatcher != null) {
-            this.myWatcher.clear();
+            this.myWatcher.reset();
         }
 
         try {
             if (this.configuredItem != null) {
-                if (this.myWatcher != null) {
-                    this.myWatcher.add(this.configuredItem);
+                AEKey key = this.configuredItem.getKey();
+                if (this.myWatcher != null && key != null) {
+                    this.myWatcher.add(key);
                 }
 
-                this.updateReportingValue(
-                        this.getProxy().getStorage().getMEMonitor(this.configuredItem.getStackType()));
+                this.updateReportingValue();
             }
         } catch (final GridAccessException e) {
             AELog.debug(e);
@@ -230,29 +226,24 @@ public abstract class AbstractPartMonitor extends AbstractPartDisplay
         this.configureWatchers();
     }
 
-    @SuppressWarnings({ "unchecked", "rawtypes" })
-    private void updateReportingValue(final IMEMonitor itemInventory) {
-        if (this.configuredItem != null && itemInventory != null
-                && itemInventory.getStackType() == this.configuredItem.getStackType()) {
-            final IAEStack<?> result = itemInventory.getStorageList().findPrecise(this.configuredItem);
-            this.updateStackSize(result);
+    private void updateReportingValue() throws GridAccessException {
+        if (this.configuredItem != null) {
+            AEKey key = this.configuredItem.getKey();
+            if (key != null) {
+                this.updateStackSize(this.getProxy().getStorage().getCachedInventory().get(key));
+            }
         }
     }
 
     @Override
-    public void onStackChange(final IItemList o, final IAEStack fullStack, final IAEStack diffStack,
-            final BaseActionSource src, final StorageChannel chan) {
-        if (this.configuredItem != null) {
-            this.updateStackSize(fullStack);
+    public void onStackChange(AEKey what, long amount) {
+        if (this.configuredItem != null && what.equals(this.configuredItem.getKey())) {
+            this.updateStackSize(amount);
         }
     }
 
-    private void updateStackSize(@Nullable IAEStack<?> newStack) {
-        if (newStack == null) {
-            this.configuredItem.setStackSize(0);
-        } else {
-            this.configuredItem.setStackSize(newStack.getStackSize());
-        }
+    private void updateStackSize(long newAmount) {
+        this.configuredItem.setStackSize(newAmount);
 
         final long stackSize = this.configuredItem.getStackSize();
         final String humanReadableText = NUMBER_CONVERTER.toWideReadableForm(stackSize);

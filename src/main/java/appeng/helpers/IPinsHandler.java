@@ -1,6 +1,7 @@
 package appeng.helpers;
 
 import appeng.api.config.PinsRows;
+import appeng.api.stacks.AEKey;
 import appeng.api.storage.data.IAEStack;
 import appeng.items.contents.PinList;
 
@@ -10,15 +11,15 @@ public interface IPinsHandler {
         return PinList.TOTAL_SLOTS;
     }
 
-    default void setPin(IAEStack<?> is, int idx) {
+    default void setPin(AEKey key, int idx) {
         throw new UnsupportedOperationException("setPin is not supported by this handler");
     }
 
-    default void setAEPins(IAEStack<?>[] pins) {
+    default void setAEPins(AEKey[] pins) {
         throw new UnsupportedOperationException("setAEPins is not supported by this handler");
     }
 
-    default IAEStack<?> getPin(int idx) {
+    default AEKey getPin(int idx) {
         throw new UnsupportedOperationException("getPin is not supported by this handler");
     }
 

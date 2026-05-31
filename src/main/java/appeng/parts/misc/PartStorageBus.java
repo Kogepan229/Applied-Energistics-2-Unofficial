@@ -17,11 +17,7 @@ import static appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE;
 import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
-import java.util.function.Predicate;
-
-import javax.annotation.Nullable;
 
 import net.minecraft.client.renderer.RenderBlocks;
 import net.minecraft.entity.player.EntityPlayer;
@@ -32,7 +28,10 @@ import net.minecraft.util.Vec3;
 import net.minecraftforge.common.util.Constants.NBT;
 import net.minecraftforge.common.util.ForgeDirection;
 
+import org.jspecify.annotations.Nullable;
+
 import com.glodblock.github.common.item.ItemFluidPacket;
+import com.gtnewhorizon.gtnhlib.capability.Capabilities;
 
 import appeng.api.AEApi;
 import appeng.api.config.AccessRestriction;
@@ -45,13 +44,11 @@ import appeng.api.config.Upgrades;
 import appeng.api.config.YesNo;
 import appeng.api.networking.IGrid;
 import appeng.api.networking.IGridNode;
-import appeng.api.networking.events.MENetworkCellArrayUpdate;
 import appeng.api.networking.events.MENetworkChannelsChanged;
 import appeng.api.networking.events.MENetworkEventSubscribe;
 import appeng.api.networking.events.MENetworkPowerStatusChange;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.security.MachineSource;
-import appeng.api.networking.storage.IBaseMonitor;
 import appeng.api.networking.ticking.ITickManager;
 import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
@@ -60,16 +57,22 @@ import appeng.api.parts.IPartHost;
 import appeng.api.parts.IPartRenderHelper;
 import appeng.api.parts.IStorageBus;
 import appeng.api.parts.PartItemStack;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.AEKeyType;
 import appeng.api.storage.IExternalStorageHandler;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.IMEInventoryHandler;
-import appeng.api.storage.IMEMonitor;
-import appeng.api.storage.IStorageBusMonitor;
+import appeng.api.storage.IMENetworkStorageAccess;
+import appeng.api.storage.IMEStorageAccess;
+import appeng.api.storage.IStorageProvider;
+import appeng.api.storage.IStorageScanProvider;
+import appeng.api.storage.MEStorage;
+import appeng.api.storage.NetworkStorageAccess;
+import appeng.api.storage.StorageMountOptions;
+import appeng.api.storage.StorageMounts;
 import appeng.api.storage.StorageName;
+import appeng.api.storage.StorageScanTargets;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
-import appeng.api.storage.data.IItemList;
 import appeng.api.util.IConfigManager;
 import appeng.client.texture.CableBusTextures;
 import appeng.core.settings.TickRates;
@@ -79,23 +82,25 @@ import appeng.helpers.IInterfaceHost;
 import appeng.helpers.Reflected;
 import appeng.integration.IntegrationType;
 import appeng.me.GridAccessException;
-import appeng.me.storage.MEInventoryHandler;
-import appeng.me.storage.MEMonitorPassThrough;
-import appeng.me.storage.MEPassThrough;
-import appeng.me.storage.StorageBusInventoryHandler;
+import appeng.me.storage.ExternalFluidStorage;
+import appeng.me.storage.ExternalItemStorage;
+import appeng.me.storage.NetworkStorage;
+import appeng.me.storage.NullMEStorage;
+import appeng.me.storage.StorageBusStorage;
+import appeng.me.storage.TickingMEStorage;
 import appeng.parts.automation.PartUpgradeable;
 import appeng.tile.inventory.IAEStackInventory;
 import appeng.transformer.annotations.Integration.Method;
-import appeng.util.IterationCounter;
 import appeng.util.Platform;
-import appeng.util.prioitylist.FuzzyPriorityList;
-import appeng.util.prioitylist.OreFilteredList;
-import appeng.util.prioitylist.PrecisePriorityList;
+import appeng.util.prioritylist.FuzzyKeyFilter;
+import appeng.util.prioritylist.KeyFilter;
+import appeng.util.prioritylist.OreKeyFilter;
+import appeng.util.prioritylist.PreciseKeyFilter;
 import buildcraft.api.transport.IPipeTile.PipeType;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 
-public class PartStorageBus extends PartUpgradeable implements IStorageBus {
+public class PartStorageBus extends PartUpgradeable implements IStorageBus, IStorageProvider, IStorageScanProvider {
 
     private final BaseActionSource mySrc;
     private final IAEStackInventory config = new IAEStackInventory(this, 63) {
@@ -117,18 +122,16 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus {
     private final IAEStack<?>[] filterCache = new IAEStack<?>[63 - 18];
     private int priority = 0;
     private boolean cached = false;
-    private IStorageBusMonitor<?> monitor = null;
-    private MEInventoryHandler handler = null;
+    private TickingMEStorage monitor = null;
+    private final StorageBusStorage mountedStorage = new StorageBusStorage();
+    private MEStorage connectedStorage = NullMEStorage.INSTANCE;
+    private @Nullable NetworkStorage linkedNetwork = null;
+    private boolean storageMounted = false;
     private int handlerHash = 0;
     private boolean wasActive = false;
     private byte resetCacheLogic = 0;
     private String oreFilterString = "";
     private String previousOreFilterString = "";
-
-    /**
-     * used to read changes once when the list of extractable items was changed
-     */
-    private boolean readOncePass = false;
 
     @Reflected
     public PartStorageBus(final ItemStack is) {
@@ -209,12 +212,8 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus {
         final boolean currentActive = this.getProxy().isActive();
         if (this.wasActive != currentActive) {
             this.wasActive = currentActive;
-            try {
-                this.getProxy().getGrid().postEvent(new MENetworkCellArrayUpdate());
-                this.getHost().markForUpdate();
-            } catch (final GridAccessException e) {
-                // :P
-            }
+            IStorageProvider.requestUpdate(this.getProxy().getNode());
+            this.getHost().markForUpdate();
         }
     }
 
@@ -328,64 +327,6 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus {
     }
 
     @Override
-    public boolean isValid(final Object verificationToken) {
-        return this.handler == verificationToken;
-    }
-
-    @Override
-    public void postChange(final IBaseMonitor<IAEStack<?>> monitor, final Iterable<IAEStack<?>> change,
-            final BaseActionSource source) {
-        try {
-            if (this.getProxy().isActive()) {
-                if (!this.readOncePass) {
-                    AccessRestriction currentAccess = (AccessRestriction) this.getConfigManager()
-                            .getSetting(Settings.ACCESS);
-                    if (!currentAccess.hasPermission(AccessRestriction.READ)
-                            && !this.getInternalHandler().isVisible()) {
-                        return;
-                    }
-                }
-                Iterable<IAEStack<?>> filteredChanges = this.filterChanges(change, this.readOncePass);
-                this.readOncePass = false;
-                if (filteredChanges == null) return;
-                this.getProxy().getStorage()
-                        .postAlterationOfStoredItems(this.getStackType(), filteredChanges, this.mySrc);
-            }
-        } catch (final GridAccessException e) {
-            // :(
-        }
-    }
-
-    /**
-     * Filters the changes to only include items that pass the handlers extract filter. Will return null if none of the
-     * changes match the filter.
-     */
-    @Nullable
-    private Iterable<IAEStack<?>> filterChanges(final Iterable<IAEStack<?>> change, final boolean readOncePass) {
-        if (readOncePass) {
-            return change;
-        }
-
-        if (this.handler != null && this.handler.isExtractFilterActive()
-                && !this.handler.getExtractPartitionList().isEmpty()) {
-            List<IAEStack<?>> filteredChanges = new ArrayList<>();
-            Predicate<IAEStack<?>> extractFilterCondition = this.handler.getExtractFilterCondition();
-            for (final IAEStack<?> changedItem : change) {
-                if (extractFilterCondition.test(changedItem)) {
-                    filteredChanges.add(changedItem);
-                }
-            }
-            return filteredChanges.isEmpty() ? null : Collections.unmodifiableList(filteredChanges);
-        }
-        return change;
-    }
-
-    @Override
-    public void onListUpdate() {
-        // not used here.
-    }
-
-    @Override
     public void getBoxes(final IPartCollisionHelper bch) {
         bch.addBox(3, 3, 15, 13, 13, 16);
         bch.addBox(2, 2, 14, 14, 14, 15);
@@ -459,7 +400,7 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus {
 
     @Override
     public void onNeighborChanged() {
-        this.resetCache(false);
+        this.resetCache(true);
     }
 
     @Override
@@ -497,7 +438,9 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus {
         }
 
         if (this.monitor != null) {
-            return this.monitor.onTick();
+            TickRateModulation result = this.monitor.onTick();
+            this.invalidateStorageCache();
+            return result;
         }
 
         return TickRateModulation.SLEEP;
@@ -507,32 +450,30 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus {
         final boolean fullReset = this.resetCacheLogic == 2;
         this.resetCacheLogic = 0;
 
-        final IMEInventory in = this.getInternalHandler();
-
-        IItemList before = getItemList();
-
-        if (in != null) {
-            before = in.getAvailableItems(before, IterationCounter.fetchNewId());
-        }
-
         this.cached = false;
         if (fullReset) {
             this.handlerHash = 0;
         }
 
-        final IMEInventory out = this.getInternalHandler();
+        this.getConnectedStorage();
 
         if (this.monitor != null) {
             this.monitor.onTick();
         }
 
-        IItemList after = getItemList();
+        this.invalidateStorageCache();
 
-        if (out != null) {
-            after = out.getAvailableItems(after, IterationCounter.fetchNewId());
+        if (fullReset || this.hasConnectedStorage() != this.storageMounted) {
+            IStorageProvider.requestUpdate(this.getProxy().getNode());
         }
+    }
 
-        Platform.postListChanges(before, after, this, this.mySrc);
+    private void invalidateStorageCache() {
+        try {
+            this.getProxy().getStorage().invalidateCache();
+        } catch (final GridAccessException e) {
+            // :P
+        }
     }
 
     /**
@@ -542,9 +483,15 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus {
     public IGrid getConnectedGrid() {
         try {
             IGrid currentGrid = this.getProxy().getGrid();
-            if (this.getConnectedInventory() instanceof MEPassThrough passThrough) {
-                IGrid passThroughGrid = passThrough.getGrid();
-                if (!currentGrid.equals(passThroughGrid)) return passThroughGrid;
+            TileEntity target = this.getAdjacentTile();
+            IMENetworkStorageAccess storageAccess = Capabilities
+                    .getCapability(target, IMENetworkStorageAccess.class, this.getSide().getOpposite());
+            if (storageAccess != null) {
+                NetworkStorageAccess storage = storageAccess.getNetworkStorage(this.mySrc);
+                IGrid connectedGrid = storage == null ? null : storage.networkStorage().getGrid();
+                if (connectedGrid != null && connectedGrid != currentGrid) {
+                    return connectedGrid;
+                }
             }
         } catch (GridAccessException e) {
             return null;
@@ -552,130 +499,55 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus {
         return null;
     }
 
-    // Looks for interfaces for subnet
-    private IMEInventory getConnectedInventory() {
-        final TileEntity self = this.getHost().getTile();
-        final TileEntity target = self.getWorldObj().getTileEntity(
-                self.xCoord + this.getSide().offsetX,
-                self.yCoord + this.getSide().offsetY,
-                self.zCoord + this.getSide().offsetZ);
-
-        if (target != null) {
-            final IExternalStorageHandler esh = AEApi.instance().registries().externalStorage()
-                    .getHandler(target, this.getSide().getOpposite(), this.getStackType(), this.mySrc);
-            if (esh != null) {
-                return esh.getInventory(target, this.getSide().getOpposite(), this.getStackType(), this.mySrc);
-            }
-        }
-        return null;
-    }
-
-    public MEInventoryHandler getInternalHandler() {
+    @Override
+    public MEStorage getConnectedStorage() {
         if (this.cached) {
-            return this.handler;
+            this.applyStorageSettings();
+            return this.connectedStorage;
         }
 
         final boolean wasSleeping = this.monitor == null;
 
         this.cached = true;
-        final TileEntity self = this.getHost().getTile();
-
-        final ForgeDirection side = this.getSide();
-        final TileEntity target = self.getWorldObj()
-                .getTileEntity(self.xCoord + side.offsetX, self.yCoord + side.offsetY, self.zCoord + side.offsetZ);
+        final TileEntity target = this.getAdjacentTile();
 
         final int newHandlerHash = Platform.generateTileHash(target);
 
         if (this.handlerHash == newHandlerHash && this.handlerHash != 0) {
-            return this.handler;
+            this.applyStorageSettings();
+            return this.connectedStorage;
         }
 
         this.handlerHash = newHandlerHash;
-        this.handler = null;
+        this.connectedStorage = NullMEStorage.INSTANCE;
+        this.linkedNetwork = null;
         this.monitor = null;
-        this.readOncePass = true;
         if (target != null) {
-            final IExternalStorageHandler esh = AEApi.instance().registries().externalStorage()
-                    .getHandler(target, this.getSide().getOpposite(), this.getStackType(), this.mySrc);
-            if (esh != null) {
-                final IMEInventory inv = esh
-                        .getInventory(target, this.getSide().getOpposite(), this.getStackType(), this.mySrc);
+            AEKeyType keyType = this.getKeyType();
+            if (keyType != null) {
+                final ConnectedStorage connectedStorage = this
+                        .resolveConnectedStorage(target, this.getSide().getOpposite(), keyType);
 
-                if (inv instanceof IStorageBusMonitor<?>m) {
-                    m.setMode((StorageFilter) this.getConfigManager().getSetting(Settings.STORAGE_FILTER));
-                    m.setActionSource(new MachineSource(this));
-                    this.monitor = m;
-                }
-
-                if (inv instanceof MEMonitorPassThrough<?>h) {
-                    h.setMode((StorageFilter) this.getConfigManager().getSetting(Settings.STORAGE_FILTER));
-                }
-
-                if (inv != null) {
+                if (connectedStorage != null) {
                     this.checkInterfaceVsStorageBus(target, this.getSide().getOpposite());
+                    this.connectedStorage = connectedStorage.storage;
+                    this.linkedNetwork = connectedStorage.linkedNetwork;
 
-                    this.handler = new StorageBusInventoryHandler<>(inv, this.getStackType());
-
-                    AccessRestriction currentAccess = (AccessRestriction) this.getConfigManager()
-                            .getSetting(Settings.ACCESS);
-                    this.handler.setBaseAccess(currentAccess);
-                    this.handler.setWhitelist(
-                            this.getInstalledUpgrades(Upgrades.INVERTER) > 0 ? IncludeExclude.BLACKLIST
-                                    : IncludeExclude.WHITELIST);
-                    this.handler.setPriority(this.priority);
-
-                    boolean extractRights = currentAccess == AccessRestriction.READ;
-                    ExtractionMode currentExtractionMode = (ExtractionMode) this.getConfigManager()
-                            .getSetting(Settings.EXTRACTION_MODE);
-                    if (currentExtractionMode == ExtractionMode.STRICT)
-                        extractRights |= currentAccess == AccessRestriction.READ_WRITE;
-
-                    this.handler.setIsExtractFilterActive(extractRights);
-
-                    if (this.getInstalledUpgrades(Upgrades.STICKY) > 0) {
-                        this.handler.setSticky(true);
+                    StorageFilter storageFilter = (StorageFilter) this.getConfigManager()
+                            .getSetting(Settings.STORAGE_FILTER);
+                    if (this.connectedStorage instanceof ExternalItemStorage itemStorage) {
+                        itemStorage.setMode(storageFilter);
                     }
-
-                    if (this.oreFilterString.isEmpty()) {
-                        final IItemList priorityList = getItemList();
-
-                        final int slotsToUse = 18 + this.getInstalledUpgrades(Upgrades.CAPACITY) * 9;
-                        for (int x = 0; x < this.config.getSizeInventory() && x < slotsToUse; x++) {
-                            IAEStack<?> is = this.config.getAEStackInSlot(x);
-
-                            if (this.getStackType() == FLUID_STACK_TYPE && isAE2FCLoaded
-                                    && is instanceof IAEItemStack ais
-                                    && ais.getItem() instanceof ItemFluidPacket) {
-                                is = ItemFluidPacket.getFluidAEStack(ais);
-                            }
-                            if (is != null) {
-                                priorityList.add(is);
-                            }
-                        }
-
-                        if (this.getStackType() == ITEM_STACK_TYPE && this.getInstalledUpgrades(Upgrades.FUZZY) > 0) {
-                            FuzzyPriorityList<IAEItemStack> partitionList = new FuzzyPriorityList<>(
-                                    priorityList,
-                                    (FuzzyMode) this.getConfigManager().getSetting(Settings.FUZZY_MODE));
-                            this.handler.setPartitionList(partitionList);
-                            this.handler.setExtractPartitionList(partitionList);
-                        } else {
-                            PrecisePriorityList partitionList = new PrecisePriorityList<>(priorityList);
-                            this.handler.setPartitionList(partitionList);
-                            this.handler.setExtractPartitionList(partitionList);
-                        }
-                    } else {
-                        OreFilteredList partitionList = new OreFilteredList(oreFilterString);
-                        this.handler.setPartitionList(partitionList);
-                        this.handler.setExtractPartitionList(partitionList);
+                    if (this.connectedStorage instanceof ExternalFluidStorage fluidStorage) {
+                        fluidStorage.setMode(storageFilter);
                     }
-
-                    if (inv instanceof IMEMonitor<?>m) {
-                        m.addListener(this, this.handler);
+                    if (this.connectedStorage instanceof TickingMEStorage tickingStorage) {
+                        this.monitor = tickingStorage;
                     }
                 }
             }
         }
+        this.applyStorageSettings();
 
         // update sleep state...
         if (wasSleeping != (this.monitor == null)) {
@@ -691,15 +563,177 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus {
             }
         }
 
-        try {
-            // force grid to update handlers...
-            if (!(new Throwable().getStackTrace()[3].getMethodName().equals("cellUpdate")))
-                this.getProxy().getGrid().postEvent(new MENetworkCellArrayUpdate());
-        } catch (final GridAccessException e) {
-            // :3
+        return this.connectedStorage;
+    }
+
+    private AEKeyType getKeyType() {
+        return AEKeyType.fromId(this.getStackType().getId());
+    }
+
+    private ConnectedStorage resolveConnectedStorage(TileEntity target, ForgeDirection side, AEKeyType keyType) {
+        ConnectedStorage capabilityStorage = this.getCapabilityStorage(target, side);
+        if (capabilityStorage != null) {
+            return capabilityStorage;
         }
 
-        return this.handler;
+        final IExternalStorageHandler esh = AEApi.instance().registries().externalStorage()
+                .getHandler(target, side, keyType, this.mySrc);
+        MEStorage storage = esh == null ? null : esh.getStorage(target, side, keyType, this.mySrc);
+        return storage == null ? null : new ConnectedStorage(storage, null);
+    }
+
+    private @Nullable ConnectedStorage getCapabilityStorage(TileEntity target, ForgeDirection side) {
+        IMENetworkStorageAccess networkAccess = Capabilities.getCapability(target, IMENetworkStorageAccess.class, side);
+        if (networkAccess != null) {
+            NetworkStorageAccess storage = networkAccess.getNetworkStorage(this.mySrc);
+            if (storage != null) {
+                return new ConnectedStorage(storage.storage(), storage.networkStorage());
+            }
+        }
+
+        IMEStorageAccess storageAccess = Capabilities.getCapability(target, IMEStorageAccess.class, side);
+        if (storageAccess != null) {
+            MEStorage storage = storageAccess.getStorage(this.mySrc);
+            if (storage != null) {
+                return new ConnectedStorage(storage, null);
+            }
+        }
+
+        return null;
+    }
+
+    private TileEntity getAdjacentTile() {
+        final TileEntity self = this.getHost().getTile();
+        final ForgeDirection side = this.getSide();
+        return self.getWorldObj()
+                .getTileEntity(self.xCoord + side.offsetX, self.yCoord + side.offsetY, self.zCoord + side.offsetZ);
+    }
+
+    @Override
+    public void mountInventories(StorageMounts storageMounts) {
+        this.storageMounted = false;
+
+        if (!this.getProxy().isActive()) {
+            return;
+        }
+
+        this.getConnectedStorage();
+        if (!this.hasConnectedStorage()) {
+            return;
+        }
+
+        storageMounts.mount(
+                this.mountedStorage,
+                StorageMountOptions.builder().priority(this.priority)
+                        .sticky(this.getInstalledUpgrades(Upgrades.STICKY) > 0).bridge(this.mountedStorage).build());
+        this.storageMounted = true;
+    }
+
+    @Override
+    public void collectStorageScanTargets(StorageScanTargets targets) {
+        if (!this.storageMounted || !this.hasConnectedStorage()) {
+            return;
+        }
+        targets.addPartitionedStorage(
+                this.getPrimaryGuiIcon(),
+                this.getStackType(),
+                this.getAEInventoryByName(StorageName.CONFIG),
+                this.getLocation());
+    }
+
+    private void applyStorageSettings() {
+        this.mountedStorage.setDelegateStorage(this.connectedStorage);
+        this.mountedStorage.setLinkedNetwork(this.linkedNetwork);
+
+        final AccessRestriction currentAccess = (AccessRestriction) this.getConfigManager().getSetting(Settings.ACCESS);
+        final IncludeExclude partitionMode = this.getInstalledUpgrades(Upgrades.INVERTER) > 0 ? IncludeExclude.BLACKLIST
+                : IncludeExclude.WHITELIST;
+        final KeyFilter partitionFilter = this.createKeyPartitionFilter();
+        final AEKeyType keyType = this.getKeyType();
+
+        this.mountedStorage.setAccessRestriction(currentAccess);
+        this.mountedStorage.setPartitionMode(partitionMode);
+        this.mountedStorage.setStorageFilter(keyType == null ? KeyFilter.empty() : new KeyTypeFilter(keyType));
+        this.mountedStorage.setInsertFilter(partitionFilter);
+        this.mountedStorage.setVisibleWithoutReadAccess(
+                this.getConfigManager().getSetting(Settings.STORAGE_FILTER) == StorageFilter.NONE
+                        && (this.connectedStorage instanceof ExternalItemStorage
+                                || this.connectedStorage instanceof ExternalFluidStorage));
+
+        boolean extractFilterActive = currentAccess == AccessRestriction.READ;
+        final ExtractionMode currentExtractionMode = (ExtractionMode) this.getConfigManager()
+                .getSetting(Settings.EXTRACTION_MODE);
+        if (currentExtractionMode == ExtractionMode.STRICT) {
+            extractFilterActive |= currentAccess == AccessRestriction.READ_WRITE;
+        }
+        this.mountedStorage.setExtractFilter(extractFilterActive ? partitionFilter : KeyFilter.empty());
+        this.mountedStorage.setFilterAvailableContents(extractFilterActive);
+    }
+
+    private boolean hasConnectedStorage() {
+        return this.connectedStorage != NullMEStorage.INSTANCE;
+    }
+
+    private static final class KeyTypeFilter implements KeyFilter {
+
+        private final AEKeyType keyType;
+
+        private KeyTypeFilter(AEKeyType keyType) {
+            this.keyType = keyType;
+        }
+
+        @Override
+        public boolean matches(AEKey input) {
+            return this.keyType.contains(input);
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return false;
+        }
+
+        @Override
+        public Iterable<AEKey> getKeys() {
+            return java.util.Collections.emptyList();
+        }
+    }
+
+    private static final class ConnectedStorage {
+
+        private final MEStorage storage;
+        private final @Nullable NetworkStorage linkedNetwork;
+
+        private ConnectedStorage(MEStorage storage, @Nullable NetworkStorage linkedNetwork) {
+            this.storage = storage;
+            this.linkedNetwork = linkedNetwork;
+        }
+    }
+
+    private KeyFilter createKeyPartitionFilter() {
+        if (!this.oreFilterString.isEmpty()) {
+            return new OreKeyFilter(this.oreFilterString);
+        }
+
+        final List<AEKey> keys = new ArrayList<>();
+        final int slotsToUse = 18 + this.getInstalledUpgrades(Upgrades.CAPACITY) * 9;
+        for (int x = 0; x < this.config.getSizeInventory() && x < slotsToUse; x++) {
+            IAEStack<?> stack = this.config.getAEStackInSlot(x);
+
+            if (this.getStackType() == FLUID_STACK_TYPE && isAE2FCLoaded
+                    && stack instanceof IAEItemStack itemStack
+                    && itemStack.getItem() instanceof ItemFluidPacket) {
+                stack = ItemFluidPacket.getFluidAEStack(itemStack);
+            }
+
+            if (stack != null) {
+                keys.add(stack.getKey());
+            }
+        }
+
+        if (this.getStackType() == ITEM_STACK_TYPE && this.getInstalledUpgrades(Upgrades.FUZZY) > 0) {
+            return new FuzzyKeyFilter(keys, (FuzzyMode) this.getConfigManager().getSetting(Settings.FUZZY_MODE));
+        }
+        return new PreciseKeyFilter(keys);
     }
 
     private void checkInterfaceVsStorageBus(final TileEntity target, final ForgeDirection side) {
@@ -723,18 +757,6 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus {
     }
 
     @Override
-    public List<IMEInventoryHandler> getCellArray(final IAEStackType<?> type) {
-        if (type == this.getStackType()) {
-            final IMEInventoryHandler<?> out = this.getProxy().isActive() ? this.getInternalHandler() : null;
-            if (out != null) {
-                return Collections.singletonList(out);
-            }
-        }
-
-        return Collections.emptyList();
-    }
-
-    @Override
     public int getPriority() {
         return this.priority;
     }
@@ -744,17 +766,13 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus {
         this.priority = newValue;
         this.getHost().markForSave();
         this.resetCache(true);
+        IStorageProvider.requestUpdate(this.getProxy().getNode());
     }
 
     @Override
     @Method(iname = IntegrationType.BuildCraftTransport)
     public ConnectOverride overridePipeConnection(final PipeType type, final ForgeDirection with) {
         return type == PipeType.ITEM && with == this.getSide() ? ConnectOverride.CONNECT : ConnectOverride.DISCONNECT;
-    }
-
-    @Override
-    public void saveChanges(final IMEInventory cellInventory) {
-        // nope!
     }
 
     @Override
@@ -777,6 +795,12 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus {
     @Override
     public IAEStackType<?> getStackType() {
         return ITEM_STACK_TYPE;
+    }
+
+    @Override
+    public MEStorage getMountedStorage() {
+        this.getConnectedStorage();
+        return this.mountedStorage;
     }
 
     @Override

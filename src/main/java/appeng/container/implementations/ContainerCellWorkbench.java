@@ -27,12 +27,13 @@ import appeng.api.config.FuzzyMode;
 import appeng.api.config.Settings;
 import appeng.api.config.Upgrades;
 import appeng.api.implementations.tiles.ICellWorkbench;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.ICellWorkbenchItem;
-import appeng.api.storage.IMEInventory;
+import appeng.api.storage.StorageCell;
 import appeng.api.storage.StorageName;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
-import appeng.api.storage.data.IItemList;
 import appeng.container.slot.OptionalSlotRestrictedInput;
 import appeng.container.slot.SlotRestrictedInput;
 import appeng.container.sync.ActionHandler;
@@ -43,7 +44,6 @@ import appeng.container.sync.handlers.ConfigEnumSyncHandler;
 import appeng.helpers.ICellRestriction;
 import appeng.tile.inventory.AppEngNullInventory;
 import appeng.tile.inventory.IAEStackInventory;
-import appeng.util.IterationCounter;
 import appeng.util.Platform;
 import appeng.util.inv.IUpgradeInventory;
 
@@ -199,17 +199,17 @@ public class ContainerCellWorkbench extends ContainerUpgradeable {
 
         if (!(is != null && is.getItem() instanceof ICellWorkbenchItem wi)) return;
 
-        final IMEInventory cellInv = AEApi.instance().registries().cell().getCellInventory(is, null, wi.getStackType());
+        final StorageCell cellInv = AEApi.instance().registries().cell().getCellInventory(is, null, wi.getStackType());
 
         if (cellInv == null) return;
 
-        final IItemList<?> list = cellInv
-                .getAvailableItems(cellInv.getStackType().createPrimitiveList(), IterationCounter.fetchNewId());
-        Iterator<?> i = list.iterator();
+        final KeyCounter list = new KeyCounter();
+        cellInv.getAvailableStacks(list);
+        Iterator<?> i = list.keySet().iterator();
 
         for (int x = 0; x < inv.getSizeInventory(); x++) {
             if (i.hasNext()) {
-                final IAEStack<?> g = (IAEStack<?>) i.next();
+                final IAEStack<?> g = ((AEKey) i.next()).toAEStack();
                 g.setStackSize(1);
                 inv.putAEStackInSlot(x, g);
             } else {

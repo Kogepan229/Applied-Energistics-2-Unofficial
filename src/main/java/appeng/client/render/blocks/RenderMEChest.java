@@ -21,6 +21,7 @@ import net.minecraftforge.client.IItemRenderer.ItemRenderType;
 import net.minecraftforge.common.util.ForgeDirection;
 
 import appeng.api.AEApi;
+import appeng.api.storage.CellState;
 import appeng.api.storage.ICellHandler;
 import appeng.api.util.AEColor;
 import appeng.block.storage.BlockChest;
@@ -84,14 +85,14 @@ public class RenderMEChest extends BaseBlockRender<BlockChest, TileChest> {
         final boolean result = renderer
                 .renderStandardBlockWithColorMultiplier(imb, x, y, z, driveRed, driveGreen, driveBlue);
 
-        final int stat = sp.getCellStatus(0);
+        final CellState stat = sp.getCellStatus(0);
         final int type = sp.getCellType(0);
 
         this.selectFace(renderer, west, up, forward, 5, 16 - 5, 9, 12);
 
         int offsetU = -4;
         int offsetV = 9 - type * 4;
-        if (stat == 0) {
+        if (stat == CellState.ABSENT) {
             // Bottom middle right
             offsetV = -5;
         }
@@ -119,25 +120,14 @@ public class RenderMEChest extends BaseBlockRender<BlockChest, TileChest> {
 
         this.renderFace(x, y, z, imb, flippableIcon, renderer, forward);
 
-        if (stat != 0) {
+        if (stat != CellState.ABSENT) {
             b = 0;
             if (sp.isPowered()) {
                 b = 15 << 20 | 15 << 4;
             }
 
             tess.setBrightness(b);
-            if (stat == 1) {
-                tess.setColorOpaque_I(0x00ff00);
-            }
-            if (stat == 2) {
-                tess.setColorOpaque_I(0x00aaff);
-            }
-            if (stat == 3) {
-                tess.setColorOpaque_I(0xffaa00);
-            }
-            if (stat == 4) {
-                tess.setColorOpaque_I(0xff0000);
-            }
+            tess.setColorOpaque_I(stat.getStateColor());
             this.selectFace(renderer, west, up, forward, 9, 10, 11, 12);
             this.renderFace(x, y, z, imb, ExtraBlockTextures.White.getIcon(), renderer, forward);
         }

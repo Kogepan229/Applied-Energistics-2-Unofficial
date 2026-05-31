@@ -7,13 +7,12 @@ import net.minecraft.util.EnumChatFormatting;
 
 import appeng.api.AEApi;
 import appeng.api.implementations.items.IStorageCell;
+import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.ICellInventory;
-import appeng.api.storage.IMEInventoryHandler;
+import appeng.api.storage.StorageCell;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.storage.data.IItemList;
-import appeng.me.storage.CellInventoryHandler;
-import appeng.util.IterationCounter;
 import codechicken.nei.SearchField;
 import codechicken.nei.SearchTokenParser;
 import codechicken.nei.api.ItemFilter;
@@ -53,24 +52,27 @@ public class NEICellSearchFilter implements SearchTokenParser.ISearchParserProvi
         public boolean matches(ItemStack itemStack) {
             if (itemStack.getItem() instanceof IStorageCell storageCell) {
                 IAEStackType<?> type = storageCell.getStackType();
-                final IMEInventoryHandler<?> inventory = AEApi.instance().registries().cell()
+                final StorageCell inventory = AEApi.instance().registries().cell()
                         .getCellInventory(itemStack, null, type);
-                if (inventory instanceof final CellInventoryHandler handler) {
-                    final ICellInventory cellInventory = handler.getCellInv();
-                    if (cellInventory != null) {
+                if (inventory instanceof final ICellInventory cellInventory) {
                         final IItemList<IAEStack<?>> out = AEApi.instance().storage().createAEStackList();
                         // Partitions
-                        for (Object item : handler.getPartitionList().getItems())
-                            out.add((IAEStack<?>) item);
+                        for (int i = 0; i < cellInventory.getConfigAEInventory().getSizeInventory(); i++) {
+                            IAEStack<?> configured = cellInventory.getConfigAEInventory().getAEStackInSlot(i);
+                            if (configured != null) {
+                                out.add(configured);
+                            }
+                        }
                         // Stacks in the cell
-                        cellInventory.getAvailableItems(out, IterationCounter.fetchNewId());
+                        KeyCounter keys = new KeyCounter();
+                        cellInventory.getAvailableStacks(keys);
+                        keys.iterator().forEachRemaining(entry -> out.add(entry.getKey().toAEStack(entry.getLongValue())));
 
                         for (IAEStack<?> item : out) {
                             boolean result = pattern.matcher(item.getDisplayName().toLowerCase())
                                     .find();
                             if (result) return true;
                         }
-                    }
                 }
             }
 

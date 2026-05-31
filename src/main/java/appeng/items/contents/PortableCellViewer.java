@@ -10,14 +10,8 @@
 
 package appeng.items.contents;
 
-import static appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE;
-import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
-
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
-
-import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 import com.gtnewhorizon.gtnhlib.item.ItemStackNBT;
 
@@ -29,28 +23,24 @@ import appeng.api.config.SortOrder;
 import appeng.api.config.ViewItems;
 import appeng.api.implementations.guiobjects.IPortableCell;
 import appeng.api.implementations.items.IAEItemPowerStorage;
-import appeng.api.storage.IMEInventoryHandler;
-import appeng.api.storage.IMEMonitor;
-import appeng.api.storage.MEMonitorHandler;
-import appeng.api.storage.data.IAEFluidStack;
-import appeng.api.storage.data.IAEItemStack;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.util.IConfigManager;
 import appeng.me.storage.CellInventory;
+import appeng.me.storage.NullMEStorage;
 import appeng.util.ConfigManager;
 
-public class PortableCellViewer<StackType extends IAEStack<?>> extends MEMonitorHandler<StackType>
-        implements IPortableCell {
+public class PortableCellViewer<StackType extends IAEStack<?>> implements IPortableCell {
 
     private final ItemStack target;
     private final IAEItemPowerStorage ips;
     private final int inventorySlot;
-    private final IAEStackType<?> type;
+    private final MEStorage inventory;
 
     public PortableCellViewer(final ItemStack is, final int slot, IAEStackType<?> type) {
-        super((IMEInventoryHandler<StackType>) CellInventory.getCell(is, null, type));
-        this.type = type;
+        MEStorage cell = CellInventory.getCell(is, null, type);
+        this.inventory = cell == null ? NullMEStorage.INSTANCE : cell;
         this.ips = (IAEItemPowerStorage) is.getItem();
         this.target = is;
         this.inventorySlot = slot;
@@ -78,23 +68,8 @@ public class PortableCellViewer<StackType extends IAEStack<?>> extends MEMonitor
     }
 
     @Override
-    public IMEMonitor<IAEItemStack> getItemInventory() {
-        if (type == ITEM_STACK_TYPE) return (IMEMonitor<IAEItemStack>) this;
-        return null;
-    }
-
-    @Override
-    public IMEMonitor<IAEFluidStack> getFluidInventory() {
-        if (type == FLUID_STACK_TYPE) return (IMEMonitor<IAEFluidStack>) this;
-        return null;
-    }
-
-    @Override
-    public @Nullable IMEMonitor<?> getMEMonitor(@NotNull IAEStackType<?> type) {
-        if (this.type == type) {
-            return this;
-        }
-        return null;
+    public MEStorage getInventory() {
+        return this.inventory;
     }
 
     @Override

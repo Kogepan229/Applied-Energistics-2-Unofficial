@@ -12,10 +12,7 @@ package appeng.parts.automation;
 
 import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
 
-import java.util.ArrayList;
 import java.util.List;
-
-import javax.annotation.Nonnull;
 
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.item.EntityItem;
@@ -28,6 +25,8 @@ import net.minecraft.item.ItemReed;
 import net.minecraft.item.ItemSkull;
 import net.minecraft.item.ItemStack;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.ChatComponentText;
+import net.minecraft.util.IChatComponent;
 import net.minecraft.util.IIcon;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldServer;
@@ -39,35 +38,39 @@ import net.minecraftforge.common.util.ForgeDirection;
 import net.minecraftforge.event.world.BlockEvent;
 
 import org.jetbrains.annotations.NotNull;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import appeng.api.AEApi;
-import appeng.api.config.AccessRestriction;
 import appeng.api.config.Actionable;
 import appeng.api.config.FuzzyMode;
 import appeng.api.config.IncludeExclude;
 import appeng.api.config.Settings;
 import appeng.api.config.Upgrades;
 import appeng.api.config.YesNo;
-import appeng.api.networking.events.MENetworkCellArrayUpdate;
 import appeng.api.networking.security.BaseActionSource;
-import appeng.api.storage.ICellContainer;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.IMEInventoryHandler;
-import appeng.api.storage.StorageChannel;
+import appeng.api.stacks.AEKey;
+import appeng.api.storage.IStorageProvider;
+import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageMountOptions;
+import appeng.api.storage.StorageMounts;
 import appeng.api.storage.data.IAEItemStack;
+import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.storage.data.IItemList;
 import appeng.client.texture.CableBusTextures;
 import appeng.core.AEConfig;
-import appeng.me.GridAccessException;
-import appeng.me.storage.MEInventoryHandler;
 import appeng.util.Platform;
+import appeng.util.prioitylist.DefaultPriorityList;
 import appeng.util.prioitylist.FuzzyPriorityList;
+import appeng.util.prioitylist.IPartitionList;
 import appeng.util.prioitylist.PrecisePriorityList;
 
-public class PartFormationPlane extends PartBaseFormationPlane implements ICellContainer, IMEInventory<IAEItemStack> {
+public class PartFormationPlane extends PartBaseFormationPlane implements IStorageProvider {
 
-    private final MEInventoryHandler myHandler = new MEInventoryHandler(this, ITEM_STACK_TYPE);
+    private final MEStorage storage = new InWorldStorage();
+    private IncludeExclude partitionMode = IncludeExclude.WHITELIST;
+    private IPartitionList<IAEItemStack> partitionList = new DefaultPriorityList<>();
     private EntityPlayer owner = null;
 
     public PartFormationPlane(final ItemStack is) {
@@ -85,10 +88,8 @@ public class PartFormationPlane extends PartBaseFormationPlane implements ICellC
     }
 
     protected void updateHandler() {
-        this.myHandler.setBaseAccess(AccessRestriction.WRITE);
-        this.myHandler.setWhitelist(
-                this.getInstalledUpgrades(Upgrades.INVERTER) > 0 ? IncludeExclude.BLACKLIST : IncludeExclude.WHITELIST);
-        this.myHandler.setPriority(this.priority);
+        this.partitionMode = this.getInstalledUpgrades(Upgrades.INVERTER) > 0 ? IncludeExclude.BLACKLIST
+                : IncludeExclude.WHITELIST;
 
         final IItemList<IAEItemStack> priorityList = AEApi.instance().storage().createItemList();
 
@@ -99,36 +100,42 @@ public class PartFormationPlane extends PartBaseFormationPlane implements ICellC
         }
 
         if (this.getInstalledUpgrades(Upgrades.FUZZY) > 0) {
-            this.myHandler.setPartitionList(
-                    new FuzzyPriorityList(
-                            priorityList,
-                            (FuzzyMode) this.getConfigManager().getSetting(Settings.FUZZY_MODE)));
+            this.partitionList = new FuzzyPriorityList(
+                    priorityList,
+                    (FuzzyMode) this.getConfigManager().getSetting(Settings.FUZZY_MODE));
         } else {
-            this.myHandler.setPartitionList(new PrecisePriorityList(priorityList));
+            this.partitionList = new PrecisePriorityList(priorityList);
         }
 
-        try {
-            this.getProxy().getGrid().postEvent(new MENetworkCellArrayUpdate());
-        } catch (final GridAccessException e) {
-            // :P
-        }
+        IStorageProvider.requestUpdate(this.getProxy().getNode());
     }
 
     @Override
-    @NotNull
-    public List<IMEInventoryHandler> getCellArray(final IAEStackType<?> type) {
-        if (this.getProxy().isActive() && type == ITEM_STACK_TYPE) {
-            final List<IMEInventoryHandler> Handler = new ArrayList<>(1);
-            Handler.add(this.myHandler);
-            return Handler;
+    public void mountInventories(StorageMounts storageMounts) {
+        if (this.getProxy().isActive()) {
+            storageMounts.mount(this.storage, StorageMountOptions.priority(this.priority));
         }
-        return new ArrayList<>();
     }
 
-    @Override
-    public IAEItemStack injectItems(final IAEItemStack input, final Actionable type, final BaseActionSource src) {
+    private boolean canAccept(final IAEItemStack input) {
+        if (input == null) {
+            return false;
+        }
+
+        if (this.partitionMode == IncludeExclude.BLACKLIST && this.partitionList.isListed(input)) {
+            return false;
+        }
+        return this.partitionList.isEmpty() || this.partitionMode == IncludeExclude.BLACKLIST
+                || this.partitionList.isListed(input);
+    }
+
+    private boolean isPrioritized(final IAEItemStack input) {
+        return this.partitionMode == IncludeExclude.WHITELIST && this.partitionList.isListed(input);
+    }
+
+    private long placeInWorld(final IAEItemStack input, final Actionable type) {
         if (this.blocked || input == null || input.getStackSize() <= 0) {
-            return input;
+            return 0;
         }
 
         final YesNo placeBlock = (YesNo) this.getConfigManager().getSetting(Settings.PLACE_BLOCK);
@@ -162,7 +169,7 @@ public class PartFormationPlane extends PartBaseFormationPlane implements ICellC
                         sum += Z.size();
                     }
                     if (sum > 32) {
-                        return input;
+                        return 0;
                     }
                 }
                 maxStorage = is.stackSize;
@@ -337,40 +344,10 @@ public class PartFormationPlane extends PartBaseFormationPlane implements ICellC
         this.blocked = !w.getBlock(x, y, z).isReplaceable(w, x, y, z);
 
         if (worked) {
-            final IAEItemStack out = input.copy();
-            out.decStackSize(maxStorage);
-            if (out.getStackSize() == 0) {
-                return null;
-            }
-            return out;
+            return maxStorage;
         }
 
-        return input;
-    }
-
-    @Override
-    public IAEItemStack extractItems(final IAEItemStack request, final Actionable mode, final BaseActionSource src) {
-        return null;
-    }
-
-    @Override
-    public IItemList<IAEItemStack> getAvailableItems(final IItemList<IAEItemStack> out, int iteration) {
-        return out;
-    }
-
-    @Override
-    public IAEItemStack getAvailableItem(@Nonnull IAEItemStack request, int iteration) {
-        return null;
-    }
-
-    @Override
-    public StorageChannel getChannel() {
-        return StorageChannel.ITEMS;
-    }
-
-    @Override
-    public void saveChanges(final IMEInventory cellInventory) {
-        // nope!
+        return 0;
     }
 
     @Override
@@ -391,5 +368,44 @@ public class PartFormationPlane extends PartBaseFormationPlane implements ICellC
     @Override
     public IIcon getActiveIcon() {
         return CableBusTextures.BlockFormPlaneOn.getIcon();
+    }
+
+    @NullMarked
+    private class InWorldStorage implements MEStorage {
+
+        @Override
+        public boolean isPreferredStorageFor(AEKey what, BaseActionSource source) {
+            final IAEItemStack stack = this.toItemStack(what, 1);
+            return stack != null && PartFormationPlane.this.canAccept(stack)
+                    && PartFormationPlane.this.isPrioritized(stack);
+        }
+
+        @Override
+        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+            MEStorage.checkPreconditions(what, amount, mode, source);
+            if (amount == 0) {
+                return 0;
+            }
+
+            final IAEItemStack stack = this.toItemStack(what, amount);
+            if (stack == null || !PartFormationPlane.this.canAccept(stack)) {
+                return 0;
+            }
+
+            return PartFormationPlane.this.placeInWorld(stack, mode);
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText(PartFormationPlane.this.getItemStack().getDisplayName());
+        }
+
+        private @Nullable IAEItemStack toItemStack(AEKey what, long amount) {
+            final IAEStack<?> stack = what.toAEStack(amount);
+            if (stack.getStackType() != ITEM_STACK_TYPE || !(stack instanceof IAEItemStack itemStack)) {
+                return null;
+            }
+            return itemStack;
+        }
     }
 }

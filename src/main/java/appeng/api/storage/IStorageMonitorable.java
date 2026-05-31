@@ -13,16 +13,7 @@
 
 package appeng.api.storage;
 
-import static appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE;
-import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
-
-import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
-
 import appeng.api.implementations.tiles.ITileStorageMonitorable;
-import appeng.api.storage.data.IAEFluidStack;
-import appeng.api.storage.data.IAEItemStack;
-import appeng.api.storage.data.IAEStackType;
 
 /**
  * represents the internal behavior of a {@link ITileStorageMonitorable} use it to get this value for a tile, or part.
@@ -32,22 +23,7 @@ import appeng.api.storage.data.IAEStackType;
 public interface IStorageMonitorable {
 
     /**
-     * Access the item inventory for the monitorable storage.
+     * Access the monitorable storage through the AEKey based storage API.
      */
-    IMEMonitor<IAEItemStack> getItemInventory();
-
-    /**
-     * Access the fluid inventory for the monitorable storage.
-     */
-    IMEMonitor<IAEFluidStack> getFluidInventory();
-
-    @Nullable
-    default IMEMonitor<?> getMEMonitor(@Nonnull IAEStackType<?> type) {
-        if (type == ITEM_STACK_TYPE) {
-            return this.getItemInventory();
-        } else if (type == FLUID_STACK_TYPE) {
-            return this.getFluidInventory();
-        }
-        return null;
-    }
+    MEStorage getInventory();
 }

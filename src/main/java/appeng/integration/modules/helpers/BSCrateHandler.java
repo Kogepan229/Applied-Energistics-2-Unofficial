@@ -10,28 +10,32 @@
 
 package appeng.integration.modules.helpers;
 
+import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
+
 import net.mcft.copy.betterstorage.api.crate.ICrateStorage;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.ChatComponentText;
 import net.minecraftforge.common.util.ForgeDirection;
 
 import appeng.api.networking.security.BaseActionSource;
+import appeng.api.stacks.AEKeyType;
 import appeng.api.storage.IExternalStorageHandler;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.StorageChannel;
+import appeng.api.storage.MEStorage;
+import appeng.me.storage.IMEInventoryStorageAdapter;
 
 public class BSCrateHandler implements IExternalStorageHandler {
 
     @Override
-    public boolean canHandle(final TileEntity te, final ForgeDirection d, final StorageChannel channel,
+    public boolean canHandle(final TileEntity te, final ForgeDirection d, final AEKeyType keyType,
             final BaseActionSource mySrc) {
-        return channel == StorageChannel.ITEMS && te instanceof ICrateStorage;
+        return keyType == AEKeyType.items() && te instanceof ICrateStorage;
     }
 
     @Override
-    public IMEInventory getInventory(final TileEntity te, final ForgeDirection d, final StorageChannel channel,
+    public MEStorage getStorage(final TileEntity te, final ForgeDirection d, final AEKeyType keyType,
             final BaseActionSource src) {
-        if (channel == StorageChannel.ITEMS) {
-            return new BSCrate(te);
+        if (keyType == AEKeyType.items()) {
+            return new IMEInventoryStorageAdapter(new BSCrate(te), ITEM_STACK_TYPE, new ChatComponentText("BS Crate"));
         }
         return null;
     }

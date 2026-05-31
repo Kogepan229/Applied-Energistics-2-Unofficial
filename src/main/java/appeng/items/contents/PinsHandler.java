@@ -9,6 +9,7 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 
 import appeng.api.config.PinsRows;
+import appeng.api.stacks.AEKey;
 import appeng.api.storage.data.IAEStack;
 import appeng.core.AELog;
 import appeng.core.sync.network.NetworkHandler;
@@ -24,7 +25,7 @@ public class PinsHandler {
 
     private boolean needUpdate = true;
 
-    IAEStack<?>[] cache = new IAEStack<?>[0];
+    AEKey[] cache = new AEKey[0];
 
     public PinsHandler(PinsHolder holder, EntityPlayer player) {
         this.holder = holder;
@@ -34,12 +35,10 @@ public class PinsHandler {
         this.playerPinsRows = this.holder.getPlayerPinsRows(player);
     }
 
-    public void setPin(int idx, IAEStack<?> stack) {
-        if (stack != null) {
-            stack = stack.copy();
-            stack.setStackSize(0);
+    public void setPin(int idx, AEKey key) {
+        if (key != null) {
             for (int i = 0; i < pinsInv.size(); i++) {
-                if (pinsInv.getPin(i) != null && pinsInv.getPin(i).isSameType(stack)) {
+                if (key.equals(pinsInv.getPin(i))) {
                     // pinsInv.setInventorySlotContents(i, pinsInv.getStackInSlot(idx)); // swap the pin
                     pinsInv.setPin(i, pinsInv.getPin(idx));
                     break;
@@ -47,12 +46,12 @@ public class PinsHandler {
             }
         }
         // pinsInv.setInventorySlotContents(idx, stack); // set the pin
-        pinsInv.setPin(idx, stack);
+        pinsInv.setPin(idx, key);
         needUpdate = true;
         holder.markDirty();
     }
 
-    public IAEStack<?> getPin(int idx) {
+    public AEKey getPin(int idx) {
         return pinsInv.getPin(idx);
     }
 
@@ -63,28 +62,28 @@ public class PinsHandler {
 
         Iterator<IAEStack<?>> it = pinsList.iterator();
 
-        final ArrayList<IAEStack<?>> checkCache = new ArrayList<>();
+        final ArrayList<AEKey> checkCache = new ArrayList<>();
         for (int i = 0; i < maxCraftingSlots; i++) {
-            IAEStack<?> ais = pinsInv.getPin(i);
-            if (ais != null) checkCache.add(ais);
+            AEKey key = pinsInv.getPin(i);
+            if (key != null) checkCache.add(key);
         }
 
-        IAEStack<?> itemStack = null;
+        AEKey itemKey = null;
         for (int i = 0; i < maxCraftingSlots; i++) {
-            IAEStack<?> AEis;
-            while (itemStack == null && it.hasNext()) {
-                AEis = it.next();
-                if (AEis != null && !checkCache.contains(AEis)) {
-                    itemStack = AEis.copy();
-                    itemStack.setStackSize(0);
+            while (itemKey == null && it.hasNext()) {
+                IAEStack<?> stack = it.next();
+                AEKey key = stack == null ? null : stack.getKey();
+                if (key != null && !checkCache.contains(key)) {
+                    itemKey = key;
                     break;
                 }
             }
 
-            if (itemStack == null) break;
+            if (itemKey == null) break;
             if (pinsInv.getPin(i) != null) continue;
-            pinsInv.setPin(i, itemStack);
-            itemStack = null;
+            pinsInv.setPin(i, itemKey);
+            checkCache.add(itemKey);
+            itemKey = null;
         }
         needUpdate = true;
         holder.markDirty();
@@ -107,7 +106,7 @@ public class PinsHandler {
     }
 
     /** Returns the full pins array (TOTAL_SLOTS) for the client. */
-    public IAEStack<?>[] getEnabledPins() {
+    public AEKey[] getEnabledPins() {
         if (needUpdate) update();
         return cache;
     }
@@ -122,7 +121,7 @@ public class PinsHandler {
 
     public void update(boolean forceSendPacket) {
         needUpdate = false;
-        final IAEStack<?>[] newPins = new IAEStack<?>[PinList.TOTAL_SLOTS];
+        final AEKey[] newPins = new AEKey[PinList.TOTAL_SLOTS];
         for (int i = 0; i < PinList.TOTAL_SLOTS; i++) {
             newPins[i] = pinsInv.getPin(i);
         }

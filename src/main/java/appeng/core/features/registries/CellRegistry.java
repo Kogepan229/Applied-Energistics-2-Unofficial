@@ -17,9 +17,8 @@ import net.minecraft.item.ItemStack;
 
 import appeng.api.storage.ICellHandler;
 import appeng.api.storage.ICellRegistry;
-import appeng.api.storage.IMEInventoryHandler;
 import appeng.api.storage.ISaveProvider;
-import appeng.api.storage.StorageChannel;
+import appeng.api.storage.StorageCell;
 import appeng.api.storage.data.IAEStackType;
 import appeng.core.features.registries.entries.BasicCellHandler;
 
@@ -68,22 +67,7 @@ public class CellRegistry implements ICellRegistry {
     }
 
     @Override
-    public IMEInventoryHandler getCellInventory(final ItemStack is, final ISaveProvider container,
-            final StorageChannel chan) {
-        if (is == null) {
-            return null;
-        }
-        for (final ICellHandler ch : this.handlers) {
-            if (ch.isCell(is)) {
-                return ch.getCellInventory(is, container, chan);
-            }
-        }
-        return basicCellHandler.isCell(is) ? basicCellHandler.getCellInventory(is, container, chan) : null;
-    }
-
-    @Override
-    public IMEInventoryHandler getCellInventory(final ItemStack is, final ISaveProvider container,
-            final IAEStackType<?> type) {
+    public StorageCell getCellInventory(final ItemStack is, final ISaveProvider container, final IAEStackType<?> type) {
         if (is == null) {
             return null;
         }

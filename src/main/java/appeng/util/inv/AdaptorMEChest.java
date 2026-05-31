@@ -5,14 +5,14 @@ import net.minecraft.item.ItemStack;
 
 import appeng.api.config.Actionable;
 import appeng.api.config.InsertionMode;
-import appeng.api.storage.IMEMonitor;
-import appeng.api.storage.data.AEStackTypeRegistry;
-import appeng.api.storage.data.IAEItemStack;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEStack;
-import appeng.api.storage.data.IAEStackType;
 import appeng.me.storage.CellInventory;
 import appeng.tile.storage.TileChest;
-import appeng.util.item.AEItemStack;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 public class AdaptorMEChest extends AdaptorIInventory {
 
@@ -32,16 +32,13 @@ public class AdaptorMEChest extends AdaptorIInventory {
 
     @Override
     public ItemStack addItems(ItemStack toBeAdded, InsertionMode insertionMode) {
-        if (meChest.getItemInventory() == null) {
+        ItemStack leftover = this.addItemsToStorage(toBeAdded, Actionable.MODULATE);
+        if (leftover != null && leftover.stackSize == toBeAdded.stackSize) {
             if (CellInventory.isCell(toBeAdded)) {
                 return addCell(toBeAdded, true);
             }
-            return toBeAdded;
         }
-        // Ignore insertion mode since injecting into a ME system doesn't have this concept
-        IAEItemStack result = (IAEItemStack) meChest.getItemInventory()
-                .injectItems(AEItemStack.create(toBeAdded), Actionable.MODULATE, meChest.getActionSource());
-        return result == null ? null : result.getItemStack();
+        return leftover;
     }
 
     @Override
@@ -51,16 +48,13 @@ public class AdaptorMEChest extends AdaptorIInventory {
 
     @Override
     public ItemStack simulateAdd(ItemStack toBeSimulated, InsertionMode insertionMode) {
-        if (meChest.getItemInventory() == null) {
+        ItemStack leftover = this.addItemsToStorage(toBeSimulated, Actionable.SIMULATE);
+        if (leftover != null && leftover.stackSize == toBeSimulated.stackSize) {
             if (CellInventory.isCell(toBeSimulated)) {
                 return addCell(toBeSimulated, false);
             }
-            return toBeSimulated;
         }
-        // Ignore insertion mode since injecting into a ME system doesn't have this concept
-        IAEItemStack result = (IAEItemStack) meChest.getItemInventory()
-                .injectItems(AEItemStack.create(toBeSimulated), Actionable.SIMULATE, meChest.getActionSource());
-        return result == null ? null : result.getItemStack();
+        return leftover;
     }
 
     @Override
@@ -74,16 +68,32 @@ public class AdaptorMEChest extends AdaptorIInventory {
     }
 
     private IAEStack<?> addStackToMonitor(IAEStack<?> aes, Actionable act) {
-        final IMEMonitor monitor = meChest.getMEMonitor(aes.getStackType());
-        if (monitor == null) return aes;
-        return monitor.injectItems(aes, act, meChest.getActionSource());
+        if (aes == null) return null;
+        final AEKey key = aes.getKey();
+
+        final long inserted = meChest.getInventory().insert(key, aes.getStackSize(), act, meChest.getActionSource());
+        return inserted >= aes.getStackSize() ? null : key.toAEStack(aes.getStackSize() - inserted);
+    }
+
+    private ItemStack addItemsToStorage(ItemStack stack, Actionable mode) {
+        final AEItemKey key = AEItemKey.of(stack);
+        if (key == null) {
+            return stack;
+        }
+
+        final long inserted = meChest.getInventory().insert(key, stack.stackSize, mode, meChest.getActionSource());
+        return inserted >= stack.stackSize ? null : key.toStack(stack.stackSize - inserted);
     }
 
     @Override
     public boolean containsItems() {
-        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-            final IMEMonitor<?> monitor = meChest.getMEMonitor(type);
-            if (monitor != null && !monitor.getStorageList().isEmpty()) return true;
+        final MEStorage storage = meChest.getInventory();
+        final KeyCounter available = new KeyCounter();
+        storage.getAvailableStacks(available);
+        for (Object2LongMap.Entry<AEKey> entry : available) {
+            if (entry.getLongValue() > 0) {
+                return true;
+            }
         }
         return false;
     }

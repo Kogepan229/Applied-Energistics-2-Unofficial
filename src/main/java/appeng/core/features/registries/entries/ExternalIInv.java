@@ -15,27 +15,27 @@ import net.minecraft.tileentity.TileEntity;
 import net.minecraftforge.common.util.ForgeDirection;
 
 import appeng.api.networking.security.BaseActionSource;
+import appeng.api.stacks.AEKeyType;
 import appeng.api.storage.IExternalStorageHandler;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.StorageChannel;
-import appeng.me.storage.MEMonitorIInventory;
+import appeng.api.storage.MEStorage;
+import appeng.me.storage.ExternalItemStorage;
 import appeng.util.InventoryAdaptor;
 
 public class ExternalIInv implements IExternalStorageHandler {
 
     @Override
-    public boolean canHandle(final TileEntity te, final ForgeDirection d, final StorageChannel channel,
+    public boolean canHandle(final TileEntity te, final ForgeDirection d, final AEKeyType keyType,
             final BaseActionSource mySrc) {
-        return channel == StorageChannel.ITEMS && te instanceof IInventory;
+        return keyType == AEKeyType.items() && te instanceof IInventory;
     }
 
     @Override
-    public IMEInventory getInventory(final TileEntity te, final ForgeDirection d, final StorageChannel channel,
+    public MEStorage getStorage(final TileEntity te, final ForgeDirection d, final AEKeyType keyType,
             final BaseActionSource src) {
         final InventoryAdaptor ad = InventoryAdaptor.getAdaptor(te, d);
 
-        if (channel == StorageChannel.ITEMS && ad != null) {
-            return new MEMonitorIInventory(ad);
+        if (keyType == AEKeyType.items() && ad != null) {
+            return new ExternalItemStorage(ad);
         }
 
         return null;

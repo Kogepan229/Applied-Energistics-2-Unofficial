@@ -31,6 +31,9 @@ import appeng.api.config.StorageFilter;
 import appeng.api.config.Upgrades;
 import appeng.api.config.YesNo;
 import appeng.api.parts.IStorageBus;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageName;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
@@ -38,12 +41,10 @@ import appeng.api.storage.data.IItemList;
 import appeng.container.guisync.GuiSync;
 import appeng.container.interfaces.IVirtualSlotHolder;
 import appeng.container.slot.SlotRestrictedInput;
-import appeng.me.storage.MEInventoryHandler;
 import appeng.tile.inventory.IAEStackInventory;
-import appeng.util.IterationCounter;
 import appeng.util.Platform;
-import appeng.util.prioitylist.PrecisePriorityList;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 public class ContainerStorageBus extends ContainerUpgradeable implements IVirtualSlotHolder {
 
@@ -188,19 +189,24 @@ public class ContainerStorageBus extends ContainerUpgradeable implements IVirtua
         }
         final IAEStackInventory inv = this.storageBus.getAEInventoryByName(StorageName.CONFIG);
 
-        final MEInventoryHandler cellInv = this.storageBus.getInternalHandler();
+        final MEStorage storage = this.storageBus.getConnectedStorage();
 
-        if (cellInv == null) {
+        if (storage == null) {
             clearPartitionIterator(player);
             return;
         }
         final Pair<IAEStackType<?>, IteratorState> pair = PartitionIteratorMap.get(player);
         final IteratorState it;
         if (pair == null || pair.getKey() != this.storageBus.getStackType()) {
-            // clear filter for fetching items
-            cellInv.setPartitionList(new PrecisePriorityList<>(this.storageBus.getItemList()));
-            final IItemList list = cellInv
-                    .getAvailableItems(this.storageBus.getItemList(), IterationCounter.fetchNewId());
+            KeyCounter available = new KeyCounter();
+            storage.getAvailableStacks(available);
+            final IItemList list = this.storageBus.getItemList();
+            for (Object2LongMap.Entry<AEKey> entry : available) {
+                IAEStack<?> stack = entry.getKey().toAEStack(entry.getLongValue());
+                if (stack.getStackType() == this.storageBus.getStackType()) {
+                    list.add(stack);
+                }
+            }
             it = new IteratorState(list.iterator());
             PartitionIteratorMap.put(player, Pair.of(this.storageBus.getStackType(), it));
             partitionMode = ActionItems.NEXT_PARTITION;

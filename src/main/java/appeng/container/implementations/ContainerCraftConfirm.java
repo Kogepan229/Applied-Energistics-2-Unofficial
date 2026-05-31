@@ -191,8 +191,7 @@ public class ContainerCraftConfirm extends ContainerSubGui implements ICraftingC
                         IAEStack<?> missing = null;
                         if (missingUpdate != null && this.result.isSimulation()) {
                             missing = toExtract.copy();
-                            toExtract = storageAtBeginning
-                                    .extractItems(toExtract, Actionable.SIMULATE, this.getActionSource());
+                            toExtract = storageAtBeginning.extractItems(toExtract, Actionable.SIMULATE);
 
                             if (toExtract == null) {
                                 toExtract = missing.copy();
@@ -204,10 +203,8 @@ public class ContainerCraftConfirm extends ContainerSubGui implements ICraftingC
 
                         if (toExtract.getStackSize() > 0 && toCraft.getStackSize() <= 0
                                 && (missing == null || missing.getStackSize() <= 0)) {
-                            final IAEStack<?> availableStack = storageAtBeginning.extractItems(
-                                    toExtract.copy().setStackSize(Long.MAX_VALUE),
-                                    Actionable.SIMULATE,
-                                    this.getActionSource());
+                            final IAEStack<?> availableStack = storageAtBeginning
+                                    .extractItems(toExtract.copy().setStackSize(Long.MAX_VALUE), Actionable.SIMULATE);
                             long available = (availableStack == null) ? 0 : availableStack.getStackSize();
                             toExtract.setUsedPercent(calculateUsedPercent(toExtract.getStackSize(), available));
                         }

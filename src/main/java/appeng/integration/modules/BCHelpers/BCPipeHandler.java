@@ -10,37 +10,44 @@
 
 package appeng.integration.modules.BCHelpers;
 
+import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
+
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.ChatComponentText;
 import net.minecraftforge.common.util.ForgeDirection;
 
 import appeng.api.networking.security.BaseActionSource;
+import appeng.api.stacks.AEKeyType;
 import appeng.api.storage.IExternalStorageHandler;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.StorageChannel;
+import appeng.api.storage.MEStorage;
 import appeng.integration.IntegrationRegistry;
 import appeng.integration.IntegrationType;
 import appeng.integration.abstraction.IBuildCraftTransport;
+import appeng.me.storage.IMEInventoryStorageAdapter;
 
 public class BCPipeHandler implements IExternalStorageHandler {
 
     @Override
-    public boolean canHandle(final TileEntity te, final ForgeDirection d, final StorageChannel chan,
+    public boolean canHandle(final TileEntity te, final ForgeDirection d, final AEKeyType keyType,
             final BaseActionSource mySrc) {
         if (IntegrationRegistry.INSTANCE.isEnabled(IntegrationType.BuildCraftTransport)) {
             final IBuildCraftTransport bc = (IBuildCraftTransport) IntegrationRegistry.INSTANCE
                     .getInstance(IntegrationType.BuildCraftTransport);
 
-            return chan == StorageChannel.ITEMS && bc.isPipe(te, d);
+            return keyType == AEKeyType.items() && bc.isPipe(te, d);
         }
 
         return false;
     }
 
     @Override
-    public IMEInventory getInventory(final TileEntity te, final ForgeDirection d, final StorageChannel chan,
+    public MEStorage getStorage(final TileEntity te, final ForgeDirection d, final AEKeyType keyType,
             final BaseActionSource src) {
-        if (chan == StorageChannel.ITEMS) {
-            return new BCPipeInventory(te, d);
+        if (keyType == AEKeyType.items()) {
+            return new IMEInventoryStorageAdapter(
+                    new BCPipeInventory(te, d),
+                    ITEM_STACK_TYPE,
+                    new ChatComponentText("BC Pipe"));
         }
         return null;
     }

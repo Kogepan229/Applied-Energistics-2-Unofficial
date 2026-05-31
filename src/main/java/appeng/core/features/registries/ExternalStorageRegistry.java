@@ -17,10 +17,9 @@ import net.minecraft.tileentity.TileEntity;
 import net.minecraftforge.common.util.ForgeDirection;
 
 import appeng.api.networking.security.BaseActionSource;
+import appeng.api.stacks.AEKeyType;
 import appeng.api.storage.IExternalStorageHandler;
 import appeng.api.storage.IExternalStorageRegistry;
-import appeng.api.storage.StorageChannel;
-import appeng.api.storage.data.IAEStackType;
 import appeng.core.features.registries.entries.AEFluidTankHandler;
 import appeng.core.features.registries.entries.ExternalIInv;
 
@@ -39,34 +38,17 @@ public class ExternalStorageRegistry implements IExternalStorageRegistry {
     }
 
     @Override
-    @Deprecated
-    public IExternalStorageHandler getHandler(final TileEntity te, final ForgeDirection d, final StorageChannel chan,
-            final BaseActionSource mySrc) {
-        for (final IExternalStorageHandler x : this.Handlers) {
-            if (x.canHandle(te, d, chan, mySrc)) {
-                return x;
-            }
-        }
-
-        if (this.lastHandler.canHandle(te, d, chan, mySrc)) {
-            return this.lastHandler;
-        }
-
-        return null;
-    }
-
-    @Override
-    public IExternalStorageHandler getHandler(TileEntity te, ForgeDirection opposite, IAEStackType<?> type,
+    public IExternalStorageHandler getHandler(TileEntity te, ForgeDirection opposite, AEKeyType keyType,
             BaseActionSource mySrc) {
         for (final IExternalStorageHandler x : this.Handlers) {
-            if (x.canHandle(te, opposite, type, mySrc)) {
+            if (x.canHandle(te, opposite, keyType, mySrc)) {
                 return x;
             }
         }
 
-        if (this.lastHandler.canHandle(te, opposite, type, mySrc)) {
+        if (this.lastHandler.canHandle(te, opposite, keyType, mySrc)) {
             return this.lastHandler;
-        } else if (AEFluidTankHandler.INSTANCE.canHandle(te, opposite, type, mySrc)) {
+        } else if (AEFluidTankHandler.INSTANCE.canHandle(te, opposite, keyType, mySrc)) {
             return AEFluidTankHandler.INSTANCE;
         }
 

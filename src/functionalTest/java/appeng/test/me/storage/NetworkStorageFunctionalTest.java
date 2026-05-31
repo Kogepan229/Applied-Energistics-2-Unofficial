@@ -1,0 +1,739 @@
+package appeng.test.me.storage;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.Optional;
+import java.util.function.Predicate;
+
+import net.minecraft.init.Items;
+import net.minecraft.item.ItemStack;
+import net.minecraft.util.ChatComponentText;
+import net.minecraft.util.IChatComponent;
+import net.minecraftforge.common.util.ForgeDirection;
+import net.minecraftforge.fluids.FluidRegistry;
+
+import org.jspecify.annotations.NullMarked;
+import org.junit.jupiter.api.Test;
+
+import appeng.api.config.Actionable;
+import appeng.api.config.SecurityPermissions;
+import appeng.api.networking.IGridNode;
+import appeng.api.networking.events.MENetworkSecurityChange;
+import appeng.api.networking.security.BaseActionSource;
+import appeng.api.networking.security.IActionHost;
+import appeng.api.networking.security.ISecurityGrid;
+import appeng.api.networking.security.ISecurityProvider;
+import appeng.api.networking.security.MachineSource;
+import appeng.api.stacks.AEFluidKey;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.AEKeyType;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageMountOptions;
+import appeng.me.cache.SecurityCache;
+import appeng.me.storage.NetworkBridge;
+import appeng.me.storage.NetworkKeyCounter;
+import appeng.me.storage.NetworkStorage;
+import appeng.me.storage.PrioritizedNetworkKeyCounter;
+import appeng.me.storage.StorageBusStorage;
+import appeng.me.storage.StorageScanContext;
+import appeng.test.mockme.MockGrid;
+import appeng.test.mockme.MockGridMachine;
+import appeng.util.prioritylist.KeyFilter;
+
+@NullMarked
+public class NetworkStorageFunctionalTest {
+
+    private static final AEItemKey KEY = AEItemKey.of(new ItemStack(Items.stick));
+    private static final AEItemKey OTHER_KEY = AEItemKey.of(new ItemStack(Items.apple));
+    private static final AEFluidKey FLUID_KEY = AEFluidKey.of(FluidRegistry.WATER);
+    private static final BaseActionSource SOURCE = new BaseActionSource();
+
+    @Test
+    public void extractFlushesQueuedMountsAfterRequestedAmountWasSatisfied() {
+        NetworkStorage network = network();
+        FixedStorage replacement = new FixedStorage(7);
+
+        network.mount(new ReplacingStorage(network, replacement), StorageMountOptions.priority(0));
+        network.mount(new FixedStorage(0), StorageMountOptions.priority(0));
+
+        assertEquals(1, network.extract(KEY, 1, Actionable.MODULATE, SOURCE));
+        assertEquals(7, network.extract(KEY, 7, Actionable.MODULATE, SOURCE));
+    }
+
+    @Test
+    public void availableStackScanFlushesQueuedMountsAfterScanCompletes() {
+        NetworkStorage network = network();
+        FixedStorage replacement = new FixedStorage(7);
+        KeyCounter available = new KeyCounter();
+
+        network.mount(new ReplacingOnScanStorage(network, replacement), StorageMountOptions.priority(0));
+
+        network.getAvailableStacks(available);
+
+        assertEquals(1, available.get(KEY));
+
+        available.clear();
+        network.getAvailableStacks(available);
+
+        assertEquals(7, available.get(KEY));
+    }
+
+    @Test
+    public void priorityScanFlushesQueuedMountsAfterScanCompletes() {
+        NetworkStorage network = network();
+        FixedStorage replacement = new FixedStorage(7);
+
+        network.mount(new ReplacingOnScanStorage(network, replacement), StorageMountOptions.priority(0));
+
+        assertEquals(1, priorityAmount(network));
+        assertEquals(7, priorityAmount(network));
+    }
+
+    @Test
+    public void availableStackScanReusesCompletedSubnetworkAcrossDiamondPaths() {
+        NetworkStorage root = network();
+        NetworkStorage left = network();
+        NetworkStorage right = network();
+        NetworkStorage leaf = network();
+        CountingAvailableStorage leafStorage = new CountingAvailableStorage(5);
+        KeyCounter available = new KeyCounter();
+
+        leaf.mount(leafStorage, StorageMountOptions.priority(0));
+        mountBridge(left, new TestNetworkBridgeStorage(leaf));
+        mountBridge(right, new TestNetworkBridgeStorage(leaf));
+        mountBridge(root, new TestNetworkBridgeStorage(left));
+        mountBridge(root, new TestNetworkBridgeStorage(right));
+
+        root.getAvailableStacks(available);
+
+        assertEquals(5, available.get(KEY));
+        assertEquals(1, leafStorage.scans);
+    }
+
+    @Test
+    public void availableStackScanReusesUnfilteredCompletedSubnetworkForFilteredPaths() {
+        NetworkStorage root = network();
+        NetworkStorage leaf = network();
+        CountingAvailableStorage leafStorage = new CountingAvailableStorage(2, 3);
+        KeyCounter available = new KeyCounter();
+
+        leaf.mount(leafStorage, StorageMountOptions.priority(0));
+        mountBridge(root, new TestNetworkBridgeStorage(leaf, KEY::equals));
+        mountBridge(root, new TestNetworkBridgeStorage(leaf, OTHER_KEY::equals));
+
+        root.getAvailableStacks(available);
+
+        assertEquals(2, available.get(KEY));
+        assertEquals(3, available.get(OTHER_KEY));
+        assertEquals(1, leafStorage.scans);
+    }
+
+    @Test
+    public void bridgeImplementationWithoutMountMetadataIsScannedAsLocalStorage() {
+        NetworkStorage network = network();
+        KeyCounter available = new KeyCounter();
+
+        network.mount(new NullLinkedNetworkBridgeStorage(5), StorageMountOptions.priority(0));
+
+        network.getAvailableStacks(available);
+
+        assertEquals(5, available.get(KEY));
+        assertEquals(5, priorityAmount(network));
+    }
+
+    @Test
+    public void bridgeMetadataWithNullLinkedNetworkIsScannedAsLocalStorage() {
+        NetworkStorage network = network();
+        NullLinkedNetworkBridgeStorage storage = new NullLinkedNetworkBridgeStorage(5);
+        KeyCounter available = new KeyCounter();
+
+        mountBridge(network, storage);
+
+        network.getAvailableStacks(available);
+
+        assertEquals(5, available.get(KEY));
+        assertEquals(5, priorityAmount(network));
+    }
+
+    @Test
+    public void storageBusDelegateCanSwitchFromLocalToSubnetworkWithoutRemount() {
+        NetworkStorage root = network();
+        NetworkStorage leaf = network();
+        StorageBusStorage storageBus = new StorageBusStorage();
+        KeyCounter available = new KeyCounter();
+
+        storageBus.setDelegateStorage(new CountingAvailableStorage(4));
+        mountBridge(root, storageBus);
+        root.getAvailableStacks(available);
+        assertEquals(4, available.get(KEY));
+
+        leaf.mount(new CountingAvailableStorage(7), StorageMountOptions.priority(0));
+        storageBus.setDelegateStorage(new CountingAvailableStorage(0));
+        storageBus.setLinkedNetwork(leaf);
+        available.clear();
+        root.getAvailableStacks(available);
+
+        assertEquals(7, available.get(KEY));
+
+        storageBus.setDelegateStorage(new CountingAvailableStorage(9));
+        storageBus.setLinkedNetwork(null);
+        available.clear();
+        root.getAvailableStacks(available);
+
+        assertEquals(9, available.get(KEY));
+    }
+
+    @Test
+    public void storageBusFiltersAvailableSubnetworkContents() {
+        NetworkStorage root = network();
+        NetworkStorage leaf = network();
+        StorageBusStorage storageBus = new StorageBusStorage();
+        KeyCounter available = new KeyCounter();
+
+        leaf.mount(new CountingAvailableStorage(2, 3), StorageMountOptions.priority(0));
+        storageBus.setDelegateStorage(new CountingAvailableStorage(0));
+        storageBus.setLinkedNetwork(leaf);
+        storageBus.setExtractFilter(filterMatching(KEY));
+        storageBus.setFilterAvailableContents(true);
+        mountBridge(root, storageBus);
+
+        root.getAvailableStacks(available);
+
+        assertEquals(2, available.get(KEY));
+        assertEquals(0, available.get(OTHER_KEY));
+    }
+
+    @Test
+    public void storageBusFiltersPrioritySubnetworkContents() {
+        NetworkStorage root = network();
+        NetworkStorage leaf = network();
+        StorageBusStorage storageBus = new StorageBusStorage();
+        KeyCounter available = new KeyCounter();
+
+        leaf.mount(new CountingAvailableStorage(2, 3), StorageMountOptions.priority(0));
+        storageBus.setDelegateStorage(new CountingAvailableStorage(0));
+        storageBus.setLinkedNetwork(leaf);
+        storageBus.setExtractFilter(filterMatching(KEY));
+        storageBus.setFilterAvailableContents(true);
+        mountBridge(root, storageBus);
+
+        root.buildAvailableStacksByPriority(new StorageScanContext()).buildFinalList(available, false);
+
+        assertEquals(2, available.get(KEY));
+        assertEquals(0, available.get(OTHER_KEY));
+    }
+
+    @Test
+    public void storageBusStorageFilterLimitsSubnetworkContents() {
+        NetworkStorage root = network();
+        NetworkStorage leaf = network();
+        StorageBusStorage storageBus = new StorageBusStorage();
+        KeyCounter available = new KeyCounter();
+
+        leaf.mount(new MixedAvailableStorage(), StorageMountOptions.priority(0));
+        storageBus.setDelegateStorage(new CountingAvailableStorage(0));
+        storageBus.setLinkedNetwork(leaf);
+        storageBus.setStorageFilter(typeFilter(AEKeyType.items()));
+        mountBridge(root, storageBus);
+
+        root.getAvailableStacks(available);
+
+        assertEquals(2, available.get(KEY));
+        assertEquals(0, available.get(FLUID_KEY));
+
+        available.clear();
+        root.buildAvailableStacksByPriority(new StorageScanContext()).buildFinalList(available, false);
+
+        assertEquals(2, available.get(KEY));
+        assertEquals(0, available.get(FLUID_KEY));
+    }
+
+    @Test
+    public void priorityScanReusesCompletedSubnetworkAcrossDiamondPaths() {
+        NetworkStorage root = network();
+        NetworkStorage left = network();
+        NetworkStorage right = network();
+        NetworkStorage leaf = network();
+        CountingAvailableStorage leafStorage = new CountingAvailableStorage(5);
+        KeyCounter available = new KeyCounter();
+
+        leaf.mount(leafStorage, StorageMountOptions.priority(0));
+        mountBridge(left, new TestNetworkBridgeStorage(leaf));
+        mountBridge(right, new TestNetworkBridgeStorage(leaf));
+        mountBridge(root, new TestNetworkBridgeStorage(left));
+        mountBridge(root, new TestNetworkBridgeStorage(right));
+
+        root.buildAvailableStacksByPriority(new StorageScanContext()).buildFinalList(available, true);
+
+        assertEquals(5, available.get(KEY));
+        assertEquals(1, leafStorage.scans);
+    }
+
+    @Test
+    public void stickyStorageDoesNotAcceptUnmatchedKeysBeforeNormalStorage() {
+        NetworkStorage network = network();
+        InsertingStorage sticky = new InsertingStorage(10, false);
+        InsertingStorage normal = new InsertingStorage(10, false);
+
+        network.mount(sticky, StorageMountOptions.builder().sticky(true).build());
+        network.mount(normal, StorageMountOptions.priority(0));
+
+        assertEquals(8, network.insert(KEY, 8, Actionable.MODULATE, SOURCE));
+        assertEquals(0, sticky.inserted);
+        assertEquals(8, normal.inserted);
+    }
+
+    @Test
+    public void matchedStickyStoragePreventsFallbackToNormalStorage() {
+        NetworkStorage network = network();
+        InsertingStorage sticky = new InsertingStorage(5, true);
+        InsertingStorage normal = new InsertingStorage(10, false);
+
+        network.mount(sticky, StorageMountOptions.builder().sticky(true).build());
+        network.mount(normal, StorageMountOptions.priority(0));
+
+        assertEquals(5, network.insert(KEY, 8, Actionable.MODULATE, SOURCE));
+        assertEquals(5, sticky.inserted);
+        assertEquals(0, normal.inserted);
+    }
+
+    @Test
+    public void nonPreferredStorageCanReceiveInsertedKeysAsFallback() {
+        NetworkStorage network = network();
+        InsertingStorage fallback = new InsertingStorage(10, false);
+
+        network.mount(fallback, StorageMountOptions.builder().build());
+
+        assertEquals(6, network.insert(KEY, 6, Actionable.MODULATE, SOURCE));
+        assertEquals(6, fallback.inserted);
+    }
+
+    @Test
+    public void preferredStorageIsNotTriedAgainAsFallback() {
+        NetworkStorage network = network();
+        InsertingStorage preferred = new InsertingStorage(3, true);
+        InsertingStorage fallback = new InsertingStorage(10, false);
+
+        network.mount(preferred, StorageMountOptions.priority(0));
+        network.mount(fallback, StorageMountOptions.priority(0));
+
+        assertEquals(8, network.insert(KEY, 8, Actionable.MODULATE, SOURCE));
+        assertEquals(3, preferred.inserted);
+        assertEquals(5, fallback.inserted);
+    }
+
+    @Test
+    public void machineFromDifferentNetworkCannotInsertWithoutOwnerPermission() {
+        MockGrid targetGrid = new MockGrid();
+        NetworkStorage network = new NetworkStorage(targetGrid);
+        InsertingStorage storage = new InsertingStorage(10, true);
+        MockGrid sourceGrid = new MockGrid();
+        sourceGrid.rootNode.setPlayerID(42);
+
+        enableSecurity(targetGrid);
+        network.mount(storage, StorageMountOptions.priority(0));
+
+        assertEquals(0, network.insert(KEY, 1, Actionable.MODULATE, new MachineSource(new TestActionHost(sourceGrid))));
+        assertEquals(0, storage.inserted);
+    }
+
+    @Test
+    public void machineFromDifferentNetworkCanInsertWithOwnerPermission() {
+        MockGrid targetGrid = new MockGrid();
+        NetworkStorage network = new NetworkStorage(targetGrid);
+        InsertingStorage storage = new InsertingStorage(10, true);
+        MockGrid sourceGrid = new MockGrid();
+        sourceGrid.rootNode.setPlayerID(42);
+
+        TestSecurityProvider provider = enableSecurity(targetGrid);
+        provider.setPermissions(42, EnumSet.of(SecurityPermissions.INJECT));
+        refreshSecurity(targetGrid);
+        network.mount(storage, StorageMountOptions.priority(0));
+
+        assertEquals(1, network.insert(KEY, 1, Actionable.MODULATE, new MachineSource(new TestActionHost(sourceGrid))));
+        assertEquals(1, storage.inserted);
+    }
+
+    @Test
+    public void machineFromDifferentNetworkCannotExtractWithoutOwnerPermission() {
+        MockGrid targetGrid = new MockGrid();
+        NetworkStorage network = new NetworkStorage(targetGrid);
+        MockGrid sourceGrid = new MockGrid();
+        sourceGrid.rootNode.setPlayerID(42);
+
+        enableSecurity(targetGrid);
+        network.mount(new FixedStorage(1), StorageMountOptions.priority(0));
+
+        assertEquals(
+                0,
+                network.extract(KEY, 1, Actionable.MODULATE, new MachineSource(new TestActionHost(sourceGrid))));
+    }
+
+    private static long priorityAmount(NetworkStorage network) {
+        KeyCounter out = new KeyCounter();
+        network.buildAvailableStacksByPriority(new StorageScanContext()).buildFinalList(out, false);
+        return out.get(KEY);
+    }
+
+    private static NetworkStorage network() {
+        return new NetworkStorage(new MockGrid());
+    }
+
+    private static void mountBridge(NetworkStorage network, MEStorage storage) {
+        if (!(storage instanceof NetworkBridge bridge)) {
+            throw new IllegalArgumentException("Storage does not implement NetworkBridge");
+        }
+        network.mount(storage, StorageMountOptions.builder().bridge(bridge).build());
+    }
+
+    private static KeyFilter filterMatching(AEKey key) {
+        return new KeyFilter() {
+
+            @Override
+            public boolean matches(AEKey input) {
+                return key.equals(input);
+            }
+
+            @Override
+            public boolean isEmpty() {
+                return false;
+            }
+
+            @Override
+            public Iterable<AEKey> getKeys() {
+                return Collections.singleton(key);
+            }
+        };
+    }
+
+    private static KeyFilter typeFilter(AEKeyType keyType) {
+        return new KeyFilter() {
+
+            @Override
+            public boolean matches(AEKey input) {
+                return keyType.contains(input);
+            }
+
+            @Override
+            public boolean isEmpty() {
+                return false;
+            }
+
+            @Override
+            public Iterable<AEKey> getKeys() {
+                return Collections.emptyList();
+            }
+        };
+    }
+
+    private static TestSecurityProvider enableSecurity(MockGrid grid) {
+        TestSecurityProvider provider = new TestSecurityProvider();
+        SecurityCache security = (SecurityCache) grid.getCache(ISecurityGrid.class);
+        security.addNode(grid.rootNode, provider);
+        for (int i = 0; i < 20; i++) {
+            security.onUpdateTick();
+        }
+        refreshSecurity(grid);
+        return provider;
+    }
+
+    private static void refreshSecurity(MockGrid grid) {
+        SecurityCache security = (SecurityCache) grid.getCache(ISecurityGrid.class);
+        security.updatePermissions(new MENetworkSecurityChange());
+    }
+
+    private static final class ReplacingStorage implements MEStorage {
+
+        private final NetworkStorage network;
+        private final MEStorage replacement;
+        private boolean replaced;
+
+        private ReplacingStorage(NetworkStorage network, MEStorage replacement) {
+            this.network = network;
+            this.replacement = replacement;
+        }
+
+        @Override
+        public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+            if (!this.replaced) {
+                this.replaced = true;
+                this.network.unmount(this);
+                this.network.mount(this.replacement, StorageMountOptions.priority(0));
+            }
+            return Math.min(amount, 1);
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Replacing Storage");
+        }
+    }
+
+    private static final class ReplacingOnScanStorage implements MEStorage {
+
+        private final NetworkStorage network;
+        private final MEStorage replacement;
+        private boolean replaced;
+
+        private ReplacingOnScanStorage(NetworkStorage network, MEStorage replacement) {
+            this.network = network;
+            this.replacement = replacement;
+        }
+
+        @Override
+        public void getAvailableStacks(KeyCounter out) {
+            if (!this.replaced) {
+                this.replaced = true;
+                this.network.unmount(this);
+                this.network.mount(this.replacement, StorageMountOptions.priority(0));
+            }
+            out.add(KEY, 1);
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Replacing On Scan Storage");
+        }
+    }
+
+    private static final class FixedStorage implements MEStorage {
+
+        private long amount;
+
+        private FixedStorage(long amount) {
+            this.amount = amount;
+        }
+
+        @Override
+        public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+            long extracted = Math.min(this.amount, amount);
+            if (mode == Actionable.MODULATE) {
+                this.amount -= extracted;
+            }
+            return extracted;
+        }
+
+        @Override
+        public void getAvailableStacks(KeyCounter out) {
+            if (this.amount > 0) {
+                out.add(KEY, this.amount);
+            }
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Fixed Storage");
+        }
+    }
+
+    private static final class CountingAvailableStorage implements MEStorage {
+
+        private final KeyCounter stacks = new KeyCounter();
+        private int scans;
+
+        private CountingAvailableStorage(long keyAmount) {
+            this(keyAmount, 0);
+        }
+
+        private CountingAvailableStorage(long keyAmount, long otherKeyAmount) {
+            if (keyAmount > 0) {
+                this.stacks.add(KEY, keyAmount);
+            }
+            if (otherKeyAmount > 0) {
+                this.stacks.add(OTHER_KEY, otherKeyAmount);
+            }
+        }
+
+        @Override
+        public void getAvailableStacks(KeyCounter out) {
+            this.scans++;
+            out.addAll(this.stacks);
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Counting Available Storage");
+        }
+    }
+
+    private static final class MixedAvailableStorage implements MEStorage {
+
+        @Override
+        public void getAvailableStacks(KeyCounter out) {
+            out.add(KEY, 2);
+            out.add(FLUID_KEY, 3);
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Mixed Available Storage");
+        }
+    }
+
+    private static final class TestNetworkBridgeStorage implements MEStorage, NetworkBridge {
+
+        private final NetworkStorage externalNetwork;
+        private final Optional<Predicate<AEKey>> availableFilter;
+
+        private TestNetworkBridgeStorage(NetworkStorage externalNetwork) {
+            this(externalNetwork, Optional.empty());
+        }
+
+        private TestNetworkBridgeStorage(NetworkStorage externalNetwork, Predicate<AEKey> availableFilter) {
+            this(externalNetwork, Optional.of(availableFilter));
+        }
+
+        private TestNetworkBridgeStorage(NetworkStorage externalNetwork, Optional<Predicate<AEKey>> availableFilter) {
+            this.externalNetwork = externalNetwork;
+            this.availableFilter = availableFilter;
+        }
+
+        @Override
+        public NetworkStorage getLinkedNetwork() {
+            return this.externalNetwork;
+        }
+
+        @Override
+        public NetworkKeyCounter getAvailableStacksTree(StorageScanContext context, Optional<Predicate<AEKey>> filter) {
+            return this.externalNetwork.buildAvailableStacksTree(context, combine(filter));
+        }
+
+        @Override
+        public PrioritizedNetworkKeyCounter getAvailableStacksByPriority(StorageScanContext context) {
+            PrioritizedNetworkKeyCounter result = this.externalNetwork.buildAvailableStacksByPriority(context);
+            return this.availableFilter.map(result::createFilteredView).orElse(result);
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Test Network Bridge Storage");
+        }
+
+        private Optional<Predicate<AEKey>> combine(Optional<Predicate<AEKey>> inheritedFilter) {
+            if (!this.availableFilter.isPresent()) {
+                return inheritedFilter;
+            }
+
+            Predicate<AEKey> localFilter = this.availableFilter.get();
+            return Optional.of(inheritedFilter.map(existing -> existing.and(localFilter)).orElse(localFilter));
+        }
+    }
+
+    private static final class NullLinkedNetworkBridgeStorage implements MEStorage, NetworkBridge {
+
+        private final long amount;
+
+        private NullLinkedNetworkBridgeStorage(long amount) {
+            this.amount = amount;
+        }
+
+        @Override
+        public NetworkStorage getLinkedNetwork() {
+            return null;
+        }
+
+        @Override
+        public void getAvailableStacks(KeyCounter out) {
+            out.add(KEY, this.amount);
+        }
+
+        @Override
+        public NetworkKeyCounter getAvailableStacksTree(StorageScanContext context, Optional<Predicate<AEKey>> filter) {
+            throw new AssertionError("Null linked network bridges must be scanned as local storage");
+        }
+
+        @Override
+        public PrioritizedNetworkKeyCounter getAvailableStacksByPriority(StorageScanContext context) {
+            throw new AssertionError("Null linked network bridges must be scanned as local storage");
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Null Linked Network Bridge Storage");
+        }
+    }
+
+    private static final class InsertingStorage implements MEStorage {
+
+        private final long capacity;
+        private final boolean preferred;
+        private long inserted;
+
+        private InsertingStorage(long capacity, boolean preferred) {
+            this.capacity = capacity;
+            this.preferred = preferred;
+        }
+
+        @Override
+        public boolean isPreferredStorageFor(AEKey what, BaseActionSource source) {
+            return this.preferred;
+        }
+
+        @Override
+        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+            long accepted = Math.min(this.capacity - this.inserted, amount);
+            if (mode == Actionable.MODULATE) {
+                this.inserted += accepted;
+            }
+            return accepted;
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Inserting Storage");
+        }
+    }
+
+    private static final class TestActionHost extends MockGridMachine implements IActionHost {
+
+        private final MockGrid grid;
+
+        private TestActionHost(MockGrid grid) {
+            this.grid = grid;
+        }
+
+        @Override
+        public IGridNode getGridNode(ForgeDirection dir) {
+            return this.grid.rootNode;
+        }
+
+        @Override
+        public IGridNode getActionableNode() {
+            return this.grid.rootNode;
+        }
+    }
+
+    private static final class TestSecurityProvider extends MockGridMachine implements ISecurityProvider {
+
+        private final HashMap<Integer, EnumSet<SecurityPermissions>> permissions = new HashMap<>();
+
+        private void setPermissions(int playerId, EnumSet<SecurityPermissions> permissions) {
+            this.permissions.put(playerId, permissions);
+        }
+
+        @Override
+        public long getSecurityKey() {
+            return 1;
+        }
+
+        @Override
+        public void readPermissions(HashMap<Integer, EnumSet<SecurityPermissions>> playerPerms) {
+            playerPerms.putAll(this.permissions);
+        }
+
+        @Override
+        public boolean isSecurityEnabled() {
+            return true;
+        }
+
+        @Override
+        public int getOwner() {
+            return 1;
+        }
+    }
+}

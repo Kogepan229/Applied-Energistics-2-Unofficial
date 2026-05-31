@@ -14,9 +14,8 @@ import appeng.api.config.Actionable;
 import appeng.api.networking.IGridHost;
 import appeng.api.networking.security.PlayerSource;
 import appeng.api.networking.storage.IStorageGrid;
-import appeng.api.storage.IMEInventoryHandler;
-import appeng.api.storage.data.IAEItemStack;
-import appeng.api.storage.data.IAEStack;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.storage.MEStorage;
 import appeng.core.localization.PlayerMessages;
 import appeng.core.sync.AppEngPacket;
 import appeng.core.sync.network.INetworkInfo;
@@ -132,21 +131,17 @@ public class PacketPickBlock extends AppEngPacket {
             return;
         }
 
-        // Create an IAEItemStack for the target block with the calculated amount
-        ItemStack targetItemStack = pickedBlock.copy();
-        targetItemStack.stackSize = amountToWithdraw;
-        IAEItemStack targetAeItemStack = AEApi.instance().storage().createItemStack(targetItemStack);
-        if (targetAeItemStack == null) {
+        AEItemKey targetKey = AEItemKey.of(pickedBlock);
+        if (targetKey == null) {
             movePickBlockItemStack(sender, pickBlockSlot);
             return;
         }
 
         // 6. Extract items from the network
         PlayerSource source = new PlayerSource(player, null);
-        IAEStack<IAEItemStack> extractedStack = wirelessInventory
-                .extractItems(targetAeItemStack, Actionable.MODULATE, source);
-        if (extractedStack instanceof IAEItemStack extractedAeItemStack && extractedStack.getStackSize() > 0) {
-            ItemStack itemsToGive = extractedAeItemStack.getItemStack();
+        long extractedAmount = wirelessInventory.extract(targetKey, amountToWithdraw, Actionable.MODULATE, source);
+        if (extractedAmount > 0) {
+            ItemStack itemsToGive = targetKey.toStack(extractedAmount);
             // Update the player's inventory with the withdrawn items
             if (itemsToGive != null && itemsToGive.stackSize > 0) {
                 if (pickBlockItemStack == null) {
@@ -168,8 +163,7 @@ public class PacketPickBlock extends AppEngPacket {
         movePickBlockItemStack(sender, pickBlockSlot);
     }
 
-    private IMEInventoryHandler<IAEItemStack> getWirelessItemInventory(EntityPlayer player,
-            ItemStack wirelessTerminal) {
+    private MEStorage getWirelessItemInventory(EntityPlayer player, ItemStack wirelessTerminal) {
         if (wirelessTerminal == null) {
             return null;
         }
@@ -209,7 +203,7 @@ public class PacketPickBlock extends AppEngPacket {
             return null;
         }
 
-        return wirelessGridCache.getItemInventory();
+        return wirelessGridCache.getInventory();
     }
 
     /**

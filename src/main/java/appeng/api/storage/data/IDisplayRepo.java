@@ -22,6 +22,8 @@ public interface IDisplayRepo extends IPinsHandler {
 
     void postUpdate(final IAEStack<?> stack);
 
+    void postTerminalUpdate(boolean fullUpdate, Iterable<TerminalInventoryEntry> entries);
+
     void setViewCell(final ItemStack[] filters);
 
     @Deprecated

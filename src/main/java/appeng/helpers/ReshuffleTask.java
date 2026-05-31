@@ -12,17 +12,14 @@ import net.minecraftforge.common.util.Constants.NBT;
 import appeng.api.config.Actionable;
 import appeng.api.config.ReshufflePhase;
 import appeng.api.networking.security.BaseActionSource;
-import appeng.api.networking.storage.IStorageGrid;
-import appeng.api.storage.IMEInventoryHandler;
-import appeng.api.storage.IMEMonitor;
-import appeng.api.storage.IMENetworkInventory;
+import appeng.api.stacks.AEKey;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEStack;
-import appeng.api.storage.data.IAEStackType;
 import appeng.api.storage.data.IItemList;
-import appeng.me.cache.NetworkMonitor;
-import appeng.me.storage.NetworkInventoryHandler;
+import appeng.me.cache.GridStorageCache;
+import appeng.me.storage.NetworkBridge;
+import appeng.me.storage.NetworkStorage;
 import appeng.util.AEStackTypeFilter;
-import appeng.util.IterationCounter;
 import appeng.util.Platform;
 import appeng.util.item.IAEStackList;
 
@@ -32,7 +29,7 @@ public class ReshuffleTask {
     public static final long stacks_per_tick = 8;
 
     private final BaseActionSource src;
-    private final IStorageGrid sg;
+    private final GridStorageCache storageGrid;
 
     private final AEStackTypeFilter typeFilters;
     private final boolean includeSubnets;
@@ -54,34 +51,14 @@ public class ReshuffleTask {
 
     private final List<IAEStack<?>> injectQueue = new ArrayList<>();
 
-    private Iterator<Iterator<IMEInventoryHandler>> netTypesIterator = null;
-    private Iterator<IMEInventoryHandler> typeInvHandlersIterator = null;
-    private deepDig deepInspector = null;
+    private Iterator<MEStorage> storageIterator = null;
 
     private Iterator<IAEStack<?>> injectIterator = null;
 
-    private static class deepDig {
-
-        private final Iterator<IMEInventoryHandler> firstLayer;
-        private deepDig nextLayer = null;
-
-        deepDig(Iterator<IMEInventoryHandler> firstLayer) {
-            this.firstLayer = firstLayer;
-        }
-
-        public boolean hasNextLayer() {
-            if (this.nextLayer == null) return false;
-            if (this.nextLayer.nextLayer == null && !this.nextLayer.firstLayer.hasNext()) {
-                this.nextLayer = null;
-            }
-            return this.nextLayer != null;
-        }
-    }
-
-    public ReshuffleTask(AEStackTypeFilter typeFilters, IStorageGrid sg, IItemList<IAEStack<?>> cantInject,
+    public ReshuffleTask(AEStackTypeFilter typeFilters, GridStorageCache storageGrid, IItemList<IAEStack<?>> cantInject,
             BaseActionSource src, boolean includeSubnets, boolean insertOrder) {
         this.src = src;
-        this.sg = sg;
+        this.storageGrid = storageGrid;
         this.cantInject = cantInject;
         this.typeFilters = typeFilters;
         this.includeSubnets = includeSubnets;
@@ -103,89 +80,72 @@ public class ReshuffleTask {
     }
 
     private void setupIterator() {
-        final List<Iterator<IMEInventoryHandler>> temp = new ArrayList<>();
-        if (this.netTypesIterator == null) {
-            for (IAEStackType<?> type : this.typeFilters.getEnabledTypes()) {
-                if (!(this.sg.getMEMonitor(type) instanceof NetworkMonitor<?>nm)) continue;
-                if (!(nm.getHandler() instanceof NetworkInventoryHandler nih)) continue;
-                if (this.netTypesIterator == null) temp.add(nih.getHandlers().iterator());
-            }
-
-            this.netTypesIterator = temp.iterator();
-        } else {
-            this.resetIterators();
-            this.setupIterator();
-        }
+        this.storageIterator = this.collectStorages(this.storageGrid.getNetworkStorage(), new ArrayList<>()).iterator();
     }
 
     private void resetIterators() {
-        this.netTypesIterator = null;
-        this.typeInvHandlersIterator = null;
-        this.deepInspector = null;
+        this.storageIterator = null;
     }
 
-    @SuppressWarnings({ "unchecked", "rawtypes" })
     private boolean handlerProcessor(final IItemList<IAEStack<?>> target, final boolean extract) {
-        if (this.typeInvHandlersIterator == null) {
-            if (this.netTypesIterator.hasNext()) {
-                this.typeInvHandlersIterator = this.netTypesIterator.next();
-            } else return true;
+        if (this.storageIterator == null) {
+            this.setupIterator();
         }
 
-        final Iterator<IMEInventoryHandler> i;
-        deepDig currentDeep = this.deepInspector;
+        while (this.storageIterator.hasNext()) {
+            final MEStorage storage = this.storageIterator.next();
+            final appeng.api.stacks.KeyCounter available = new appeng.api.stacks.KeyCounter();
+            storage.getAvailableStacks(available);
+            for (var entry : available) {
+                if (!this.typeFilters.isEnabled(entry.getKey().toAEStack(1).getStackType())) {
+                    continue;
+                }
+                IAEStack<?> aes = entry.getKey().toAEStack(entry.getLongValue());
+                if (extract) {
+                    final long extracted = storage
+                            .extract(entry.getKey(), entry.getLongValue(), Actionable.MODULATE, this.src);
 
-        if (currentDeep != null) {
-            while (currentDeep.hasNextLayer()) currentDeep = currentDeep.nextLayer;
-            if (currentDeep.firstLayer.hasNext()) i = currentDeep.firstLayer;
-            else i = this.typeInvHandlersIterator;
-        } else {
-            i = this.typeInvHandlersIterator;
-        }
-
-        while (i.hasNext()) {
-            final IMEInventoryHandler cellHandler = i.next();
-            if (cellHandler == null || cellHandler.isAutoCraftingInventory()) continue;
-            final IAEStackType<?> currentType = cellHandler.getStackType();
-            final IMENetworkInventory<?> subnet = cellHandler.getExternalNetworkInventory();
-            if (subnet instanceof NetworkInventoryHandler nextNetwork) {
-                if (!includeSubnets) continue;
-                if (currentDeep == null) this.deepInspector = new deepDig(nextNetwork.getHandlers().iterator());
-                else currentDeep.nextLayer = new deepDig(nextNetwork.getHandlers().iterator());
-
-                return false;
-            }
-
-            cellHandler.getAvailableItems(currentType.createList(), IterationCounter.fetchNewId()).forEach(o -> {
-                if (o instanceof IAEStack<?>aes) {
-                    aes = aes.copy();
-                    if (extract) {
-                        final IAEStack<?> extracted = cellHandler.extractItems(aes, Actionable.MODULATE, this.src);
-
-                        if (extracted == null) {
-                            this.cantExtract.add(aes);
-                        } else if (extracted.getStackSize() != aes.getStackSize()) {
-                            aes.decStackSize(extracted.getStackSize());
-                            this.cantExtract.add(aes);
-                        } else {
-                            this.extractedItems += extracted.getStackSize();
-                            target.add(extracted);
-                        }
-
-                        this.extractedTypes = this.extracted.size();
+                    if (extracted <= 0) {
+                        this.cantExtract.add(aes);
+                    } else if (extracted != entry.getLongValue()) {
+                        IAEStack<?> remainder = entry.getKey().toAEStack(entry.getLongValue() - extracted);
+                        this.cantExtract.add(remainder);
+                        target.add(entry.getKey().toAEStack(extracted));
                     } else {
-                        this.stackLookup.add(aes);
                         target.add(aes);
                     }
-                }
-            });
 
+                    if (extracted > 0) {
+                        this.extractedItems += extracted;
+                    }
+                    this.extractedTypes = this.extracted.size();
+                } else {
+                    this.stackLookup.add(aes);
+                    target.add(aes);
+                }
+            }
             return false;
         }
 
-        this.typeInvHandlersIterator = null;
+        return true;
+    }
 
-        return false;
+    private List<MEStorage> collectStorages(NetworkStorage networkStorage, List<MEStorage> result) {
+        for (NetworkStorage.MountedStorage mount : networkStorage.getMountedStorages()) {
+            MEStorage storage = mount.storage();
+            NetworkBridge bridge = mount.bridge();
+            if (bridge != null) {
+                NetworkStorage externalNetwork = bridge.getLinkedNetwork();
+                if (this.includeSubnets && externalNetwork != null && externalNetwork != networkStorage) {
+                    this.collectStorages(externalNetwork, result);
+                } else if (externalNetwork == null) {
+                    result.add(storage);
+                }
+            } else {
+                result.add(storage);
+            }
+        }
+        return result;
     }
 
     private void toQueueList() {
@@ -222,24 +182,21 @@ public class ReshuffleTask {
 
                 while (this.injectIterator.hasNext()) {
                     final IAEStack<?> aes = this.injectIterator.next();
-                    final IMEMonitor monitor = this.sg.getMEMonitor(aes.getStackType());
+                    final AEKey key = aes.getKey();
 
-                    if (monitor == null) {
-                        this.cantInject.add(aes);
-                        this.injectIterator.remove();
-                        continue;
+                    final long inserted = this.storageGrid.getInventory()
+                            .insert(key, aes.getStackSize(), Actionable.MODULATE, this.src);
+
+                    if (inserted < aes.getStackSize()) {
+                        final IAEStack<?> remainder = aes.copy();
+                        remainder.setStackSize(aes.getStackSize() - inserted);
+                        this.cantInject.add(remainder);
                     }
 
-                    final IAEStack<?> res = monitor.injectItems(aes, Actionable.MODULATE, this.src);
-
-                    if (res != null) {
-                        this.cantInject.add(res);
-                        this.injectedItems -= res.getStackSize();
-                        if (res.getStackSize() == aes.getStackSize()) this.injectedTypes -= 1;
+                    if (inserted > 0) {
+                        this.injectedTypes += 1;
+                        this.injectedItems += inserted;
                     }
-
-                    this.injectedTypes += 1;
-                    this.injectedItems += aes.getStackSize();
                     this.injectIterator.remove();
 
                     operations++;
@@ -291,14 +248,17 @@ public class ReshuffleTask {
     private void returnPendingItems(Iterator<IAEStack<?>> i) {
         while (i.hasNext()) {
             final IAEStack<?> aes = i.next();
-            final IMEMonitor monitor = this.sg.getMEMonitor(aes.getStackType());
+            final AEKey key = aes.getKey();
 
-            if (monitor != null) {
-                final IAEStack<?> res = monitor.injectItems(aes, Actionable.MODULATE, this.src);
-                if (res != null) this.cantInject.add(res);
-
-                i.remove();
+            final long inserted = this.storageGrid.getInventory()
+                    .insert(key, aes.getStackSize(), Actionable.MODULATE, this.src);
+            if (inserted < aes.getStackSize()) {
+                final IAEStack<?> remainder = aes.copy();
+                remainder.setStackSize(aes.getStackSize() - inserted);
+                this.cantInject.add(remainder);
             }
+
+            i.remove();
         }
     }
 

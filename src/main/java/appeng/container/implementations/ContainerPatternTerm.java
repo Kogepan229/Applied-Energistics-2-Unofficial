@@ -11,7 +11,6 @@
 package appeng.container.implementations;
 
 import static appeng.parts.reporting.PartPatternTerminal.*;
-import static appeng.util.IterationCounter.fetchNewId;
 import static appeng.util.Platform.isServer;
 
 import java.util.ArrayList;
@@ -37,14 +36,18 @@ import org.jetbrains.annotations.NotNull;
 
 import appeng.api.AEApi;
 import appeng.api.config.Actionable;
+import appeng.api.networking.IGrid;
+import appeng.api.networking.crafting.ICraftingGrid;
 import appeng.api.networking.security.MachineSource;
 import appeng.api.parts.IPatternTerminal;
-import appeng.api.storage.IMEMonitor;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.ITerminalHost;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageName;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
-import appeng.api.storage.data.IItemList;
 import appeng.container.ContainerNull;
 import appeng.container.ContainerOpenContext;
 import appeng.container.PrimaryGui;
@@ -287,13 +290,15 @@ public class ContainerPatternTerm extends ContainerMEMonitorable implements IAEA
                     this.patternSlotIN.putStack(null);
                 }
             } else if (blank == null) {
-                IMEMonitor<IAEItemStack> itemMonitor = this.getItemMonitor();
-                IAEItemStack extracted = Platform.poweredExtraction(
+                AEKey blankKey = createBlankPattern().getKey();
+
+                long extracted = Platform.poweredExtraction(
                         this.getPowerSource(),
-                        itemMonitor,
-                        createBlankPattern(),
+                        this.getPatternTerminal().getInventory(),
+                        blankKey,
+                        1,
                         this.getActionSource());
-                if (extracted == null || extracted.getStackSize() <= 0) {
+                if (extracted <= 0) {
                     return;
                 }
             } else {
@@ -424,12 +429,17 @@ public class ContainerPatternTerm extends ContainerMEMonitorable implements IAEA
                 return;
             }
 
-            final IAEItemStack extracted = Platform
-                    .poweredExtraction(this.getPowerSource(), this.getItemMonitor(), out, this.getActionSource());
+            final AEKey outKey = out.getKey();
+            final long extracted = Platform.poweredExtraction(
+                    this.getPowerSource(),
+                    this.getPatternTerminal().getInventory(),
+                    outKey,
+                    out.getStackSize(),
+                    this.getActionSource());
             final EntityPlayer p = this.getPlayerInv().player;
 
-            if (extracted != null) {
-                inv.addItems(extracted.getItemStack());
+            if (extracted > 0 && outKey instanceof AEItemKey itemKey) {
+                inv.addItems(itemKey.toStack(extracted));
                 if (p instanceof EntityPlayerMP) {
                     this.updateHeld((EntityPlayerMP) p);
                 }
@@ -452,8 +462,9 @@ public class ContainerPatternTerm extends ContainerMEMonitorable implements IAEA
                 return;
             }
 
-            final IMEMonitor<IAEItemStack> storage = this.getPatternTerminal().getItemInventory();
-            final IItemList<IAEItemStack> all = storage.getStorageList();
+            final MEStorage storage = this.getPatternTerminal().getInventory();
+            final KeyCounter all = new KeyCounter();
+            storage.getAvailableStacks(all);
 
             final ItemStack is = r.getCraftingResult(ic);
 
@@ -499,10 +510,14 @@ public class ContainerPatternTerm extends ContainerMEMonitorable implements IAEA
                 for (int x = 0; x < real.getSizeInventory(); x++) {
                     final ItemStack failed = real.getStackInSlot(x);
                     if (failed != null) {
-                        this.getItemMonitor().injectItems(
-                                AEItemStack.create(failed),
-                                Actionable.MODULATE,
-                                new MachineSource(this.getPatternTerminal()));
+                        AEItemKey failedKey = AEItemKey.of(failed);
+                        if (failedKey != null) {
+                            storage.insert(
+                                    failedKey,
+                                    failed.stackSize,
+                                    Actionable.MODULATE,
+                                    new MachineSource(this.getPatternTerminal()));
+                        }
                     }
                 }
             }
@@ -581,22 +596,25 @@ public class ContainerPatternTerm extends ContainerMEMonitorable implements IAEA
             final boolean middleClick = mode == 3; // pick block
             if (!slot.getHasStack() && player.inventory.getItemStack() == null) {
 
-                IMEMonitor<IAEItemStack> monitor = getItemMonitor();
-                if (monitor == null) return null;
+                IAEItemStack blank = createBlankPattern();
+                AEKey blankKey = blank.getKey();
 
-                IAEItemStack blank = monitor.getAvailableItem(createBlankPattern(), fetchNewId());
-                if (blank != null && blank.getStackSize() > 0 && (leftClick || rightClick)) {
+                KeyCounter available = new KeyCounter();
+                this.getPatternTerminal().getInventory().getAvailableStacks(available);
+                long blankAmount = available.get(blankKey);
+                if (blankAmount > 0 && (leftClick || rightClick)) {
                     if (this.getPowerSource() == null) return null;
 
                     if (leftClick) {
-                        this.pickupStoredItems(createBlankPattern(), epmp, monitor);
+                        this.pickupStoredItems(createBlankPattern(), epmp);
                     } else {
-                        this.splitStoredItems(createBlankPattern(), epmp, monitor);
+                        this.splitStoredItems(createBlankPattern(), epmp);
                     }
                     return null;
                 }
 
-                if (middleClick && blank != null && blank.isCraftable()) {
+                boolean craftable = this.isCraftable(blank);
+                if (middleClick && craftable) {
                     final PrimaryGui pGui = this.createPrimaryGui();
                     final ContainerOpenContext context = this.getOpenContext();
                     if (context != null) {
@@ -611,6 +629,7 @@ public class ContainerPatternTerm extends ContainerMEMonitorable implements IAEA
 
                         if (player.openContainer instanceof ContainerCraftAmount cca) {
                             cca.setPrimaryGui(pGui);
+                            blank.setCraftable(true);
                             cca.setItemToCraft(blank);
                             cca.setInitialCraftAmount(1);
 
@@ -702,6 +721,27 @@ public class ContainerPatternTerm extends ContainerMEMonitorable implements IAEA
 
     private boolean canBeSubstitute() {
         return this.beSubstitute;
+    }
+
+    private boolean isCraftable(final IAEStack<?> stack) {
+        AEKey key = stack.getKey();
+        if (this.getNetworkNode() == null) {
+            return false;
+        }
+
+        IGrid grid = this.getNetworkNode().getGrid();
+        if (grid == null) {
+            return false;
+        }
+
+        ICraftingGrid craftingGrid = grid.getCache(ICraftingGrid.class);
+        for (IAEStack<?> craftable : craftingGrid.getCraftingMultiPatterns().keySet()) {
+            AEKey craftableKey = craftable.getKey();
+            if (key.equals(craftableKey)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public void setSubstitute(final boolean substitute) {

@@ -23,10 +23,10 @@ import net.minecraft.item.crafting.IRecipe;
 import appeng.api.config.Actionable;
 import appeng.api.networking.energy.IEnergySource;
 import appeng.api.networking.security.BaseActionSource;
-import appeng.api.storage.IMEMonitor;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.IStorageMonitorable;
-import appeng.api.storage.data.IAEItemStack;
-import appeng.api.storage.data.IItemList;
+import appeng.api.storage.MEStorage;
 import appeng.container.ContainerNull;
 import appeng.helpers.IContainerCraftingPacket;
 import appeng.helpers.InventoryAction;
@@ -34,7 +34,6 @@ import appeng.items.storage.ItemViewCell;
 import appeng.util.InventoryAdaptor;
 import appeng.util.Platform;
 import appeng.util.inv.AdaptorPlayerHand;
-import appeng.util.item.AEItemStack;
 import appeng.util.prioitylist.IPartitionList;
 
 public class SlotCraftingTerm extends AppEngCraftingSlot {
@@ -79,7 +78,7 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
             return;
         }
 
-        final IMEMonitor<IAEItemStack> inv = this.storage.getItemInventory();
+        final MEStorage inv = this.storage.getInventory();
         final int howManyPerCraft = this.getStack().stackSize;
         int maxTimesToCraft = 0;
 
@@ -107,7 +106,8 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
         if (rs == null) return;
         rs.stackSize *= maxTimesToCraft;
         if (ia.simulateAdd(rs) != null) return;
-        final IItemList<IAEItemStack> all = inv.getStorageList();
+        final KeyCounter all = new KeyCounter();
+        inv.getAvailableStacks(all);
         do {
             ItemStack res = this.craftItem(who, rs, inv, all);
             if (res == null) break;
@@ -126,8 +126,8 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
         return maxTimesToCraft;
     }
 
-    private ItemStack craftItem(final EntityPlayer p, final ItemStack request, final IMEMonitor<IAEItemStack> inv,
-            final IItemList all) {
+    private ItemStack craftItem(final EntityPlayer p, final ItemStack request, final MEStorage inv,
+            final KeyCounter all) {
         // update crafting matrix...
         ItemStack is = this.getStack();
 
@@ -179,7 +179,7 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
                     is = next;
 
                     if (inv != null) {
-                        IPartitionList<IAEItemStack> filter = ItemViewCell.createFilter(this.container.getViewCells());
+                        IPartitionList filter = ItemViewCell.createFilter(this.container.getViewCells());
                         extractItems(p, inv, all, is, set, 1, ic, r, filter);
                     }
                 }
@@ -206,8 +206,8 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
         return null;
     }
 
-    private boolean extractItems(EntityPlayer p, IMEMonitor<IAEItemStack> inv, IItemList all, ItemStack is,
-            ItemStack[] set, int multiple, InventoryCrafting ic, IRecipe r, IPartitionList<IAEItemStack> filter) {
+    private boolean extractItems(EntityPlayer p, MEStorage inv, KeyCounter all, ItemStack is, ItemStack[] set,
+            int multiple, InventoryCrafting ic, IRecipe r, IPartitionList filter) {
         for (int x = 0; x < this.getPattern().getSizeInventory(); x++) {
             if (this.getPattern().getStackInSlot(x) != null) {
                 set[x] = Platform.extractItemsByRecipe(
@@ -238,7 +238,7 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
         super.onPickupFromSlot(p, is);
     }
 
-    private boolean postCraft(final EntityPlayer p, final IMEMonitor<IAEItemStack> inv, final ItemStack[] set,
+    private boolean postCraft(final EntityPlayer p, final MEStorage inv, final ItemStack[] set,
             final ItemStack result) {
         final List<ItemStack> drops = new ArrayList<>();
 
@@ -260,10 +260,12 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
                 } else if (set[x] != null) {
                     if (!Platform.isSameItem(this.craftInv.getStackInSlot(x), set[x])) {
                         // for the recipes that leave e.g. empty buckets in the grid, can't batch them
-                        final IAEItemStack fail = inv
-                                .injectItems(AEItemStack.create(set[x]), Actionable.MODULATE, this.mySrc);
-                        if (fail != null) {
-                            drops.add(fail.getItemStack());
+                        final AEItemKey key = AEItemKey.of(set[x]);
+                        if (key != null) {
+                            long inserted = inv.insert(key, set[x].stackSize, Actionable.MODULATE, this.mySrc);
+                            if (inserted < set[x].stackSize) {
+                                drops.add(key.toStack(set[x].stackSize - inserted));
+                            }
                         }
                         set[x] = null;
                         hadEmptyStacks = true;
@@ -278,15 +280,17 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
         return !hadEmptyStacks;
     }
 
-    private void cleanup(final EntityPlayer p, final IMEMonitor<IAEItemStack> inv, final ItemStack[] set) {
+    private void cleanup(final EntityPlayer p, final MEStorage inv, final ItemStack[] set) {
         if (Platform.isServer()) {
             final List<ItemStack> drops = new ArrayList<>();
             for (ItemStack itemStack : set) {
                 if (itemStack != null && itemStack.stackSize > 0) {
-                    final IAEItemStack fail = inv
-                            .injectItems(AEItemStack.create(itemStack), Actionable.MODULATE, this.mySrc);
-                    if (fail != null) {
-                        drops.add(fail.getItemStack());
+                    final AEItemKey key = AEItemKey.of(itemStack);
+                    if (key != null) {
+                        long inserted = inv.insert(key, itemStack.stackSize, Actionable.MODULATE, this.mySrc);
+                        if (inserted < itemStack.stackSize) {
+                            drops.add(key.toStack(itemStack.stackSize - inserted));
+                        }
                     }
                 }
             }

@@ -13,60 +13,42 @@
 
 package appeng.api.networking.storage;
 
-import static appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE;
-import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import appeng.api.networking.IGridCache;
-import appeng.api.networking.IGridHost;
-import appeng.api.networking.security.BaseActionSource;
-import appeng.api.storage.ICellContainer;
-import appeng.api.storage.ICellProvider;
-import appeng.api.storage.IStorageMonitorable;
-import appeng.api.storage.StorageChannel;
-import appeng.api.storage.data.IAEStack;
-import appeng.api.storage.data.IAEStackType;
+import appeng.api.networking.IGridNode;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.IStorageProvider;
+import appeng.api.storage.MEStorage;
 
 /**
  * Common base class for item / fluid storage caches.
  */
-public interface IStorageGrid extends IGridCache, IStorageMonitorable {
+@NullMarked
+public interface IStorageGrid extends IGridCache {
 
-    @Deprecated
-    void postAlterationOfStoredItems(StorageChannel chan, Iterable<? extends IAEStack<?>> input, BaseActionSource src);
+    MEStorage getInventory();
 
-    /**
-     * Used to inform the network of alterations to the storage system that fall outside of the standard Network
-     * operations, Examples, ME Chest inputs from the world, or a Storage Bus detecting modifications made to the chest
-     * by an outside force.
-     * <p>
-     * Expects the input to have either a negative or a positive stack size to correspond to the injection, or
-     * extraction operation.
-     *
-     * @param input injected items
-     */
-    default void postAlterationOfStoredItems(IAEStackType<?> type, Iterable<? extends IAEStack<?>> input,
-            BaseActionSource src) {
-        if (type == ITEM_STACK_TYPE) {
-            this.postAlterationOfStoredItems(StorageChannel.ITEMS, input, src);
-        }
-        if (type == FLUID_STACK_TYPE) {
-            this.postAlterationOfStoredItems(StorageChannel.FLUIDS, input, src);
-        }
-    }
+    KeyCounter getCachedInventory();
 
     /**
-     * Used to add a cell provider to the storage system
-     * <p>
-     * THIS IT NOT FOR USE {@link IGridHost} THAT PROVIDE {@link ICellContainer} - those are automatically handled by
-     * the storage system.
-     *
-     * @param cc to be added cell provider
+     * Invalidates the cached inventory, causing it to be rebuilt on the next access or watcher tick.
      */
-    void registerCellProvider(ICellProvider cc);
+    void invalidateCache();
 
-    /**
-     * remove a provider added with addCellContainer
-     */
-    void unregisterCellProvider(ICellProvider cc);
+    void setCraftingOutputStorage(@Nullable MEStorage storage);
+
+    void addCraftingOutputStorage(MEStorage storage);
+
+    void removeCraftingOutputStorage(MEStorage storage);
+
+    void addGlobalStorageProvider(IStorageProvider provider);
+
+    void removeGlobalStorageProvider(IStorageProvider provider);
+
+    void refreshNodeStorageProvider(IGridNode node);
+
+    void refreshGlobalStorageProvider(IStorageProvider provider);
 
 }

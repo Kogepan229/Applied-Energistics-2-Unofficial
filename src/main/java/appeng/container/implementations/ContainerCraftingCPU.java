@@ -23,9 +23,8 @@ import appeng.api.networking.IGridHost;
 import appeng.api.networking.IGridNode;
 import appeng.api.networking.crafting.CraftingItemList;
 import appeng.api.networking.crafting.ICraftingCPU;
-import appeng.api.networking.security.BaseActionSource;
-import appeng.api.networking.storage.IBaseMonitor;
-import appeng.api.storage.IMEMonitorHandlerReceiver;
+import appeng.api.networking.crafting.ICraftingCPUListener;
+import appeng.api.stacks.AEKey;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IItemList;
 import appeng.container.AEBaseContainer;
@@ -39,8 +38,7 @@ import appeng.me.cluster.implementations.CraftingCPUCluster;
 import appeng.tile.crafting.TileCraftingTile;
 import appeng.util.Platform;
 
-public class ContainerCraftingCPU extends AEBaseContainer
-        implements IMEMonitorHandlerReceiver<IAEStack<?>>, ICustomNameObject {
+public class ContainerCraftingCPU extends AEBaseContainer implements ICraftingCPUListener, ICustomNameObject {
 
     private final IItemList<IAEStack<?>> changedStacks = AEApi.instance().storage().createAEStackList();
     private final IGrid network;
@@ -107,12 +105,12 @@ public class ContainerCraftingCPU extends AEBaseContainer
         this.pendingVisualClear = true;
         this.pendingFollowSync = true;
 
-        if (cpu instanceof CraftingCPUCluster cluster) {
+        if (cpu instanceof CraftingCPUCluster cluster && !cluster.isDestroyed()) {
             this.cpu = cluster;
             this.cpuName = cpu.getName();
             this.changedStacks.resetStatus();
             this.cpu.getModernListOfItem(this.changedStacks, CraftingItemList.ALL);
-            this.cpu.addListener(this, null);
+            this.cpu.addListener(this);
             this.elapsed = 0;
             this.allow = this.cpu.getCraftingAllowMode();
             return;
@@ -254,22 +252,31 @@ public class ContainerCraftingCPU extends AEBaseContainer
     }
 
     @Override
-    public boolean isValid(final Object verificationToken) {
-        return true;
+    public void onStackChange(final AEKey what) {
+        this.changedStacks.add(what.toAEStack(1));
     }
 
     @Override
-    public void postChange(final IBaseMonitor<IAEStack<?>> monitor, final Iterable<IAEStack<?>> change,
-            final BaseActionSource actionSource) {
-        for (IAEStack<?> stack : change) {
-            stack = stack.copy();
-            stack.setStackSize(1);
-            this.changedStacks.add(stack);
+    public void onFollowStatusChange(final List<String> playersFollowingCurrentCraft) {
+        this.sendUpdateFollowPacket(playersFollowingCurrentCraft);
+    }
+
+    @Override
+    public void onCraftingCPUDestroyed() {
+        if (this.cpu == null) {
+            return;
         }
-    }
 
-    @Override
-    public void onListUpdate() {}
+        this.cpu = null;
+        this.cpuName = "";
+        this.elapsed = -1;
+        this.allow = CraftingAllow.ALLOW_ALL;
+        this.cachedSuspend = false;
+        this.pendingVisualClear = true;
+        this.pendingFollowSync = true;
+        this.changedStacks.resetStatus();
+        this.sendVisualClearPacket();
+    }
 
     @Override
     public String getCustomName() {

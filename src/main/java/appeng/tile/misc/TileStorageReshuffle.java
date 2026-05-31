@@ -1,9 +1,6 @@
 package appeng.tile.misc;
 
-import java.util.IdentityHashMap;
 import java.util.Iterator;
-import java.util.Map;
-import java.util.Map.Entry;
 
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraftforge.common.util.Constants.NBT;
@@ -22,10 +19,8 @@ import appeng.api.networking.events.MENetworkChannelsChanged;
 import appeng.api.networking.events.MENetworkEventSubscribe;
 import appeng.api.networking.events.MENetworkPowerStatusChange;
 import appeng.api.networking.security.ReshuffleActionSource;
-import appeng.api.networking.storage.IStorageGrid;
-import appeng.api.storage.IMEMonitor;
+import appeng.api.stacks.AEKey;
 import appeng.api.storage.data.IAEStack;
-import appeng.api.storage.data.IAEStackType;
 import appeng.api.storage.data.IItemList;
 import appeng.api.util.IConfigManager;
 import appeng.api.util.IConfigurableObject;
@@ -33,7 +28,7 @@ import appeng.helpers.ReshuffleReport;
 import appeng.helpers.ReshuffleTask;
 import appeng.helpers.ScanTask;
 import appeng.me.GridAccessException;
-import appeng.me.cache.NetworkMonitor;
+import appeng.me.cache.GridStorageCache;
 import appeng.tile.TileEvent;
 import appeng.tile.events.TileEventType;
 import appeng.tile.grid.AENetworkTile;
@@ -48,7 +43,7 @@ public class TileStorageReshuffle extends AENetworkTile
         implements IConfigurableObject, IConfigManagerHost, ITypeFilterProvider {
 
     private ReshuffleTask activeTask = null;
-    private Map<IAEStackType<?>, IMEMonitor<?>> lockedMonitors = null;
+    private AEStackTypeFilter lockedTypeFilters = null;
 
     private final AEStackTypeFilter typeFilters = new AEStackTypeFilter();
     private final ConfigManager cm = new ConfigManager(this);
@@ -182,25 +177,16 @@ public class TileStorageReshuffle extends AENetworkTile
         if (this.activeTask != null) return;
 
         try {
-            final IStorageGrid storageGrid = this.getProxy().getStorage();
-            if (storageGrid == null) return;
-            final Map<IAEStackType<?>, IMEMonitor<?>> monitors = new IdentityHashMap<>();
-            for (final Entry<IAEStackType<?>, Boolean> entry : this.getTypeFilters().getImmutableFilters().entrySet()) {
-                if (!entry.getValue()) continue;
-                IMEMonitor<?> monitor = storageGrid.getMEMonitor(entry.getKey());
-                if (monitor != null) {
-                    monitors.put(entry.getKey(), monitor);
-                    if (monitor instanceof NetworkMonitor<?>nm) nm.setLocked(true);
-                }
-            }
+            if (!(this.getProxy().getStorage() instanceof GridStorageCache storageGrid)) return;
 
             final boolean includeSubnets = this.cm.getSetting(Settings.INCLUDE_SUBNETS) == YesNo.YES;
             final boolean insertOrder = this.cm.getSetting(Settings.INSERT_ORDER) == YesNo.YES;
-            this.lockedMonitors = monitors;
+            this.lockedTypeFilters = new AEStackTypeFilter(this.typeFilters);
+            storageGrid.setReshuffleLocked(this.lockedTypeFilters, true);
 
             this.activeTask = new ReshuffleTask(
                     new AEStackTypeFilter(this.typeFilters),
-                    this.getProxy().getStorage(),
+                    storageGrid,
                     this.cantInject,
                     new ReshuffleActionSource(this),
                     includeSubnets,
@@ -245,15 +231,17 @@ public class TileStorageReshuffle extends AENetworkTile
             final Iterator<IAEStack<?>> i = this.cantInject.iterator();
             while (i.hasNext()) {
                 final IAEStack<?> aes = i.next();
-                final IMEMonitor monitor = this.getProxy().getStorage().getMEMonitor(aes.getStackType());
+                final AEKey key = aes.getKey();
 
-                if (monitor != null) {
-                    final IAEStack<?> res = monitor
-                            .injectItems(aes, Actionable.MODULATE, new ReshuffleActionSource(this));
-                    if (res != null) this.cantInject.add(res);
-
-                    i.remove();
+                final long inserted = this.getProxy().getStorage().getInventory()
+                        .insert(key, aes.getStackSize(), Actionable.MODULATE, new ReshuffleActionSource(this));
+                if (inserted < aes.getStackSize()) {
+                    final IAEStack<?> remainder = aes.copy();
+                    remainder.setStackSize(aes.getStackSize() - inserted);
+                    this.cantInject.add(remainder);
                 }
+
+                i.remove();
             }
         } catch (Exception ignored) {}
     }
@@ -263,15 +251,14 @@ public class TileStorageReshuffle extends AENetworkTile
     }
 
     private void unlockStorage() {
-        if (this.lockedMonitors != null) {
-            unlockMonitors(this.lockedMonitors);
-            this.lockedMonitors = null;
-        }
-    }
-
-    private void unlockMonitors(Map<IAEStackType<?>, IMEMonitor<?>> monitors) {
-        for (IMEMonitor<?> monitor : monitors.values()) {
-            if (monitor instanceof NetworkMonitor<?>nm) nm.setLocked(false);
+        if (this.lockedTypeFilters != null) {
+            try {
+                if (this.getProxy().getStorage() instanceof GridStorageCache storageGrid) {
+                    storageGrid.setReshuffleLocked(this.lockedTypeFilters, false);
+                }
+            } catch (GridAccessException ignored) {} finally {
+                this.lockedTypeFilters = null;
+            }
         }
     }
 

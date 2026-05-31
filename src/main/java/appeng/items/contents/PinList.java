@@ -2,7 +2,7 @@ package appeng.items.contents;
 
 import javax.annotation.Nullable;
 
-import appeng.api.storage.data.IAEStack;
+import appeng.api.stacks.AEKey;
 
 public class PinList {
 
@@ -12,10 +12,10 @@ public class PinList {
     public static final int PLAYER_SLOTS = 16 * 9;
     public static final int TOTAL_SLOTS = CRAFTING_SLOTS + PLAYER_SLOTS;
 
-    IAEStack<?>[] pins;
+    AEKey[] pins;
 
     public PinList() {
-        this.pins = new IAEStack[TOTAL_SLOTS];
+        this.pins = new AEKey[TOTAL_SLOTS];
     }
 
     public int size() {
@@ -23,11 +23,11 @@ public class PinList {
     }
 
     @Nullable
-    public IAEStack<?> getPin(int index) {
+    public AEKey getPin(int index) {
         return pins[index];
     }
 
-    public void setPin(int index, @Nullable IAEStack<?> pin) {
+    public void setPin(int index, @Nullable AEKey pin) {
         this.pins[index] = pin;
     }
 }

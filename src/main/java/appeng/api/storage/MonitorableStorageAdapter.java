@@ -1,0 +1,71 @@
+package appeng.api.storage;
+
+import java.util.Objects;
+import java.util.function.Function;
+
+import net.minecraft.util.IChatComponent;
+
+import org.jspecify.annotations.NullMarked;
+
+import appeng.api.config.Actionable;
+import appeng.api.networking.security.BaseActionSource;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.data.AEStackTypeRegistry;
+import appeng.api.storage.data.IAEStack;
+import appeng.api.storage.data.IAEStackType;
+
+@NullMarked
+public final class MonitorableStorageAdapter implements MEStorage {
+
+    private final Function<IAEStackType<?>, MEStorage> inventoryProvider;
+    private final IChatComponent description;
+
+    public MonitorableStorageAdapter(Function<IAEStackType<?>, MEStorage> inventoryProvider,
+            IChatComponent description) {
+        this.inventoryProvider = Objects.requireNonNull(inventoryProvider, "inventoryProvider");
+        this.description = Objects.requireNonNull(description, "description");
+    }
+
+    @Override
+    public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, mode, source);
+        IAEStack<?> stack = what.toAEStack(amount);
+        MEStorage inventory = this.inventoryProvider.apply(stack.getStackType());
+        if (inventory == null) {
+            return 0;
+        }
+
+        return inventory.insert(what, amount, mode, source);
+    }
+
+    @Override
+    public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, mode, source);
+        IAEStack<?> stack = what.toAEStack(amount);
+        MEStorage inventory = this.inventoryProvider.apply(stack.getStackType());
+        if (inventory == null) {
+            return 0;
+        }
+
+        return inventory.extract(what, amount, mode, source);
+    }
+
+    @Override
+    @SuppressWarnings({ "rawtypes", "unchecked" })
+    public void getAvailableStacks(KeyCounter out) {
+        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
+            MEStorage inventory = this.inventoryProvider.apply(type);
+            if (inventory == null) {
+                continue;
+            }
+
+            inventory.getAvailableStacks(out);
+        }
+    }
+
+    @Override
+    public IChatComponent getDescription() {
+        return this.description;
+    }
+}

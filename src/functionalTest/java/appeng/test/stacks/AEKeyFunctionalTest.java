@@ -28,6 +28,14 @@ public class AEKeyFunctionalTest {
     }
 
     @Test
+    public void testToStackClampsToVanillaStackLimits() {
+        long amount = Integer.MAX_VALUE + 1L;
+
+        assertEquals(Integer.MAX_VALUE, itemKey("large-item").toStack(amount).stackSize);
+        assertEquals(Integer.MAX_VALUE, fluidKey("large-fluid").toStack(amount).amount);
+    }
+
+    @Test
     public void testToAEStackUsesRequestedAmount() {
         AEItemKey itemKey = itemKey("ae-stack-item");
         IAEStack<?> itemStack = itemKey.toAEStack(42);
@@ -43,6 +51,23 @@ public class AEKeyFunctionalTest {
     }
 
     @Test
+    public void testToAEStackPreservesLongAmounts() {
+        long amount = Integer.MAX_VALUE + 1L;
+
+        AEItemKey itemKey = itemKey("large-ae-stack-item");
+        IAEStack<?> itemStack = itemKey.toAEStack(amount);
+
+        assertEquals(itemKey, itemStack.getKey());
+        assertEquals(amount, itemStack.getStackSize());
+
+        AEFluidKey fluidKey = fluidKey("large-ae-stack-fluid");
+        IAEStack<?> fluidStack = fluidKey.toAEStack(amount);
+
+        assertEquals(fluidKey, fluidStack.getKey());
+        assertEquals(amount, fluidStack.getStackSize());
+    }
+
+    @Test
     public void testPacketRoundTrip() throws Exception {
         AEKeyTypeRegistry.finalizeRegistration();
 
@@ -52,10 +77,6 @@ public class AEKeyFunctionalTest {
         assertEquals(item, roundTripKey(item));
         assertEquals(fluid, roundTripKey(fluid));
         assertNull(roundTripKey(null));
-
-        ByteBuf unknown = Unpooled.buffer();
-        unknown.writeByte(127);
-        assertNull(AEKey.readKey(unknown));
     }
 
     private static AEItemKey itemKey(String tagValue) {

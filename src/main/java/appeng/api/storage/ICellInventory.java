@@ -22,17 +22,12 @@ import appeng.items.contents.CellConfigLegacy;
 import appeng.items.contents.CellConfigLegacyWrapper;
 import appeng.tile.inventory.IAEStackInventory;
 
-public interface ICellInventory<StackType extends IAEStack<StackType>> extends IMEInventory<StackType> {
+public interface ICellInventory<StackType extends IAEStack<StackType>> extends StorageCell {
 
     /**
      * @return the item stack of this storage cell.
      */
     ItemStack getItemStack();
-
-    /**
-     * @return idle cost for this Storage Cell
-     */
-    double getIdleDrain();
 
     /**
      * @return fuzzy setting
@@ -119,11 +114,6 @@ public interface ICellInventory<StackType extends IAEStack<StackType>> extends I
      * @return how many items can be added without consuming another byte.
      */
     int getUnusedItemCount();
-
-    /**
-     * @return the status number for this drive.
-     */
-    int getStatusForCell();
 
     String getOreFilter();
 }

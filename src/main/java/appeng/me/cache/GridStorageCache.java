@@ -10,13 +10,10 @@
 
 package appeng.me.cache;
 
-import static appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE;
-import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
-
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -24,56 +21,43 @@ import java.util.Set;
 
 import net.minecraft.item.ItemStack;
 
-import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
-import com.google.common.collect.HashMultimap;
-import com.google.common.collect.SetMultimap;
 import com.gtnewhorizon.gtnhlib.util.map.ItemStackMap;
 
 import appeng.api.networking.IGrid;
 import appeng.api.networking.IGridHost;
 import appeng.api.networking.IGridNode;
 import appeng.api.networking.IGridStorage;
-import appeng.api.networking.events.MENetworkCellArrayUpdate;
-import appeng.api.networking.events.MENetworkEventSubscribe;
-import appeng.api.networking.security.BaseActionSource;
-import appeng.api.networking.security.IActionHost;
-import appeng.api.networking.security.ISecurityGrid;
-import appeng.api.networking.security.MachineSource;
-import appeng.api.networking.storage.IStackWatcher;
+import appeng.api.networking.IStackWatcher;
 import appeng.api.networking.storage.IStackWatcherHost;
 import appeng.api.networking.storage.IStorageGrid;
-import appeng.api.storage.ICellCacheRegistry;
-import appeng.api.storage.ICellContainer;
-import appeng.api.storage.ICellProvider;
-import appeng.api.storage.IMEInventoryHandler;
-import appeng.api.storage.IMEMonitor;
-import appeng.api.storage.StorageChannel;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.CellState;
+import appeng.api.storage.IStorageProvider;
+import appeng.api.storage.IStorageScanProvider;
+import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageMonitor;
+import appeng.api.storage.StorageMountOptions;
+import appeng.api.storage.StorageMounts;
+import appeng.api.storage.StorageScanTargets;
 import appeng.api.storage.data.AEStackTypeRegistry;
-import appeng.api.storage.data.IAEFluidStack;
-import appeng.api.storage.data.IAEItemStack;
-import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
-import appeng.api.storage.data.IItemList;
 import appeng.core.AEConfig;
-import appeng.me.helpers.GenericInterestManager;
-import appeng.me.storage.ItemWatcher;
-import appeng.me.storage.MEInventoryHandler;
-import appeng.me.storage.NetworkInventoryHandler;
+import appeng.me.storage.NetworkStorage;
 import appeng.tile.storage.TileChest;
 import appeng.tile.storage.TileDrive;
-import appeng.util.IterationCounter;
+import appeng.util.AEStackTypeFilter;
 
+@NullMarked
 public class GridStorageCache implements IStorageGrid {
 
     private final IGrid myGrid;
-    private final HashSet<ICellProvider> activeCellProviders = new HashSet<>();
-    private final HashSet<ICellProvider> inactiveCellProviders = new HashSet<>();
-    private final SetMultimap<IAEStack, ItemWatcher> interests = HashMultimap.create();
-    private final GenericInterestManager<ItemWatcher> interestManager = new GenericInterestManager<>(this.interests);
-    private final Map<IAEStackType<?>, NetworkMonitor<?>> monitors = new IdentityHashMap<>();
-    private final Map<IAEStackType<?>, NetworkInventoryHandler<?>> inventoryHandlers = new IdentityHashMap<>();
+    private final Map<IGridNode, ProviderState> nodeStorageProviders = new IdentityHashMap<>();
+    private final List<ProviderState> globalStorageProviders = new LinkedList<>();
+    private final NetworkStorage storage;
+    private final StorageMonitor storageMonitor;
     private final HashMap<IGridNode, IStackWatcher> watchers = new HashMap<>();
     private double itemBytesTotal;
     private double itemBytesUsed;
@@ -109,26 +93,19 @@ public class GridStorageCache implements IStorageGrid {
     private final ItemStackMap<Integer> fluidCells = new ItemStackMap<>();
     private final ItemStackMap<Integer> essentiaCells = new ItemStackMap<>();
 
-    private static final int CELL_GREEN = 1;
-    private static final int CELL_BLUE = 2;
-    private static final int CELL_ORANGE = 3;
-    private static final int CELL_RED = 4;
-
     public GridStorageCache(final IGrid g) {
         this.myGrid = g;
+        this.storage = new NetworkStorage(g);
         this.networkBytesUpdateFrequency = (int) (AEConfig.instance.networkBytesUpdateFrequency * 20);
         this.ticksCount = this.networkBytesUpdateFrequency;
 
-        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-            this.monitors.put(type, new NetworkMonitor<>(this, type));
-        }
+        this.storageMonitor = new StorageMonitor(this.storage);
+
     }
 
     @Override
     public void onUpdateTick() {
-        for (NetworkMonitor<?> monitor : this.monitors.values()) {
-            monitor.onTick();
-        }
+        this.storageMonitor.onTick();
 
         // update every 1s by default
         if (this.ticksCount < this.networkBytesUpdateFrequency) {
@@ -141,45 +118,33 @@ public class GridStorageCache implements IStorageGrid {
 
     @Override
     public void removeNode(final IGridNode node, final IGridHost machine) {
-        if (machine instanceof ICellContainer cc) {
-            final CellChangeTracker tracker = new CellChangeTracker();
-
-            this.removeCellProvider(cc, tracker);
-            this.inactiveCellProviders.remove(cc);
-            this.getGrid().postEvent(new MENetworkCellArrayUpdate());
-
-            tracker.applyChanges();
-        }
-
         if (machine instanceof IStackWatcherHost) {
-            final IStackWatcher myWatcher = this.watchers.get(machine);
+            final IStackWatcher myWatcher = this.watchers.get(node);
 
             if (myWatcher != null) {
-                myWatcher.clear();
-                this.watchers.remove(machine);
+                this.storageMonitor.destroyWatcher(myWatcher);
+                this.watchers.remove(node);
             }
+        }
+
+        final ProviderState providerState = this.nodeStorageProviders.remove(node);
+        if (providerState != null) {
+            providerState.unmount();
         }
     }
 
     @Override
     public void addNode(final IGridNode node, final IGridHost machine) {
-        if (machine instanceof ICellContainer cc) {
-            this.inactiveCellProviders.add(cc);
-
-            this.getGrid().postEvent(new MENetworkCellArrayUpdate());
-
-            if (node.isActive()) {
-                final CellChangeTracker tracker = new CellChangeTracker();
-
-                this.addCellProvider(cc, tracker);
-                tracker.applyChanges();
-            }
-        }
-
         if (machine instanceof IStackWatcherHost swh) {
-            final ItemWatcher iw = new ItemWatcher(this, swh);
+            final IStackWatcher iw = this.storageMonitor.createWatcher(swh);
             this.watchers.put(node, iw);
             swh.updateWatcher(iw);
+        }
+
+        if (machine instanceof IStorageProvider storageProvider) {
+            ProviderState state = new ProviderState(storageProvider);
+            this.nodeStorageProviders.put(node, state);
+            state.mount();
         }
     }
 
@@ -192,229 +157,187 @@ public class GridStorageCache implements IStorageGrid {
     @Override
     public void populateGridStorage(final IGridStorage storage) {}
 
-    private CellChangeTracker addCellProvider(final ICellProvider cc, final CellChangeTracker tracker) {
-        if (this.inactiveCellProviders.contains(cc)) {
-            this.inactiveCellProviders.remove(cc);
-            this.activeCellProviders.add(cc);
-
-            BaseActionSource actionSrc = new BaseActionSource();
-            if (cc instanceof IActionHost) {
-                actionSrc = new MachineSource((IActionHost) cc);
-            }
-
-            for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-                for (final IMEInventoryHandler<?> h : cc.getCellArray(type)) {
-                    tracker.postChanges(type, 1, h, actionSrc);
-                }
-            }
-        }
-
-        return tracker;
-    }
-
-    private CellChangeTracker removeCellProvider(final ICellProvider cc, final CellChangeTracker tracker) {
-        if (this.activeCellProviders.contains(cc)) {
-            this.activeCellProviders.remove(cc);
-            this.inactiveCellProviders.add(cc);
-
-            BaseActionSource actionSrc = new BaseActionSource();
-
-            if (cc instanceof IActionHost) {
-                actionSrc = new MachineSource((IActionHost) cc);
-            }
-
-            for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-                for (final IMEInventoryHandler<?> h : cc.getCellArray(type)) {
-                    tracker.postChanges(type, -1, h, actionSrc);
-                }
-            }
-        }
-
-        return tracker;
-    }
-
-    @MENetworkEventSubscribe
-    public void cellUpdate(final MENetworkCellArrayUpdate ev) {
-        this.setMonitorsLocked(true);
-        try {
-            for (IAEStackType<?> type : inventoryHandlers.keySet()) {
-                this.inventoryHandlers.put(type, null);
-            }
-
-            final LinkedList<ICellProvider> ll = new LinkedList<>();
-            ll.addAll(this.inactiveCellProviders);
-            ll.addAll(this.activeCellProviders);
-
-            final CellChangeTracker tracker = new CellChangeTracker();
-
-            for (final ICellProvider cc : ll) {
-                boolean active = true;
-
-                if (cc instanceof IActionHost) {
-                    final IGridNode node = ((IActionHost) cc).getActionableNode();
-                    active = node != null && node.isActive();
-                }
-
-                if (active) {
-                    this.addCellProvider(cc, tracker);
-                } else {
-                    this.removeCellProvider(cc, tracker);
-                }
-            }
-
-            for (NetworkMonitor<?> monitor : this.monitors.values()) {
-                monitor.forceUpdate();
-            }
-
-            tracker.applyChanges();
-        } finally {
-            this.setMonitorsLocked(false);
-        }
-    }
-
-    private void setMonitorsLocked(final boolean locked) {
-        for (final NetworkMonitor<?> monitor : this.monitors.values()) {
-            monitor.setLocked(locked);
-        }
-    }
-
-    private void postChangesToNetwork(final IAEStackType<?> type, final int upOrDown, final IItemList availableItems,
-            final BaseActionSource src) {
-        this.monitors.get(type).postChange(upOrDown > 0, availableItems, src);
-    }
-
-    private void buildNetworkStorage(final IAEStackType<?> type) {
-        final SecurityCache security = this.getGrid().getCache(ISecurityGrid.class);
-
-        final NetworkInventoryHandler handler = new NetworkInventoryHandler<>(type, security);
-        for (final ICellProvider cc : this.activeCellProviders) {
-            for (final IMEInventoryHandler<?> h : cc.getCellArray(type)) {
-                handler.addNewStorage(h);
-            }
-        }
-        this.inventoryHandlers.put(type, handler);
-    }
-
-    IMEInventoryHandler<?> getInventoryHandler(IAEStackType<?> type) {
-        if (this.inventoryHandlers.get(type) == null) {
-            this.buildNetworkStorage(type);
-        }
-        return this.inventoryHandlers.get(type);
-    }
-
-    @Override
-    @Deprecated
-    public void postAlterationOfStoredItems(final StorageChannel chan, final Iterable<? extends IAEStack<?>> input,
-            final BaseActionSource src) {
-        if (chan == StorageChannel.ITEMS) {
-            this.monitors.get(ITEM_STACK_TYPE).postChange(true, (Iterable<IAEStack<?>>) input, src);
-        } else if (chan == StorageChannel.FLUIDS) {
-            this.monitors.get(FLUID_STACK_TYPE).postChange(true, (Iterable<IAEStack<?>>) input, src);
+    public void setReshuffleLocked(AEStackTypeFilter typeFilters, final boolean locked) {
+        for (final IAEStackType<?> type : typeFilters.getEnabledTypes()) {
+            this.storage.setReshuffleLocked(type, locked);
         }
     }
 
     @Override
-    public void postAlterationOfStoredItems(IAEStackType<?> type, Iterable<? extends IAEStack<?>> input,
-            BaseActionSource src) {
-        this.monitors.get(type).postChange(true, (Iterable<IAEStack<?>>) input, src);
+    public MEStorage getInventory() {
+        return this.storageMonitor;
+    }
+
+    public NetworkStorage getNetworkStorage() {
+        return this.storage;
     }
 
     @Override
-    public void registerCellProvider(final ICellProvider provider) {
-        this.inactiveCellProviders.add(provider);
-        this.addCellProvider(provider, new CellChangeTracker()).applyChanges();
+    public KeyCounter getCachedInventory() {
+        return this.storageMonitor.getCachedStacks();
     }
 
     @Override
-    public void unregisterCellProvider(final ICellProvider provider) {
-        this.removeCellProvider(provider, new CellChangeTracker()).applyChanges();
-        this.inactiveCellProviders.remove(provider);
+    public void invalidateCache() {
+        this.storageMonitor.invalidateCache();
     }
 
     @Override
-    public IMEMonitor<IAEItemStack> getItemInventory() {
-        return (IMEMonitor<IAEItemStack>) this.monitors.get(ITEM_STACK_TYPE);
+    public void setCraftingOutputStorage(@Nullable MEStorage storage) {
+        this.storage.setCraftingOutputInterceptor(storage);
+        this.storageMonitor.invalidateCache();
     }
 
     @Override
-    public IMEMonitor<IAEFluidStack> getFluidInventory() {
-        return (IMEMonitor<IAEFluidStack>) this.monitors.get(FLUID_STACK_TYPE);
+    public void addCraftingOutputStorage(MEStorage storage) {
+        this.storage.addCraftingOutputInterceptor(storage);
+        this.storageMonitor.invalidateCache();
     }
 
     @Override
-    public @Nullable IMEMonitor<?> getMEMonitor(@NotNull IAEStackType<?> type) {
-        return this.monitors.get(type);
+    public void removeCraftingOutputStorage(MEStorage storage) {
+        this.storage.removeCraftingOutputInterceptor(storage);
+        this.storageMonitor.invalidateCache();
     }
 
-    public GenericInterestManager<ItemWatcher> getInterestManager() {
-        return this.interestManager;
+    @Override
+    public void addGlobalStorageProvider(IStorageProvider provider) {
+        for (ProviderState state : this.globalStorageProviders) {
+            if (state.provider == provider) {
+                throw new IllegalArgumentException("Duplicate storage provider registration");
+            }
+        }
+        ProviderState state = new ProviderState(provider);
+        this.globalStorageProviders.add(state);
+        state.mount();
+    }
+
+    @Override
+    public void removeGlobalStorageProvider(IStorageProvider provider) {
+        Iterator<ProviderState> it = this.globalStorageProviders.iterator();
+        while (it.hasNext()) {
+            ProviderState state = it.next();
+            if (state.provider == provider) {
+                it.remove();
+                state.unmount();
+            }
+        }
+    }
+
+    @Override
+    public void refreshNodeStorageProvider(IGridNode node) {
+        ProviderState state = this.nodeStorageProviders.get(node);
+        if (state == null) {
+            throw new IllegalArgumentException("The given node is not part of this grid or has no storage provider.");
+        }
+        state.update();
+    }
+
+    @Override
+    public void refreshGlobalStorageProvider(IStorageProvider provider) {
+        for (ProviderState state : this.globalStorageProviders) {
+            if (state.provider == provider) {
+                state.update();
+                return;
+            }
+        }
+        throw new IllegalArgumentException("Storage provider is not registered");
     }
 
     IGrid getGrid() {
         return this.myGrid;
     }
 
-    private class CellChangeTrackerRecord {
-
-        final IAEStackType<?> type;
-        final int up_or_down;
-        final IItemList list;
-        final BaseActionSource src;
-
-        public CellChangeTrackerRecord(final IAEStackType<?> type, final int i,
-                final IMEInventoryHandler<? extends IAEStack> h, final BaseActionSource actionSrc) {
-            this.type = type;
-            this.up_or_down = i;
-            this.src = actionSrc;
-
-            this.list = h.getAvailableItems((IItemList) type.createList(), IterationCounter.fetchNewId());
+    public void collectStorageScanTargets(StorageScanTargets targets) {
+        for (ProviderState state : this.nodeStorageProviders.values()) {
+            state.collectStorageScanTargets(targets);
         }
-
-        public void applyChanges() {
-            GridStorageCache.this.postChangesToNetwork(this.type, this.up_or_down, this.list, this.src);
+        for (ProviderState state : this.globalStorageProviders) {
+            state.collectStorageScanTargets(targets);
         }
     }
 
-    private class CellChangeTracker {
+    private class ProviderState implements StorageMounts {
 
-        final List<CellChangeTrackerRecord> data = new LinkedList<>();
+        private final IStorageProvider provider;
+        private final Set<MEStorage> mountedStorages = Collections.newSetFromMap(new IdentityHashMap<>());
+        private boolean mounted;
 
-        public void postChanges(final IAEStackType<?> type, final int i,
-                final IMEInventoryHandler<? extends IAEStack> h, final BaseActionSource actionSrc) {
-            this.data.add(new CellChangeTrackerRecord(type, i, h, actionSrc));
+        private ProviderState(IStorageProvider provider) {
+            this.provider = provider;
         }
 
-        public void applyChanges() {
-            for (final CellChangeTrackerRecord rec : this.data) {
-                rec.applyChanges();
+        private void mount() {
+            if (this.mounted) {
+                throw new IllegalStateException("Storage provider is already mounted");
+            }
+            this.mounted = true;
+            this.provider.mountInventories(this);
+            GridStorageCache.this.storageMonitor.invalidateCache();
+        }
+
+        private void update() {
+            unmount();
+            mount();
+        }
+
+        private void unmount() {
+            if (!this.mounted) {
+                return;
+            }
+            this.mounted = false;
+            for (MEStorage storage : this.mountedStorages) {
+                GridStorageCache.this.storage.unmount(storage);
+            }
+            this.mountedStorages.clear();
+            GridStorageCache.this.storageMonitor.invalidateCache();
+        }
+
+        private void collectStorageScanTargets(StorageScanTargets targets) {
+            if (this.mounted && this.provider instanceof IStorageScanProvider scanProvider) {
+                scanProvider.collectStorageScanTargets(targets);
             }
         }
+
+        @Override
+        public void mount(MEStorage storage, StorageMountOptions options) {
+            if (!this.mounted) {
+                throw new IllegalStateException("Cannot mount storage after provider was unmounted");
+            }
+            if (!this.mountedStorages.add(storage)) {
+                throw new IllegalStateException("Cannot mount the same storage twice");
+            }
+            GridStorageCache.this.storage.mount(storage, options);
+            GridStorageCache.this.storageMonitor.invalidateCache();
+        }
     }
 
-    private void updateItemCellStatus(final double bytesTotalToAdd, final double bytesUsedToAdd, final int cellStatus,
-            final double typesTotalToAdd, final double typesUsedToAdd) {
+    private void updateItemCellStatus(final double bytesTotalToAdd, final double bytesUsedToAdd,
+            final CellState cellStatus, final double typesTotalToAdd, final double typesUsedToAdd) {
         this.itemBytesTotal += bytesTotalToAdd;
         this.itemBytesUsed += bytesUsedToAdd;
         switch (cellStatus) {
-            case CELL_GREEN -> itemCellG++;
-            case CELL_BLUE -> itemCellB++;
-            case CELL_ORANGE -> itemCellO++;
-            case CELL_RED -> itemCellR++;
+            case EMPTY -> itemCellG++;
+            case NOT_EMPTY -> itemCellB++;
+            case TYPES_FULL -> itemCellO++;
+            case FULL -> itemCellR++;
+            default -> {}
         }
         this.itemTypesTotal += typesTotalToAdd;
         this.itemTypesUsed += typesUsedToAdd;
         this.itemCellCount++;
     }
 
-    private void updateFluidCellStatus(final double bytesTotalToAdd, final double bytesUsedToAdd, final int cellStatus,
-            final double typesTotalToAdd, final double typesUsedToAdd) {
+    private void updateFluidCellStatus(final double bytesTotalToAdd, final double bytesUsedToAdd,
+            final CellState cellStatus, final double typesTotalToAdd, final double typesUsedToAdd) {
         this.fluidBytesTotal += bytesTotalToAdd;
         this.fluidBytesUsed += bytesUsedToAdd;
         switch (cellStatus) {
-            case CELL_GREEN -> fluidCellG++;
-            case CELL_BLUE -> fluidCellB++;
-            case CELL_ORANGE -> fluidCellO++;
-            case CELL_RED -> fluidCellR++;
+            case EMPTY -> fluidCellG++;
+            case NOT_EMPTY -> fluidCellB++;
+            case TYPES_FULL -> fluidCellO++;
+            case FULL -> fluidCellR++;
+            default -> {}
         }
         this.fluidTypesTotal += typesTotalToAdd;
         this.fluidTypesUsed += typesUsedToAdd;
@@ -422,84 +345,75 @@ public class GridStorageCache implements IStorageGrid {
     }
 
     private void updateEssentiaCellStatus(final double bytesTotalToAdd, final double bytesUsedToAdd,
-            final int cellStatus, final double typesTotalToAdd, final double typesUsedToAdd) {
+            final CellState cellStatus, final double typesTotalToAdd, final double typesUsedToAdd) {
         this.essentiaBytesTotal += bytesTotalToAdd;
         this.essentiaBytesUsed += bytesUsedToAdd;
         switch (cellStatus) {
-            case CELL_GREEN -> essentiaCellG++;
-            case CELL_BLUE -> essentiaCellB++;
-            case CELL_ORANGE -> essentiaCellO++;
-            case CELL_RED -> essentiaCellR++;
+            case EMPTY -> essentiaCellG++;
+            case NOT_EMPTY -> essentiaCellB++;
+            case TYPES_FULL -> essentiaCellO++;
+            case FULL -> essentiaCellR++;
+            default -> {}
         }
         this.essentiaTypesTotal += typesTotalToAdd;
         this.essentiaTypesUsed += typesUsedToAdd;
         this.essentiaCellCount++;
     }
 
-    private void updateCellsStatusFromRegistry(final ICellCacheRegistry iccr, final ItemStack newCellStack) {
-        switch (iccr.getCellType()) {
-            case ITEM -> {
-                this.updateItemCellStatus(
-                        iccr.getTotalBytes(),
-                        iccr.getUsedBytes(),
-                        iccr.getCellStatus(),
-                        iccr.getTotalTypes(),
-                        iccr.getUsedTypes());
-                this.putItemStackIntoMap(itemCells, newCellStack, iccr.getCellStatus());
-            }
-            case FLUID -> {
-                this.updateFluidCellStatus(
-                        iccr.getTotalBytes(),
-                        iccr.getUsedBytes(),
-                        iccr.getCellStatus(),
-                        iccr.getTotalTypes(),
-                        iccr.getUsedTypes());
-                this.putItemStackIntoMap(fluidCells, newCellStack, iccr.getCellStatus());
-            }
-            case ESSENTIA -> {
-                this.updateEssentiaCellStatus(
-                        iccr.getTotalBytes(),
-                        iccr.getUsedBytes(),
-                        iccr.getCellStatus(),
-                        iccr.getTotalTypes(),
-                        iccr.getUsedTypes());
-                this.putItemStackIntoMap(essentiaCells, newCellStack, iccr.getCellStatus());
-            }
+    private void updateCellsStatusFromInventory(final appeng.api.storage.ICellInventory<?> cell,
+            final ItemStack newCellStack) {
+        if (cell.getStackType() == appeng.util.item.AEItemStackType.ITEM_STACK_TYPE) {
+            this.updateItemCellStatus(
+                    cell.getTotalBytes(),
+                    cell.getUsedBytes(),
+                    cell.getStatus(),
+                    cell.getTotalItemTypes(),
+                    cell.getStoredItemTypes());
+            this.putItemStackIntoMap(itemCells, newCellStack);
+        } else if (cell.getStackType() == appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE) {
+            this.updateFluidCellStatus(
+                    cell.getTotalBytes(),
+                    cell.getUsedBytes(),
+                    cell.getStatus(),
+                    cell.getTotalItemTypes(),
+                    cell.getStoredItemTypes());
+            this.putItemStackIntoMap(fluidCells, newCellStack);
+        } else {
+            this.updateEssentiaCellStatus(
+                    cell.getTotalBytes(),
+                    cell.getUsedBytes(),
+                    cell.getStatus(),
+                    cell.getTotalItemTypes(),
+                    cell.getStoredItemTypes());
+            this.putItemStackIntoMap(essentiaCells, newCellStack);
         }
     }
 
     private void updateBytesInfo() {
         this.resetCellInfo();
         try {
-            for (ICellProvider icp : this.activeCellProviders) {
-                if (icp instanceof TileDrive td) {
+            for (IGridNode node : this.myGrid.getMachines(TileDrive.class)) {
+                if (node.getMachine() instanceof TileDrive td) {
                     for (int index = 0; index < td.getCellCount(); index++) {
-                        MEInventoryHandler<IAEItemStack> cellInv = td.getCellInvBySlot(index);
-
-                        if (cellInv != null && cellInv.getInternal() instanceof ICellCacheRegistry iccr
-                                && iccr.canGetInv()) {
-                            ItemStack stack = td.getStackInSlot(index);
-                            this.updateCellsStatusFromRegistry(iccr, stack);
+                        if (td.getCellInventory(index) instanceof appeng.api.storage.ICellInventory<?>cell) {
+                            this.updateCellsStatusFromInventory(cell, td.getStackInSlot(index));
                         }
-
                     }
+                }
+            }
 
-                } else if (icp instanceof TileChest tc) {
-
-                    // Check if chest is empty
+            for (IGridNode node : this.myGrid.getMachines(TileChest.class)) {
+                if (node.getMachine() instanceof TileChest tc) {
                     ItemStack stack = tc.getStackInSlot(1);
                     if (stack == null) continue;
 
-                    IMEInventoryHandler<?> handler = null;
                     for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-                        handler = tc.getInternalHandler(type);
-                        if (handler != null) {
+                        try {
+                            if (tc.getStorageCell(type) instanceof appeng.api.storage.ICellInventory<?>cell) {
+                                this.updateCellsStatusFromInventory(cell, stack);
+                            }
                             break;
-                        }
-                    }
-
-                    if (handler instanceof ICellCacheRegistry iccr && iccr.canGetInv()) {
-                        this.updateCellsStatusFromRegistry(iccr, stack);
+                        } catch (Exception ignored) {}
                     }
                 }
             }
@@ -508,15 +422,11 @@ public class GridStorageCache implements IStorageGrid {
         }
     }
 
-    private void putItemStackIntoMap(final ItemStackMap<Integer> map, final ItemStack stack, final int cellStatus) {
+    private void putItemStackIntoMap(final ItemStackMap<Integer> map, final ItemStack stack) {
         ItemStack newStack = new ItemStack(stack.getItem(), 1, stack.getItemDamage());
         if (map.computeIfPresent(newStack, (currentStack, stackCount) -> stackCount + 1) == null) {
             map.put(newStack, 1);
         }
-    }
-
-    public Set<ICellProvider> getActiveCellProviders() {
-        return Collections.unmodifiableSet(this.activeCellProviders);
     }
 
     private void resetCellInfo() {

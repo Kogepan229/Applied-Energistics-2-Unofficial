@@ -1,31 +1,42 @@
 package appeng.me.storage;
 
-import static appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE;
-import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
-
-import javax.annotation.Nonnull;
-
 import net.minecraft.inventory.IInventory;
 import net.minecraft.item.ItemStack;
+import net.minecraft.util.ChatComponentText;
+import net.minecraft.util.IChatComponent;
 
 import org.jetbrains.annotations.NotNull;
+import org.jspecify.annotations.NullMarked;
 
 import appeng.api.config.Actionable;
 import appeng.api.config.FuzzyMode;
+import appeng.api.config.IncludeExclude;
+import appeng.api.config.Upgrades;
+import appeng.api.implementations.items.IUpgradeModule;
 import appeng.api.networking.security.BaseActionSource;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.CellState;
 import appeng.api.storage.ICellInventory;
-import appeng.api.storage.IMEInventoryHandler;
-import appeng.api.storage.StorageChannel;
+import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageCell;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
-import appeng.api.storage.data.IItemList;
 import appeng.items.storage.ItemVoidStorageCell;
 import appeng.tile.inventory.IAEStackInventory;
+import appeng.util.prioritylist.FuzzyKeyFilter;
+import appeng.util.prioritylist.KeyFilter;
+import appeng.util.prioritylist.OreKeyFilter;
+import appeng.util.prioritylist.PreciseKeyFilter;
 
 public class VoidCellInventory<StackType extends IAEStack<StackType>> implements ICellInventory<StackType> {
 
     private final ItemStack cellItem;
     private final ItemVoidStorageCell cellType;
+    private final IncludeExclude partitionMode;
+    private final KeyFilter partitionFilter;
+    private final boolean sticky;
+    private final boolean fuzzy;
 
     protected VoidCellInventory(ItemStack is) {
         super();
@@ -34,45 +45,77 @@ public class VoidCellInventory<StackType extends IAEStack<StackType>> implements
         if (this.cellItem.getItem() instanceof ItemVoidStorageCell type) {
             this.cellType = type;
         } else this.cellType = null;
-    }
 
-    public static IMEInventoryHandler<?> getCell(final ItemStack o, final IAEStackType<?> type) {
-        if (type == ITEM_STACK_TYPE) return new ItemCellInventoryHandler(new VoidCellInventory<>(o));
-        if (type == FLUID_STACK_TYPE) return new FluidCellInventoryHandler(new VoidCellInventory<>(o));
-        return null;
-    }
-
-    @Override
-    public StackType injectItems(StackType input, Actionable type, BaseActionSource src) {
-        return null;
-    }
-
-    @Override
-    public StackType extractItems(StackType request, Actionable mode, BaseActionSource src) {
-        return null;
-    }
-
-    @Override
-    public IItemList<StackType> getAvailableItems(IItemList<StackType> out, int iteration) {
-        return out;
-    }
-
-    @Override
-    public StackType getAvailableItem(@Nonnull StackType request, int iteration) {
-        return null;
-    }
-
-    @Override
-    public StorageChannel getChannel() {
-        IAEStackType<?> type = this.getStackType();
-        if (type == ITEM_STACK_TYPE) {
-            return StorageChannel.ITEMS;
+        IncludeExclude mode = IncludeExclude.WHITELIST;
+        boolean hasFuzzy = false;
+        boolean hasOreFilter = false;
+        boolean hasSticky = false;
+        IInventory upgrades = this.getUpgradesInventory();
+        for (int i = 0; i < upgrades.getSizeInventory(); i++) {
+            ItemStack upgrade = upgrades.getStackInSlot(i);
+            if (upgrade != null && upgrade.getItem() instanceof IUpgradeModule module) {
+                Upgrades type = module.getType(upgrade);
+                if (type == Upgrades.INVERTER) {
+                    mode = IncludeExclude.BLACKLIST;
+                } else if (type == Upgrades.FUZZY) {
+                    hasFuzzy = true;
+                } else if (type == Upgrades.ORE_FILTER) {
+                    hasOreFilter = true;
+                } else if (type == Upgrades.STICKY) {
+                    hasSticky = true;
+                }
+            }
         }
-        if (type == FLUID_STACK_TYPE) {
-            return StorageChannel.FLUIDS;
+        this.partitionMode = mode;
+        this.fuzzy = hasFuzzy;
+        this.sticky = hasSticky;
+        this.partitionFilter = this.createPartitionFilter(hasFuzzy, hasOreFilter);
+    }
+
+    public static StorageCell getCell(final ItemStack o, final IAEStackType<?> type) {
+        if (o != null && o.getItem() instanceof ItemVoidStorageCell cell && cell.getStackType() == type) {
+            return new VoidCellInventory<>(o);
         }
         return null;
     }
+
+    @Override
+    @NullMarked
+    public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, mode, source);
+        if (!this.getStackType().getId().equals(what.getType().getId())) {
+            return 0;
+        }
+        if (!this.passesPartitionFilter(what)) {
+            return 0;
+        }
+        return amount;
+    }
+
+    @Override
+    @NullMarked
+    public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, mode, source);
+        return 0;
+    }
+
+    @Override
+    @NullMarked
+    public void getAvailableStacks(KeyCounter out) {}
+
+    @Override
+    @NullMarked
+    public IChatComponent getDescription() {
+        return new ChatComponentText(this.cellItem.getDisplayName());
+    }
+
+    @Override
+    public CellState getStatus() {
+        return CellState.EMPTY;
+    }
+
+    @Override
+    public void persist() {}
 
     @Override
     @NotNull
@@ -172,12 +215,50 @@ public class VoidCellInventory<StackType extends IAEStack<StackType>> implements
     }
 
     @Override
-    public int getStatusForCell() {
-        return 1;
+    public String getOreFilter() {
+        return this.cellType.getOreFilter(this.cellItem);
     }
 
     @Override
-    public String getOreFilter() {
-        return this.cellType.getOreFilter(this.cellItem);
+    public boolean isSticky() {
+        return this.sticky;
+    }
+
+    public boolean isPreformatted() {
+        return !this.partitionFilter.isEmpty();
+    }
+
+    public boolean isFuzzy() {
+        return this.fuzzy;
+    }
+
+    public IncludeExclude getIncludeExcludeMode() {
+        return this.partitionMode;
+    }
+
+    private boolean passesPartitionFilter(AEKey what) {
+        if (this.partitionFilter.isEmpty()) {
+            return true;
+        }
+        boolean listed = this.partitionFilter.matches(what);
+        return this.partitionMode == IncludeExclude.WHITELIST ? listed : !listed;
+    }
+
+    private KeyFilter createPartitionFilter(boolean hasFuzzy, boolean hasOreFilter) {
+        String oreFilter = this.getOreFilter();
+        if (hasOreFilter && !oreFilter.isEmpty()) {
+            return new OreKeyFilter(oreFilter);
+        }
+
+        java.util.List<AEKey> keys = new java.util.ArrayList<>();
+        IAEStackInventory config = this.getConfigAEInventory();
+        for (int i = 0; i < config.getSizeInventory(); i++) {
+            IAEStack<?> stack = config.getAEStackInSlot(i);
+            if (stack != null) {
+                keys.add(stack.getKey());
+            }
+        }
+
+        return hasFuzzy ? new FuzzyKeyFilter(keys, this.getFuzzyMode()) : new PreciseKeyFilter(keys);
     }
 }

@@ -20,22 +20,24 @@ import com.gtnewhorizon.gtnhlib.util.ItemUtil;
 import appeng.api.config.Actionable;
 import appeng.api.networking.energy.IEnergyGrid;
 import appeng.api.networking.storage.IStorageGrid;
-import appeng.api.storage.IMEMonitor;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.helpers.DualityInterface;
 import appeng.me.GridAccessException;
 import appeng.parts.misc.PartInterface;
 import appeng.tile.misc.TileInterface;
-import appeng.util.IterationCounter;
 import appeng.util.Platform;
-import appeng.util.item.AEItemStack;
 import appeng.util.item.ImmutableAEItemStackWrapper;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 public class MEItemIO implements ItemIO {
 
     private final DualityInterface duality;
     private final IEnergyGrid energyGrid;
-    private final IMEMonitor<IAEItemStack> storage;
+    private final MEStorage storage;
 
     private int[] allowedSourceSlots, allowedSinkSlots;
 
@@ -43,14 +45,14 @@ public class MEItemIO implements ItemIO {
 
     public MEItemIO(TileInterface iface) throws GridAccessException {
         this.energyGrid = iface.getProxy().getGrid().getCache(IEnergyGrid.class);
-        this.storage = iface.getProxy().getGrid().<IStorageGrid>getCache(IStorageGrid.class).getItemInventory();
+        this.storage = iface.getProxy().getGrid().<IStorageGrid>getCache(IStorageGrid.class).getInventory();
 
         this.duality = iface.getInterfaceDuality();
     }
 
     public MEItemIO(PartInterface iface) throws GridAccessException {
         this.energyGrid = iface.getProxy().getGrid().getCache(IEnergyGrid.class);
-        this.storage = iface.getProxy().getGrid().<IStorageGrid>getCache(IStorageGrid.class).getItemInventory();
+        this.storage = iface.getProxy().getGrid().<IStorageGrid>getCache(IStorageGrid.class).getInventory();
 
         this.duality = iface.getInterfaceDuality();
     }
@@ -100,10 +102,11 @@ public class MEItemIO implements ItemIO {
 
         if (!duality.getProxy().isActive()) return stack.getStackSize();
 
-        IAEItemStack rejected = storage
-                .injectItems(AEItemStack.create(stack.toStack()), Actionable.MODULATE, duality.getActionSource());
+        AEItemKey key = AEItemKey.of(stack.toStack());
+        if (key == null) return stack.getStackSize();
 
-        return rejected == null ? 0 : Platform.longToInt(rejected.getStackSize());
+        long inserted = storage.insert(key, stack.getStackSize(), Actionable.MODULATE, duality.getActionSource());
+        return Platform.longToInt(stack.getStackSize() - inserted);
     }
 
     @Override
@@ -113,8 +116,12 @@ public class MEItemIO implements ItemIO {
         if (filter == null) {
             long sum = 0;
 
-            for (var s : storage.getStorageList()) {
-                sum += s.getStackSize();
+            KeyCounter available = new KeyCounter();
+            storage.getAvailableStacks(available);
+            for (Object2LongMap.Entry<AEKey> entry : available) {
+                if (entry.getKey() instanceof AEItemKey) {
+                    sum += entry.getLongValue();
+                }
             }
 
             return sum == 0 ? ZERO : OptionalInt.of(Platform.longToInt(sum));
@@ -127,18 +134,28 @@ public class MEItemIO implements ItemIO {
         ImmutableAEItemStackWrapper wrapper = new ImmutableAEItemStackWrapper();
 
         if (stacks != null) {
+            KeyCounter availableStacks = new KeyCounter();
+            storage.getAvailableStacks(availableStacks);
             for (ItemStack stack : stacks) {
-                IAEItemStack available = storage
-                        .getAvailableItem(AEItemStack.create(stack), IterationCounter.fetchNewId());
+                AEItemKey key = AEItemKey.of(stack);
+                if (key == null) continue;
 
-                if (filter.test(wrapper.set(available))) {
+                long amount = availableStacks.get(key);
+                IAEItemStack available = amount <= 0 ? null : key.toAEStack(amount);
+
+                if (available != null && filter.test(wrapper.set(available))) {
                     sum += available.getStackSize();
                 }
             }
         } else {
-            for (IAEItemStack stack : storage.getStorageList()) {
-                if (filter.test(wrapper.set(stack))) {
-                    sum += stack.getStackSize();
+            KeyCounter available = new KeyCounter();
+            storage.getAvailableStacks(available);
+            for (Object2LongMap.Entry<AEKey> entry : available) {
+                if (entry.getKey() instanceof AEItemKey itemKey) {
+                    IAEItemStack stack = itemKey.toAEStack(entry.getLongValue());
+                    if (filter.test(wrapper.set(stack))) {
+                        sum += stack.getStackSize();
+                    }
                 }
             }
         }
@@ -166,7 +183,15 @@ public class MEItemIO implements ItemIO {
             if (config == null) return stored;
 
             final IAEItemStack blindCheck = config.copy().setStackSize(Integer.MAX_VALUE);
-            IAEItemStack inMESystem = storage.extractItems(blindCheck, Actionable.SIMULATE, duality.getActionSource());
+            AEKey key = blindCheck.getKey();
+            IAEItemStack inMESystem = null;
+            if (key != null) {
+                long extracted = storage
+                        .extract(key, blindCheck.getStackSize(), Actionable.SIMULATE, duality.getActionSource());
+                if (extracted > 0 && key instanceof AEItemKey itemKey) {
+                    inMESystem = itemKey.toAEStack(extracted);
+                }
+            }
 
             ItemStack output = null;
             long totalAmount = 0;
@@ -209,15 +234,13 @@ public class MEItemIO implements ItemIO {
             ItemStack result = config.getItemStack();
             result.stackSize = 0;
 
-            IAEItemStack extracted = Platform.poweredExtraction(
-                    energyGrid,
-                    storage,
-                    config.empty().setStackSize(amount),
-                    duality.getActionSource());
+            AEKey key = config.getKey();
+            long extracted = key == null ? 0
+                    : Platform.poweredExtraction(energyGrid, storage, key, amount, duality.getActionSource());
 
-            if (extracted != null) {
-                result.stackSize += Platform.longToInt(extracted.getStackSize());
-                amount -= Platform.longToInt(extracted.getStackSize());
+            if (extracted > 0) {
+                result.stackSize += Platform.longToInt(extracted);
+                amount -= Platform.longToInt(extracted);
             }
 
             // Only extract from the slot if there wasn't enough in the network because interface ticks are
@@ -234,10 +257,11 @@ public class MEItemIO implements ItemIO {
 
         @Override
         public int insert(ImmutableItemStack stack, boolean force) {
-            IAEItemStack rejected = storage
-                    .injectItems(AEItemStack.create(stack.toStack()), Actionable.MODULATE, duality.getActionSource());
+            AEItemKey key = AEItemKey.of(stack.toStack());
+            if (key == null) return stack.getStackSize();
 
-            return rejected == null ? 0 : Platform.longToInt(rejected.getStackSize());
+            long inserted = storage.insert(key, stack.getStackSize(), Actionable.MODULATE, duality.getActionSource());
+            return Platform.longToInt(stack.getStackSize() - inserted);
         }
     }
 }

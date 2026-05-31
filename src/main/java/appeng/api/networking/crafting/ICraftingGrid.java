@@ -13,9 +13,12 @@
 
 package appeng.api.networking.crafting;
 
+import java.util.Set;
 import java.util.concurrent.Future;
 
 import net.minecraft.world.World;
+
+import org.jetbrains.annotations.NotNull;
 
 import com.google.common.collect.ImmutableCollection;
 import com.google.common.collect.ImmutableList;
@@ -25,6 +28,8 @@ import com.google.common.collect.ImmutableSet;
 import appeng.api.networking.IGrid;
 import appeng.api.networking.IGridCache;
 import appeng.api.networking.security.BaseActionSource;
+import appeng.api.stacks.AEKey;
+import appeng.api.storage.AEKeyFilter;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 
@@ -48,6 +53,12 @@ public interface ICraftingGrid extends IGridCache {
      * @return a collection of all the crafting patterns in the system
      */
     ImmutableMap<IAEStack<?>, ImmutableList<ICraftingPatternDetails>> getCraftingMultiPatterns();
+
+    /**
+     * @return all keys matching the filter that should be shown as craftable in terminals, including emitable keys.
+     */
+    @NotNull
+    Set<AEKey> getCraftables(@NotNull AEKeyFilter filter);
 
     @Deprecated
     ImmutableMap<IAEItemStack, ImmutableList<ICraftingPatternDetails>> getCraftingPatterns();

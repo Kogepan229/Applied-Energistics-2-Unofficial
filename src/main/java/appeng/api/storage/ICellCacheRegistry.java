@@ -1,8 +1,7 @@
 package appeng.api.storage;
 
 /**
- * For {@link appeng.me.storage.CellInventoryHandler}(or FluidCellInventoryHandler in AE2FC) to easily get bytes
- * informations
+ * For storage cell inventories to easily get bytes informations
  */
 public interface ICellCacheRegistry {
 
@@ -20,7 +19,7 @@ public interface ICellCacheRegistry {
 
     long getUsedTypes();
 
-    int getCellStatus();
+    CellState getCellStatus();
 
     default StorageChannel getStorageChannel() {
         return StorageChannel.ITEMS;

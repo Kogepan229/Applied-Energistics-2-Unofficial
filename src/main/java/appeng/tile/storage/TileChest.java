@@ -13,20 +13,15 @@ package appeng.tile.storage;
 import static appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE;
 import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.IdentityHashMap;
-import java.util.List;
 import java.util.Map;
-
-import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
 
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.inventory.IInventory;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.util.ChatComponentText;
 import net.minecraftforge.common.util.ForgeDirection;
 import net.minecraftforge.fluids.Fluid;
 import net.minecraftforge.fluids.FluidStack;
@@ -50,7 +45,6 @@ import appeng.api.networking.GridFlags;
 import appeng.api.networking.IGrid;
 import appeng.api.networking.IGridNode;
 import appeng.api.networking.energy.IEnergyGrid;
-import appeng.api.networking.events.MENetworkCellArrayUpdate;
 import appeng.api.networking.events.MENetworkChannelsChanged;
 import appeng.api.networking.events.MENetworkEventSubscribe;
 import appeng.api.networking.events.MENetworkPowerStatusChange;
@@ -61,24 +55,26 @@ import appeng.api.networking.security.IActionHost;
 import appeng.api.networking.security.ISecurityGrid;
 import appeng.api.networking.security.MachineSource;
 import appeng.api.networking.security.PlayerSource;
-import appeng.api.networking.storage.IBaseMonitor;
-import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.networking.ticking.IGridTickable;
 import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
-import appeng.api.storage.ICellCacheRegistry;
+import appeng.api.storage.CellState;
 import appeng.api.storage.ICellHandler;
-import appeng.api.storage.ICellInventoryHandler;
+import appeng.api.storage.ICellInventory;
 import appeng.api.storage.ICellWorkbenchItem;
 import appeng.api.storage.IMEInventory;
-import appeng.api.storage.IMEInventoryHandler;
-import appeng.api.storage.IMEMonitor;
-import appeng.api.storage.IMEMonitorHandlerReceiver;
 import appeng.api.storage.IStorageMonitorable;
+import appeng.api.storage.IStorageProvider;
+import appeng.api.storage.IStorageScanProvider;
 import appeng.api.storage.ITerminalHost;
 import appeng.api.storage.ITerminalTypeFilterProvider;
-import appeng.api.storage.MEMonitorHandler;
+import appeng.api.storage.MEStorage;
+import appeng.api.storage.MonitorableStorageAdapter;
+import appeng.api.storage.StorageCell;
 import appeng.api.storage.StorageChannel;
+import appeng.api.storage.StorageMountOptions;
+import appeng.api.storage.StorageMounts;
+import appeng.api.storage.StorageScanTargets;
 import appeng.api.storage.data.AEStackTypeRegistry;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
@@ -90,7 +86,7 @@ import appeng.helpers.IPrimaryGuiIconProvider;
 import appeng.helpers.IPriorityHost;
 import appeng.items.storage.ItemBasicStorageCell;
 import appeng.me.GridAccessException;
-import appeng.me.storage.MEInventoryHandler;
+import appeng.me.storage.DelegatingMEStorage;
 import appeng.tile.TileEvent;
 import appeng.tile.events.TileEventType;
 import appeng.tile.grid.AENetworkPowerTile;
@@ -104,8 +100,9 @@ import appeng.util.item.AEFluidStack;
 import io.netty.buffer.ByteBuf;
 import it.unimi.dsi.fastutil.objects.Reference2BooleanMap;
 
-public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHandler, ITerminalHost, IPriorityHost,
-        IConfigManagerHost, IColorableTile, IGridTickable, IPrimaryGuiIconProvider, ITerminalTypeFilterProvider {
+public class TileChest extends AENetworkPowerTile
+        implements IMEChest, IFluidHandler, ITerminalHost, IPriorityHost, IConfigManagerHost, IColorableTile,
+        IGridTickable, IPrimaryGuiIconProvider, ITerminalTypeFilterProvider, IStorageProvider, IStorageScanProvider {
 
     private static final ChestNoHandler NO_HANDLER = new ChestNoHandler();
     private static final int[] SIDES = { 0 };
@@ -126,8 +123,8 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
     private AEColor paintedColor = AEColor.Transparent;
     private boolean isCached = false;
     private ICellHandler cellHandler;
-    @SuppressWarnings("rawtypes")
-    private final Map<IAEStackType<?>, MEMonitorHandler> cellMap = new IdentityHashMap<>();
+    private final Map<IAEStackType<?>, StorageCell> storageCellMap = new IdentityHashMap<>();
+    private final Map<IAEStackType<?>, MEStorage> exposedStorageMap = new IdentityHashMap<>();
     private boolean displayNeedsUpdate;
     @NotNull
     private final MonitorableTypeFilter typeFilters = new MonitorableTypeFilter();
@@ -162,7 +159,7 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
         int newType = 0;
 
         for (int x = 0; x < this.getCellCount(); x++) {
-            newState |= (this.getCellStatus(x) << (3 * x));
+            newState |= (this.getCellStatus(x).ordinal() << (3 * x));
             newType |= (this.getCellType(x) << (2 * x));
         }
 
@@ -173,11 +170,7 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
         final boolean currentActive = this.getProxy().isActive();
         if (this.wasActive != currentActive) {
             this.wasActive = currentActive;
-            try {
-                this.getProxy().getGrid().postEvent(new MENetworkCellArrayUpdate());
-            } catch (final GridAccessException e) {
-                // :P
-            }
+            IStorageProvider.requestUpdate(this.getProxy().getNode());
         }
 
         if (this.state != newState || this.type != newType) {
@@ -203,54 +196,102 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
         return 1;
     }
 
-    public IMEInventoryHandler getInternalHandler(final IAEStackType<?> type) {
-        return this.cellHandler.getCellInventory(this.inv.getStackInSlot(1), this, type);
+    @Override
+    public MEStorage getCellInventory(final int slot) {
+        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
+            try {
+                return this.getStorage(type);
+            } catch (final ChestNoHandler ignored) {}
+        }
+        return null;
     }
 
-    public IMEInventoryHandler getHandler(final IAEStackType<?> type) throws ChestNoHandler {
+    public StorageCell getStorageCell(final IAEStackType<?> type) throws ChestNoHandler {
         if (!this.isCached) {
-            this.cellMap.clear();
-
-            final ItemStack is = this.inv.getStackInSlot(1);
-            if (is != null) {
-                this.isCached = true;
-                this.cellHandler = AEApi.instance().registries().cell().getHandler(is);
-                if (this.cellHandler != null) {
-                    double power = 1.0;
-
-                    for (IAEStackType<?> internalType : AEStackTypeRegistry.getAllTypes()) {
-                        final IMEInventoryHandler cell = this.cellHandler.getCellInventory(is, this, internalType);
-                        if (cell != null) {
-                            this.cellMap.put(internalType, this.wrap(cell));
-                            power += this.cellHandler.cellIdleDrain(is, cell);
-                            break;
-                        }
-                    }
-
-                    this.getProxy().setIdlePowerUsage(power);
-                }
-            }
+            this.updateCellCache();
         }
-
-        IMEInventoryHandler cell = this.cellMap.get(type);
+        StorageCell cell = this.storageCellMap.get(type);
         if (cell == null) {
             throw NO_HANDLER;
         }
         return cell;
     }
 
-    private <StackType extends IAEStack<?>> MEMonitorHandler<StackType> wrap(final IMEInventoryHandler h) {
-        if (h == null) {
-            return null;
+    public MEStorage getStorage(final IAEStackType<?> type) throws ChestNoHandler {
+        if (!this.isCached) {
+            this.updateCellCache();
         }
 
-        final MEInventoryHandler ih = new MEInventoryHandler(h, h.getStackType());
-        ih.setPriority(this.priority);
+        MEStorage storage = this.exposedStorageMap.get(type);
+        if (storage == null) {
+            throw NO_HANDLER;
+        }
+        return storage;
+    }
 
-        final MEMonitorHandler<StackType> g = new ChestMonitorHandler<StackType>(ih);
-        g.addListener(new ChestNetNotifier(h.getStackType()), g);
+    private void updateCellCache() {
+        this.storageCellMap.clear();
+        this.exposedStorageMap.clear();
 
-        return g;
+        final ItemStack is = this.inv.getStackInSlot(1);
+        if (is != null) {
+            this.cellHandler = AEApi.instance().registries().cell().getHandler(is);
+            if (this.cellHandler != null) {
+                double power = 1.0;
+
+                for (IAEStackType<?> internalType : AEStackTypeRegistry.getAllTypes()) {
+                    final StorageCell storage = this.cellHandler.getCellInventory(is, this, internalType);
+                    if (storage != null) {
+                        this.storageCellMap.put(internalType, storage);
+                        this.exposedStorageMap.put(internalType, new ChestStorage(storage));
+                        power += storage.getIdleDrain();
+                        break;
+                    }
+                }
+
+                this.getProxy().setIdlePowerUsage(power);
+            }
+        }
+        this.isCached = true;
+    }
+
+    @Override
+    public void mountInventories(StorageMounts storageMounts) {
+        if (!this.getProxy().isActive()) {
+            return;
+        }
+        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
+            try {
+                StorageCell storage = this.getStorageCell(type);
+                storageMounts.mount(
+                        this.getStorage(type),
+                        StorageMountOptions.builder().priority(this.priority).sticky(storage.isSticky()).build());
+            } catch (ChestNoHandler ignored) {}
+        }
+    }
+
+    @Override
+    public void collectStorageScanTargets(StorageScanTargets targets) {
+        if (!this.getProxy().isActive()) {
+            return;
+        }
+        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
+            try {
+                if (this.getStorageCell(type) instanceof ICellInventory<?>cell) {
+                    targets.addCell(
+                            cell.getItemStack(),
+                            cell,
+                            cell.getStackType(),
+                            1,
+                            cell.getConfigAEInventory(),
+                            this.getLocation(),
+                            cell.getStoredItemTypes(),
+                            cell.getTotalItemTypes(),
+                            cell.getUsedBytes(),
+                            cell.getTotalBytes());
+                }
+            } catch (ChestNoHandler ignored) {}
+        }
     }
 
     public BaseActionSource getActionSource() {
@@ -258,9 +299,9 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
     }
 
     @Override
-    public int getCellStatus(final int slot) {
+    public CellState getCellStatus(final int slot) {
         if (Platform.isClient()) {
-            return (this.state >> (slot * 3)) & 0b111;
+            return CellState.fromOrdinal((this.state >> (slot * 3)) & 0b111);
         }
 
         final ItemStack cell = this.inv.getStackInSlot(1);
@@ -269,15 +310,12 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
         if (ch != null) {
             for (IAEStackType<?> internalType : AEStackTypeRegistry.getAllTypes()) {
                 try {
-                    final IMEInventoryHandler handler = this.getHandler(internalType);
-                    if (handler instanceof ChestMonitorHandler) {
-                        return ch.getStatusForCell(cell, ((ChestMonitorHandler) handler).getInternalHandler());
-                    }
+                    return this.getStorageCell(internalType).getStatus();
                 } catch (final ChestNoHandler ignored) {}
             }
         }
 
-        return 0;
+        return CellState.ABSENT;
     }
 
     @Override
@@ -288,24 +326,18 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
 
         final ItemStack cell = this.inv.getStackInSlot(1);
         final ICellHandler ch = AEApi.instance().registries().cell().getHandler(cell);
-        ChestMonitorHandler tempCMH = null;
         if (ch != null) {
             for (IAEStackType<?> internalType : AEStackTypeRegistry.getAllTypes()) {
                 try {
-                    final IMEInventoryHandler handler = this.getHandler(internalType);
-                    if (handler instanceof ChestMonitorHandler CMH) {
-                        tempCMH = CMH;
-                        break;
+                    final StorageCell storage = this.getStorageCell(internalType);
+                    if (storage.getStackType() == ITEM_STACK_TYPE) {
+                        return 0;
                     }
+                    if (storage.getStackType() == FLUID_STACK_TYPE) {
+                        return 1;
+                    }
+                    return 2;
                 } catch (final ChestNoHandler ignored) {}
-            }
-
-            if (tempCMH != null && tempCMH.getInternalHandler() instanceof ICellCacheRegistry iccr) {
-                return switch (iccr.getCellType()) {
-                    case ITEM -> 0;
-                    case FLUID -> 1;
-                    case ESSENTIA -> 2;
-                };
             }
         }
 
@@ -454,19 +486,14 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
     }
 
     @Override
-    public IMEMonitor getItemInventory() {
-        return this.cellMap.get(ITEM_STACK_TYPE);
-    }
-
-    @Override
-    public IMEMonitor getFluidInventory() {
-        return this.cellMap.get(FLUID_STACK_TYPE);
-    }
-
-    @Nullable
-    @Override
-    public IMEMonitor<?> getMEMonitor(@Nonnull IAEStackType<?> type) {
-        return this.cellMap.get(type);
+    public MEStorage getInventory() {
+        return new MonitorableStorageAdapter(type -> {
+            try {
+                return this.getStorage(type);
+            } catch (ChestNoHandler ignored) {
+                return null;
+            }
+        }, new ChatComponentText("ME Chest"));
     }
 
     @Override
@@ -484,14 +511,13 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
     public void onChangeInventory(final IInventory inv, final int slot, final InvOperation mc, final ItemStack removed,
             final ItemStack added) {
         if (slot == 1) {
-            this.cellMap.clear();
+            this.storageCellMap.clear();
+            this.exposedStorageMap.clear();
             this.isCached = false; // recalculate the storage cell.
 
             try {
-                this.getProxy().getGrid().postEvent(new MENetworkCellArrayUpdate());
-
-                final IStorageGrid gs = this.getProxy().getStorage();
-                Platform.postChanges(gs, removed, added, this.mySrc);
+                IStorageProvider.requestUpdate(this.getProxy().getNode());
+                this.getProxy().getStorage().invalidateCache();
             } catch (final GridAccessException ignored) {
 
             }
@@ -515,12 +541,11 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
             }
         } else {
             try {
-                final IMEInventory<IAEItemStack> cell = this.getHandler(ITEM_STACK_TYPE);
-                final IAEItemStack returns = cell.injectItems(
-                        AEApi.instance().storage().createItemStack(this.inv.getStackInSlot(0)),
-                        Actionable.SIMULATE,
-                        this.mySrc);
-                return returns == null || returns.getStackSize() != insertingItem.stackSize;
+                final MEStorage cell = this.getStorage(ITEM_STACK_TYPE);
+                final IAEItemStack input = AEApi.instance().storage().createItemStack(this.inv.getStackInSlot(0));
+                final long inserted = cell
+                        .insert(input.getKey(), input.getStackSize(), Actionable.SIMULATE, this.mySrc);
+                return inserted > 0;
             } catch (final ChestNoHandler ignored) {}
         }
         return false;
@@ -539,7 +564,7 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
 
         if (this.isPowered()) {
             try {
-                if (this.getHandler(ITEM_STACK_TYPE) != null) {
+                if (this.getStorage(ITEM_STACK_TYPE) != null) {
                     return SIDES;
                 }
             } catch (final ChestNoHandler e) {
@@ -552,34 +577,19 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
     private void tryToStoreContents() {
         try {
             if (this.getStackInSlot(0) != null) {
-                final IMEInventory<IAEItemStack> cell = this.getHandler(ITEM_STACK_TYPE);
+                final MEStorage cell = this.getStorage(ITEM_STACK_TYPE);
+                final IAEItemStack input = AEApi.instance().storage().createItemStack(this.inv.getStackInSlot(0));
 
-                final IAEItemStack returns = Platform.poweredInsert(
-                        this,
-                        cell,
-                        AEApi.instance().storage().createItemStack(this.inv.getStackInSlot(0)),
-                        this.mySrc);
+                final long inserted = Platform
+                        .poweredInsert(this, cell, input.getKey(), input.getStackSize(), this.mySrc);
 
-                if (returns == null) {
+                if (inserted >= input.getStackSize()) {
                     this.inv.setInventorySlotContents(0, null);
                 } else {
-                    this.inv.setInventorySlotContents(0, returns.getItemStack());
+                    this.inv.getStackInSlot(0).stackSize -= (int) inserted;
                 }
             }
         } catch (final ChestNoHandler ignored) {}
-    }
-
-    @Override
-    @Nonnull
-    public List<IMEInventoryHandler> getCellArray(final IAEStackType<?> type) {
-        if (this.getProxy().isActive()) {
-            try {
-                return Collections.singletonList(this.getHandler(type));
-            } catch (final ChestNoHandler e) {
-                // :P
-            }
-        }
-        return new ArrayList<>();
     }
 
     @Override
@@ -591,14 +601,11 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
     public void setPriority(final int newValue) {
         this.priority = newValue;
 
-        this.cellMap.clear();
+        this.storageCellMap.clear();
+        this.exposedStorageMap.clear();
         this.isCached = false; // recalculate the storage cell.
 
-        try {
-            this.getProxy().getGrid().postEvent(new MENetworkCellArrayUpdate());
-        } catch (final GridAccessException e) {
-            // :P
-        }
+        IStorageProvider.requestUpdate(this.getProxy().getNode());
     }
 
     @Override
@@ -607,19 +614,21 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
         final double available = this.extractAEPower(req, Actionable.SIMULATE, PowerMultiplier.CONFIG);
         if (available >= req - 0.01) {
             try {
-                final IMEInventoryHandler h = this.getHandler(FLUID_STACK_TYPE);
+                final MEStorage h = this.getStorage(FLUID_STACK_TYPE);
+                final IAEStack stack = AEFluidStack.create(resource);
 
                 this.extractAEPower(req, Actionable.MODULATE, PowerMultiplier.CONFIG);
-                final IAEStack results = h.injectItems(
-                        AEFluidStack.create(resource),
+                final long inserted = h.insert(
+                        stack.getKey(),
+                        stack.getStackSize(),
                         doFill ? Actionable.MODULATE : Actionable.SIMULATE,
                         this.mySrc);
 
-                if (results == null) {
+                if (inserted >= resource.amount) {
                     return resource.amount;
                 }
 
-                return resource.amount - (int) results.getStackSize();
+                return (int) inserted;
             } catch (final ChestNoHandler ignored) {}
         }
         return 0;
@@ -638,8 +647,9 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
     @Override
     public boolean canFill(final ForgeDirection from, final Fluid fluid) {
         try {
-            final IMEInventoryHandler h = this.getHandler(FLUID_STACK_TYPE);
-            return h.canAccept(AEFluidStack.create(new FluidStack(fluid, 1)));
+            final MEStorage h = this.getStorage(FLUID_STACK_TYPE);
+            IAEStack stack = AEFluidStack.create(new FluidStack(fluid, 1));
+            return h.insert(stack.getKey(), stack.getStackSize(), Actionable.SIMULATE, this.mySrc) > 0;
         } catch (final ChestNoHandler ignored) {}
         return false;
     }
@@ -652,10 +662,8 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
     @Override
     public FluidTankInfo[] getTankInfo(final ForgeDirection from) {
         try {
-            final IMEInventoryHandler h = this.getHandler(FLUID_STACK_TYPE);
-            if (h.getStackType() == FLUID_STACK_TYPE) {
-                return new FluidTankInfo[] { new FluidTankInfo(null, 1) }; // eh?
-            }
+            this.getStorage(FLUID_STACK_TYPE);
+            return new FluidTankInfo[] { new FluidTankInfo(null, 1) }; // eh?
         } catch (final ChestNoHandler ignored) {}
 
         return null;
@@ -687,7 +695,7 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
     public boolean openGui(final EntityPlayer p, final ICellHandler ch, final ItemStack cell, final int side) {
         for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
             try {
-                final IMEInventoryHandler invHandler = this.getHandler(type);
+                final StorageCell invHandler = this.getStorageCell(type);
                 if (ch != null && invHandler != null) {
                     StorageChannel channel = null;
                     if (type == ITEM_STACK_TYPE) {
@@ -695,7 +703,7 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
                     } else if (type == FLUID_STACK_TYPE) {
                         channel = StorageChannel.FLUIDS;
                     }
-                    ch.openChestGui(p, this, ch, invHandler, cell, channel);
+                    ch.openChestGui(p, this, ch, this.getStorageCell(type), cell, channel);
                     return true;
                 }
             } catch (final ChestNoHandler e) {
@@ -736,16 +744,14 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
         if (ItemBasicStorageCell.checkInvalidForLockingAndStickyCarding(cell, cellHandler)) {
             return false;
         }
-        final IMEInventoryHandler<?> inv = cellHandler.getCellInventory(cell, this, ITEM_STACK_TYPE);
-        if (inv instanceof ICellInventoryHandler handler) {
-            if (ItemBasicStorageCell.cellIsPartitioned(handler)) {
-                TileDrive.unpartitionStorageCell(handler);
+        final StorageCell inv = cellHandler.getCellInventory(cell, this, ITEM_STACK_TYPE);
+        if (inv instanceof ICellInventory cellInventory) {
+            if (ItemBasicStorageCell.cellIsPartitioned(cellInventory)) {
+                TileDrive.unpartitionStorageCell(cellInventory);
             } else {
-                TileDrive.partitionStorageCellToItemsOnCell(handler);
+                TileDrive.partitionStorageCellToItemsOnCell(cellInventory);
             }
-            try {
-                this.getProxy().getGrid().postEvent(new MENetworkCellArrayUpdate());
-            } catch (final GridAccessException ignored) {}
+            IStorageProvider.requestUpdate(this.getProxy().getNode());
         }
         return true;
     }
@@ -760,9 +766,7 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
                 if (this.isCached) {
                     this.isCached = false;
                 }
-                try {
-                    this.getProxy().getGrid().postEvent(new MENetworkCellArrayUpdate());
-                } catch (final GridAccessException ignored) {}
+                IStorageProvider.requestUpdate(this.getProxy().getNode());
                 return 1;
             }
         }
@@ -785,65 +789,22 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
         private static final long serialVersionUID = 7995805326136526631L;
     }
 
-    private class ChestNetNotifier implements IMEMonitorHandlerReceiver<IAEStack<?>> {
-
-        private final IAEStackType<?> type;
-
-        public ChestNetNotifier(final IAEStackType<?> type) {
-            this.type = type;
-        }
-
-        @Override
-        public boolean isValid(final Object verificationToken) {
-            return cellMap.get(type) == verificationToken;
-        }
-
-        @Override
-        public void postChange(final IBaseMonitor<IAEStack<?>> monitor, final Iterable<IAEStack<?>> change,
-                final BaseActionSource source) {
-            try {
-                if (TileChest.this.getProxy().isActive()) {
-                    TileChest.this.getProxy().getStorage()
-                            .postAlterationOfStoredItems(this.type, change, TileChest.this.mySrc);
-                }
-            } catch (final GridAccessException e) {
-                // :(
+    private void postCellChange() {
+        try {
+            if (TileChest.this.getProxy().isActive()) {
+                TileChest.this.getProxy().getStorage().invalidateCache();
             }
-
-            TileChest.this.displayNeedsUpdate = true;
+        } catch (final GridAccessException e) {
+            // :(
         }
 
-        @Override
-        public void onListUpdate() {
-            // not used here
-        }
+        TileChest.this.displayNeedsUpdate = true;
     }
 
-    private class ChestMonitorHandler<T extends IAEStack<?>> extends MEMonitorHandler<T> {
+    private class ChestStorage extends DelegatingMEStorage {
 
-        public ChestMonitorHandler(final IMEInventoryHandler<T> t) {
-            super(t);
-        }
-
-        private IMEInventoryHandler<T> getInternalHandler() {
-            final IMEInventoryHandler<T> h = this.getHandler();
-            if (h instanceof MEInventoryHandler) {
-                return (IMEInventoryHandler<T>) ((MEInventoryHandler) h).getInternal();
-            }
-            return this.getHandler();
-        }
-
-        @Override
-        public IMEInventory<T> getInternal() {
-            return this.getInternalHandler();
-        }
-
-        @Override
-        public T injectItems(final T input, final Actionable mode, final BaseActionSource src) {
-            if (src.isPlayer() && !this.securityCheck(((PlayerSource) src).player, SecurityPermissions.INJECT)) {
-                return input;
-            }
-            return super.injectItems(input, mode, src);
+        ChestStorage(MEStorage delegate) {
+            super(delegate);
         }
 
         private boolean securityCheck(final EntityPlayer player, final SecurityPermissions requiredPermission) {
@@ -873,11 +834,27 @@ public class TileChest extends AENetworkPowerTile implements IMEChest, IFluidHan
         }
 
         @Override
-        public T extractItems(final T request, final Actionable mode, final BaseActionSource src) {
-            if (src.isPlayer() && !this.securityCheck(((PlayerSource) src).player, SecurityPermissions.EXTRACT)) {
-                return null;
+        public long insert(appeng.api.stacks.AEKey what, long amount, Actionable mode, BaseActionSource src) {
+            if (src.isPlayer() && !this.securityCheck(((PlayerSource) src).player, SecurityPermissions.INJECT)) {
+                return 0;
             }
-            return super.extractItems(request, mode, src);
+            long inserted = super.insert(what, amount, mode, src);
+            if (mode == Actionable.MODULATE && inserted > 0) {
+                TileChest.this.postCellChange();
+            }
+            return inserted;
+        }
+
+        @Override
+        public long extract(appeng.api.stacks.AEKey what, long amount, Actionable mode, BaseActionSource src) {
+            if (src.isPlayer() && !this.securityCheck(((PlayerSource) src).player, SecurityPermissions.EXTRACT)) {
+                return 0;
+            }
+            long extracted = super.extract(what, amount, mode, src);
+            if (mode == Actionable.MODULATE && extracted > 0) {
+                TileChest.this.postCellChange();
+            }
+            return extracted;
         }
     }
 

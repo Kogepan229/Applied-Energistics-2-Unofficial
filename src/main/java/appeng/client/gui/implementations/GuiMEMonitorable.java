@@ -50,6 +50,7 @@ import appeng.api.config.TerminalFontSize;
 import appeng.api.config.TerminalStyle;
 import appeng.api.config.YesNo;
 import appeng.api.implementations.tiles.IViewCellStorage;
+import appeng.api.stacks.AEKey;
 import appeng.api.storage.ITerminalHost;
 import appeng.api.storage.ITerminalPins;
 import appeng.api.storage.ITerminalTypeFilterProvider;
@@ -58,6 +59,7 @@ import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.storage.data.IDisplayRepo;
+import appeng.api.storage.data.TerminalInventoryEntry;
 import appeng.api.util.IConfigManager;
 import appeng.api.util.IConfigurableObject;
 import appeng.client.ActionKey;
@@ -212,6 +214,12 @@ public class GuiMEMonitorable extends AEBaseGui
             this.repo.postUpdate(is);
         }
 
+        this.repo.updateView();
+        this.setScrollBar();
+    }
+
+    public void postTerminalUpdate(boolean fullUpdate, List<TerminalInventoryEntry> entries) {
+        this.repo.postTerminalUpdate(fullUpdate, entries);
         this.repo.updateView();
         this.setScrollBar();
     }
@@ -1116,7 +1124,7 @@ public class GuiMEMonitorable extends AEBaseGui
     }
 
     @Override
-    public void setAEPins(IAEStack<?>[] pins) {
+    public void setAEPins(AEKey[] pins) {
         repo.setAEPins(pins);
     }
 

@@ -20,7 +20,6 @@ import net.minecraft.world.World;
 import net.minecraftforge.common.util.ForgeDirection;
 
 import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 import appeng.api.AEApi;
 import appeng.api.config.Actionable;
@@ -36,11 +35,9 @@ import appeng.api.networking.IGridNode;
 import appeng.api.networking.IMachineSet;
 import appeng.api.networking.security.IActionHost;
 import appeng.api.networking.storage.IStorageGrid;
-import appeng.api.storage.IMEMonitor;
 import appeng.api.storage.ITerminalPins;
 import appeng.api.storage.ITerminalTypeFilterProvider;
-import appeng.api.storage.data.IAEFluidStack;
-import appeng.api.storage.data.IAEItemStack;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.util.AECableType;
 import appeng.api.util.DimensionalCoord;
@@ -50,6 +47,7 @@ import appeng.core.localization.GuiText;
 import appeng.items.contents.PinsHandler;
 import appeng.items.contents.PinsHolder;
 import appeng.items.contents.WirelessTerminalViewCells;
+import appeng.me.storage.NullMEStorage;
 import appeng.tile.networking.TileWireless;
 import appeng.util.MonitorableTypeFilter;
 import cpw.mods.fml.relauncher.Side;
@@ -119,27 +117,11 @@ public class WirelessTerminalGuiObject implements IPortableCell, IActionHost, II
     }
 
     @Override
-    public IMEMonitor<IAEItemStack> getItemInventory() {
+    public MEStorage getInventory() {
         if (this.sg == null) {
-            return null;
+            return NullMEStorage.INSTANCE;
         }
-        return this.sg.getItemInventory();
-    }
-
-    @Override
-    public IMEMonitor<IAEFluidStack> getFluidInventory() {
-        if (this.sg == null) {
-            return null;
-        }
-        return this.sg.getFluidInventory();
-    }
-
-    @Override
-    public @Nullable IMEMonitor<?> getMEMonitor(@NotNull IAEStackType<?> type) {
-        if (this.sg == null) {
-            return null;
-        }
-        return this.sg.getMEMonitor(type);
+        return this.sg.getInventory();
     }
 
     @Override

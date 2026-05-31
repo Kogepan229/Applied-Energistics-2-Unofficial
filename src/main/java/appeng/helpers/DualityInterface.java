@@ -22,12 +22,10 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.ListIterator;
-import java.util.Map;
 import java.util.OptionalInt;
 
 import net.minecraft.block.Block;
@@ -40,14 +38,13 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.util.ChatComponentText;
+import net.minecraft.util.IChatComponent;
 import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.util.Vec3;
 import net.minecraft.world.World;
 import net.minecraftforge.common.util.Constants.NBT;
 import net.minecraftforge.common.util.ForgeDirection;
-
-import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 import com.glodblock.github.common.parts.PartFluidInterface;
 import com.glodblock.github.common.parts.PartFluidP2PInterface;
@@ -83,20 +80,22 @@ import appeng.api.networking.events.MENetworkCraftingPushedPattern;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.security.IActionHost;
 import appeng.api.networking.security.MachineSource;
-import appeng.api.networking.storage.IStorageInterceptor;
 import appeng.api.networking.ticking.IGridTickable;
 import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
 import appeng.api.parts.IPart;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.IMEMonitor;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.IMENetworkStorageAccess;
+import appeng.api.storage.IMEStorageAccess;
 import appeng.api.storage.IStorageMonitorable;
-import appeng.api.storage.data.AEStackTypeRegistry;
+import appeng.api.storage.MEStorage;
+import appeng.api.storage.NetworkStorageAccess;
 import appeng.api.storage.data.IAEFluidStack;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
-import appeng.api.storage.data.IItemList;
 import appeng.api.util.AECableType;
 import appeng.api.util.DimensionalCoord;
 import appeng.api.util.IConfigManager;
@@ -104,12 +103,11 @@ import appeng.core.AEConfig;
 import appeng.core.AELog;
 import appeng.core.settings.TickRates;
 import appeng.me.GridAccessException;
-import appeng.me.cache.NetworkMonitor;
+import appeng.me.cache.GridStorageCache;
 import appeng.me.helpers.AENetworkProxy;
 import appeng.me.helpers.IGridProxyable;
-import appeng.me.storage.MEMonitorIInventory;
-import appeng.me.storage.MEMonitorPassThrough;
-import appeng.me.storage.NullInventory;
+import appeng.me.storage.DelegatingMEStorage;
+import appeng.me.storage.NullMEStorage;
 import appeng.parts.automation.StackUpgradeInventory;
 import appeng.parts.automation.UpgradeInventory;
 import appeng.tile.inventory.AppEngInternalAEInventory;
@@ -121,7 +119,6 @@ import appeng.tile.networking.TileCableBus;
 import appeng.util.ConfigManager;
 import appeng.util.IConfigManagerHost;
 import appeng.util.InventoryAdaptor;
-import appeng.util.IterationCounter;
 import appeng.util.Platform;
 import appeng.util.ScheduledReason;
 import appeng.util.inv.AdaptorDualityInterface;
@@ -135,8 +132,9 @@ import appeng.util.inv.WrapperInvSlot;
 import appeng.util.item.AEItemStack;
 import cpw.mods.fml.common.Loader;
 
-public class DualityInterface implements IGridTickable, IStorageMonitorable, IInventoryDestination, IAEAppEngInventory,
-        IConfigManagerHost, ICraftingProvider, IUpgradeableHost, IPriorityHost, IGridProxyable, IStorageInterceptor {
+public class DualityInterface
+        implements IGridTickable, IStorageMonitorable, IMENetworkStorageAccess, IMEStorageAccess, IInventoryDestination,
+        IAEAppEngInventory, IConfigManagerHost, ICraftingProvider, IUpgradeableHost, IPriorityHost, IGridProxyable {
 
     public static final int NUMBER_OF_STORAGE_SLOTS = 9;
     public static final int NUMBER_OF_CONFIG_SLOTS = 9;
@@ -155,14 +153,15 @@ public class DualityInterface implements IGridTickable, IStorageMonitorable, IIn
     private AppEngInternalInventory storage = new AppEngInternalInventory(this, NUMBER_OF_STORAGE_SLOTS);
     private final AppEngInternalInventory patterns = new AppEngInternalInventory(this, NUMBER_OF_PATTERN_SLOTS * 4);
     private WrapperInvSlot slotInv = new WrapperInvSlot(this.storage);
-    private final Map<IAEStackType<?>, MEMonitorPassThrough<?>> monitorMap;
+    private final MutableMEStorage networkInventory = new MutableMEStorage(NullMEStorage.INSTANCE);
+    private final MEStorage interfaceInventory = new InterfaceMEStorage();
+    private final MEStorage craftingLockStorage = new CraftingLockStorage();
     private final UpgradeInventory upgrades;
     private boolean hasConfig = false;
     private int priority;
     public List<ICraftingPatternDetails> craftingList = null;
     public boolean sharedInventory = false;
     private List<IAEStack<?>> waitingToSend = null;
-    private IMEInventory<IAEItemStack> destination;
     private boolean isWorking = false;
     protected static final boolean EIO = Loader.isModLoaded("EnderIO");
 
@@ -194,13 +193,6 @@ public class DualityInterface implements IGridTickable, IStorageMonitorable, IIn
 
         final MachineSource actionSource = new MachineSource(this.iHost);
         this.mySource = actionSource;
-
-        this.monitorMap = new IdentityHashMap<>();
-        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-            MEMonitorPassThrough<?> monitor = new MEMonitorPassThrough(new NullInventory<>(), type);
-            monitor.setChangeSource(actionSource);
-            this.monitorMap.put(type, monitor);
-        }
 
         this.interfaceRequestSource = new InterfaceRequestSource(this.iHost);
 
@@ -545,12 +537,10 @@ public class DualityInterface implements IGridTickable, IStorageMonitorable, IIn
 
     @Override
     public boolean canInsert(final ItemStack stack) {
-        final IAEItemStack out = this.destination
-                .injectItems(AEApi.instance().storage().createItemStack(stack), Actionable.SIMULATE, null);
-        if (out == null) {
-            return true;
-        }
-        return out.getStackSize() != stack.stackSize;
+        final AEItemKey key = AEItemKey.of(stack);
+        return key != null
+                && this.networkInventory.insert(key, stack.stackSize, Actionable.SIMULATE, this.interfaceRequestSource)
+                        > 0;
     }
 
     public AppEngInternalAEInventory getConfig() {
@@ -593,18 +583,11 @@ public class DualityInterface implements IGridTickable, IStorageMonitorable, IIn
         return this.slotInv;
     }
 
-    @SuppressWarnings({ "unchecked", "rawtypes" })
     public void gridChanged() {
         try {
-            for (var entry : this.monitorMap.entrySet()) {
-                MEMonitorPassThrough<?> monitor = entry.getValue();
-                IMEMonitor internal = this.gridProxy.getStorage().getMEMonitor(entry.getKey());
-                monitor.setInternal(internal);
-            }
+            this.networkInventory.updateDelegate(this.gridProxy.getStorage().getInventory());
         } catch (final GridAccessException gae) {
-            for (var monitor : this.monitorMap.values()) {
-                monitor.setInternal(new NullInventory<>());
-            }
+            this.networkInventory.updateDelegate(NullMEStorage.INSTANCE);
         }
 
         this.addInterception();
@@ -651,28 +634,27 @@ public class DualityInterface implements IGridTickable, IStorageMonitorable, IIn
         return this.sides;
     }
 
-    public IAEItemStack fuzzyPoweredExtraction(final IEnergySource energy, final IMEInventory<IAEItemStack> cell,
-            final IAEItemStack config, final BaseActionSource src, int iteration) {
-        Collection<IAEItemStack> fzlist;
-        /*
-         * This returns a NetworkInventoryHandler object. getSortedFuzzyItems has an Override definition in there.
-         */
-        if (cell instanceof NetworkMonitor<?>) {
-            fzlist = ((NetworkMonitor<IAEItemStack>) cell).getHandler().getSortedFuzzyItems(
-                    new ArrayList<>(),
-                    config,
-                    ((FuzzyMode) cm.getSetting(Settings.FUZZY_MODE)),
-                    iteration);
-
-        } else return null;
-
-        final Iterator<IAEItemStack> fzIterator = fzlist.iterator();
-        if (fzIterator.hasNext()) {
-            final IAEItemStack fuzzyMatch = fzIterator.next();
-            fuzzyMatch.setStackSize(config.getStackSize());
-            return Platform.poweredExtraction(energy, cell, fuzzyMatch, src);
+    public IAEItemStack fuzzyPoweredExtraction(final IEnergySource energy, final MEStorage cell,
+            final IAEItemStack config, final BaseActionSource src) {
+        if (config == null) {
+            return null;
         }
+        final AEKey configKey = config.getKey();
 
+        final KeyCounter available = new KeyCounter();
+        cell.getAvailableStacks(available);
+        final Collection<it.unimi.dsi.fastutil.objects.Object2LongMap.Entry<AEKey>> fuzzyMatches = available
+                .findFuzzy(configKey, (FuzzyMode) cm.getSetting(Settings.FUZZY_MODE));
+        for (it.unimi.dsi.fastutil.objects.Object2LongMap.Entry<AEKey> entry : fuzzyMatches) {
+            if (!(entry.getKey() instanceof AEItemKey itemKey)) {
+                continue;
+            }
+
+            final long extracted = Platform.poweredExtraction(energy, cell, itemKey, config.getStackSize(), src);
+            if (extracted > 0) {
+                return itemKey.toAEStack(extracted);
+            }
+        }
         return null;
     }
 
@@ -803,7 +785,7 @@ public class DualityInterface implements IGridTickable, IStorageMonitorable, IIn
 
         boolean changed = false;
         try {
-            this.destination = this.gridProxy.getStorage().getItemInventory();
+            final MEStorage destination = this.gridProxy.getStorage().getInventory();
             final IEnergySource src = this.gridProxy.getEnergy();
 
             if (itemStack.getStackSize() < 0) {
@@ -819,19 +801,17 @@ public class DualityInterface implements IGridTickable, IStorageMonitorable, IIn
                     throw new GridAccessException();
                 }
 
-                toStore = Platform.poweredInsert(src, this.destination, toStore, this.interfaceRequestSource);
+                final AEKey key = toStore.getKey();
+                final long inserted = Platform
+                        .poweredInsert(src, destination, key, toStore.getStackSize(), this.interfaceRequestSource);
 
-                if (toStore != null) {
-                    diff -= toStore.getStackSize();
-                }
-
-                if (diff != 0) {
+                if (inserted != 0) {
                     // extract items!
                     changed = true;
-                    final ItemStack removed = adaptor.removeItems((int) diff, null, null);
+                    final ItemStack removed = adaptor.removeItems((int) inserted, null, null);
                     if (removed == null) {
                         throw new IllegalStateException("bad attempt at managing inventory. ( removeItems )");
-                    } else if (removed.stackSize != diff) {
+                    } else if (removed.stackSize != inserted) {
                         throw new IllegalStateException("bad attempt at managing inventory. ( removeItems )");
                     }
                 }
@@ -846,16 +826,16 @@ public class DualityInterface implements IGridTickable, IStorageMonitorable, IIn
 
                 if (this.storage.getStackInSlot(x) == null
                         && (((fuzzycards == 1) && (x > 5)) || ((fuzzycards == 2) && (x > 2)) || (fuzzycards == 3))) {
-                    int iteration = IterationCounter.fetchNewId();
-                    acquired = fuzzyPoweredExtraction(
-                            src,
-                            this.destination,
-                            itemStack,
-                            this.interfaceRequestSource,
-                            iteration);
+                    acquired = fuzzyPoweredExtraction(src, destination, itemStack, this.interfaceRequestSource);
                 } else {
-                    acquired = Platform
-                            .poweredExtraction(src, this.destination, itemStack, this.interfaceRequestSource);
+                    final AEKey key = itemStack.getKey();
+                    final long extracted = Platform.poweredExtraction(
+                            src,
+                            destination,
+                            key,
+                            itemStack.getStackSize(),
+                            this.interfaceRequestSource);
+                    acquired = extracted <= 0 ? null : (IAEItemStack) key.toAEStack(extracted);
                 }
                 if (acquired != null) {
                     changed = true;
@@ -921,39 +901,12 @@ public class DualityInterface implements IGridTickable, IStorageMonitorable, IIn
     }
 
     @Override
-    @SuppressWarnings("unchecked")
-    public IMEMonitor<IAEItemStack> getItemInventory() {
+    public MEStorage getInventory() {
         if (this.hasConfig()) {
-            return new InterfaceInventory();
+            return this.interfaceInventory;
         }
 
-        return (IMEMonitor<IAEItemStack>) this.monitorMap.get(ITEM_STACK_TYPE);
-    }
-
-    @Override
-    @SuppressWarnings("unchecked")
-    public IMEMonitor<IAEFluidStack> getFluidInventory() {
-        if (this.hasConfig()) {
-            return null;
-        }
-
-        return (IMEMonitor<IAEFluidStack>) this.monitorMap.get(FLUID_STACK_TYPE);
-    }
-
-    @Override
-    @Nullable
-    public IMEMonitor<?> getMEMonitor(@NotNull IAEStackType<?> type) {
-        if (type == ITEM_STACK_TYPE) {
-            return this.getItemInventory();
-        } else if (type == FLUID_STACK_TYPE) {
-            return this.getFluidInventory();
-        }
-
-        if (this.hasConfig()) {
-            return null;
-        }
-
-        return this.monitorMap.get(type);
+        return this.networkInventory;
     }
 
     public boolean hasConfig() {
@@ -999,24 +952,41 @@ public class DualityInterface implements IGridTickable, IStorageMonitorable, IIn
         this.craftingTracker.cancel();
     }
 
-    public IStorageMonitorable getMonitorable(final ForgeDirection side, final BaseActionSource src,
-            final IStorageMonitorable myInterface) {
+    public IStorageMonitorable getMonitorable(final ForgeDirection side, final BaseActionSource src) {
         if (this.gridProxy.isActive() && Platform.canAccess(this.gridProxy, src)) {
-            return myInterface;
+            return this;
         }
 
         return new IStorageMonitorable() {
 
             @Override
-            public IMEMonitor<IAEItemStack> getItemInventory() {
-                return new InterfaceInventory();
-            }
-
-            @Override
-            public IMEMonitor<IAEFluidStack> getFluidInventory() {
-                return null;
+            public MEStorage getInventory() {
+                return DualityInterface.this.interfaceInventory;
             }
         };
+    }
+
+    @Override
+    public MEStorage getStorage(final BaseActionSource source) {
+        IStorageMonitorable monitorable = this.getMonitorable(ForgeDirection.UNKNOWN, source);
+        MEStorage storage = monitorable.getInventory();
+        return storage == this.networkInventory ? null : storage;
+    }
+
+    @Override
+    public NetworkStorageAccess getNetworkStorage(final BaseActionSource source) {
+        if (this.hasConfig() || !this.gridProxy.isActive() || !Platform.canAccess(this.gridProxy, source)) {
+            return null;
+        }
+
+        try {
+            if (this.gridProxy.getStorage() instanceof GridStorageCache storageGrid) {
+                return new NetworkStorageAccess(storageGrid.getInventory(), storageGrid.getNetworkStorage());
+            }
+        } catch (GridAccessException e) {
+            return null;
+        }
+        return null;
     }
 
     private boolean tileHasOnlyIgnoredItems(InventoryAdaptor ad) {
@@ -1098,92 +1068,18 @@ public class DualityInterface implements IGridTickable, IStorageMonitorable, IIn
         this.lastInputHash = 0;
     }
 
-    @Override
-    public boolean canAccept(IAEStack<?> stack) {
-        if (unlockStacks != null && stack != null) {
-            for (IAEStack<?> unlockStack : unlockStacks) {
-                if (stack.equals(unlockStack)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    @Override
-    public IAEStack<?> injectItems(IAEStack<?> input, Actionable type, BaseActionSource src) {
-        if (type == Actionable.SIMULATE) return input;
-        if (unlockStacks != null && input != null) {
-            boolean changed = false;
-
-            for (Iterator<IAEStack<?>> iterator = unlockStacks.iterator(); iterator.hasNext();) {
-                IAEStack<?> unlockStack = iterator.next();
-                if (unlockStack.equals(input)) {
-                    changed = true;
-                    unlockStack.decStackSize(input.getStackSize());
-                    if (unlockStack.getStackSize() <= 0) {
-                        iterator.remove();
-                    }
-                    break;
-                }
-            }
-
-            if (changed) {
-                saveChanges();
-            }
-        }
-
-        return input;
-    }
-
     private void addInterception() {
         if (unlockStacks == null || unlockStacks.isEmpty()) return;
 
-        boolean hasItems = false;
-        boolean hasFluids = false;
-
-        for (IAEStack<?> aes : unlockStacks) {
-            if (aes.isItem()) {
-                hasItems = true;
-            } else if (aes.isFluid()) {
-                hasFluids = true;
-            }
-
-            if (hasItems && hasFluids) break;
-        }
-
-        if (hasItems) {
-            try {
-                if (this.gridProxy.getStorage().getItemInventory() instanceof NetworkMonitor<?>nm) {
-                    nm.addStorageInterceptor(this);
-                }
-            } catch (GridAccessException ignored) {}
-        }
-
-        if (hasFluids) {
-            try {
-                if (this.gridProxy.getStorage().getFluidInventory() instanceof NetworkMonitor<?>nm) {
-                    nm.addStorageInterceptor(this);
-                }
-            } catch (GridAccessException ignored) {}
-        }
+        try {
+            this.gridProxy.getStorage().addCraftingOutputStorage(this.craftingLockStorage);
+        } catch (GridAccessException ignored) {}
     }
 
-    @Override
-    public boolean shouldRemoveInterceptor(IAEStack<?> stack) {
-        if (unlockStacks != null) {
-            if (unlockStacks.isEmpty()) {
-                unlockEvent = null;
-                unlockStacks = null;
-            } else {
-                for (IAEStack<?> unlockStack : unlockStacks) {
-                    if (stack.isItem() && unlockStack.isItem()) return false;
-                    if (stack.isFluid() && unlockStack.isFluid()) return false;
-                }
-            }
-        }
-        return true;
+    private void removeInterception() {
+        try {
+            this.gridProxy.getStorage().removeCraftingOutputStorage(this.craftingLockStorage);
+        } catch (GridAccessException ignored) {}
     }
 
     private static class VerifiedAcceptors {
@@ -1460,14 +1356,7 @@ public class DualityInterface implements IGridTickable, IStorageMonitorable, IIn
     }
 
     public void addDrops(final List<ItemStack> drops) {
-        try {
-            if (this.gridProxy.getStorage().getItemInventory() instanceof NetworkMonitor<?>nm) {
-                nm.removeStorageInterceptor(this);
-            }
-            if (this.gridProxy.getStorage().getFluidInventory() instanceof NetworkMonitor<?>nm) {
-                nm.removeStorageInterceptor(this);
-            }
-        } catch (GridAccessException ignored) {}
+        this.removeInterception();
 
         if (this.waitingToSend != null) {
             for (final IAEStack<?> is : this.waitingToSend) {
@@ -1736,6 +1625,7 @@ public class DualityInterface implements IGridTickable, IStorageMonitorable, IIn
 
     public void resetCraftingLock() {
         if (unlockEvent != null) {
+            removeInterception();
             unlockEvent = null;
             unlockStacks = null;
             saveChanges();
@@ -1850,47 +1740,107 @@ public class DualityInterface implements IGridTickable, IStorageMonitorable, IIn
         return redstoneState == YesNo.YES;
     }
 
+    private static final class MutableMEStorage extends DelegatingMEStorage {
+
+        private MutableMEStorage(MEStorage delegate) {
+            super(delegate);
+        }
+
+        private void updateDelegate(MEStorage delegate) {
+            this.setDelegate(delegate);
+        }
+    }
+
+    private class InterfaceMEStorage implements MEStorage {
+
+        @Override
+        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+            MEStorage.checkPreconditions(what, amount, mode, source);
+            if (source instanceof InterfaceRequestSource || !(what instanceof AEItemKey itemKey)) {
+                return 0;
+            }
+
+            ItemStack input = itemKey.toStack(amount);
+            ItemStack leftover = mode == Actionable.SIMULATE ? new AdaptorIInventory(storage).simulateAdd(input)
+                    : new AdaptorIInventory(storage).addItems(input);
+            return leftover == null ? input.stackSize : input.stackSize - leftover.stackSize;
+        }
+
+        @Override
+        public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+            MEStorage.checkPreconditions(what, amount, mode, source);
+            if (source instanceof InterfaceRequestSource || !(what instanceof AEItemKey itemKey)) {
+                return 0;
+            }
+
+            int requested = (int) Math.min(Integer.MAX_VALUE, amount);
+            ItemStack extracted = mode == Actionable.SIMULATE
+                    ? new AdaptorIInventory(storage).simulateRemove(requested, itemKey.toStack(requested), null)
+                    : new AdaptorIInventory(storage).removeItems(requested, itemKey.toStack(requested), null);
+            return extracted == null ? 0 : extracted.stackSize;
+        }
+
+        @Override
+        public void getAvailableStacks(KeyCounter out) {
+            for (ItemStack stack : getStorage()) {
+                AEItemKey key = AEItemKey.of(stack);
+                if (key != null) {
+                    out.add(key, stack.stackSize);
+                }
+            }
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Interface Storage");
+        }
+    }
+
+    private class CraftingLockStorage implements MEStorage {
+
+        @Override
+        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+            MEStorage.checkPreconditions(what, amount, mode, source);
+            if (mode == Actionable.SIMULATE || unlockStacks == null || unlockStacks.isEmpty()) {
+                return 0;
+            }
+
+            boolean changed = false;
+            for (Iterator<IAEStack<?>> iterator = unlockStacks.iterator(); iterator.hasNext();) {
+                IAEStack<?> unlockStack = iterator.next();
+                AEKey unlockKey = unlockStack.getKey();
+                if (what.equals(unlockKey)) {
+                    changed = true;
+                    unlockStack.decStackSize(amount);
+                    if (unlockStack.getStackSize() <= 0) {
+                        iterator.remove();
+                    }
+                    break;
+                }
+            }
+
+            if (changed) {
+                if (unlockStacks.isEmpty()) {
+                    unlockEvent = null;
+                    unlockStacks = null;
+                    removeInterception();
+                }
+                saveChanges();
+            }
+
+            return 0;
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Interface Crafting Lock");
+        }
+    }
+
     private static class InterfaceRequestSource extends MachineSource {
 
         public InterfaceRequestSource(final IActionHost v) {
             super(v);
-        }
-    }
-
-    private class InterfaceInventory extends MEMonitorIInventory {
-
-        public InterfaceInventory() {
-            super(new AdaptorIInventory(storage));
-            this.setActionSource(new MachineSource(iHost));
-        }
-
-        @Override
-        public IAEItemStack injectItems(final IAEItemStack input, final Actionable type, final BaseActionSource src) {
-            if (src instanceof InterfaceRequestSource) {
-                return input;
-            }
-
-            return super.injectItems(input, type, src);
-        }
-
-        @Override
-        public IAEItemStack extractItems(final IAEItemStack request, final Actionable type,
-                final BaseActionSource src) {
-            if (src instanceof InterfaceRequestSource) {
-                return null;
-            }
-
-            return super.extractItems(request, type, src);
-        }
-
-        @Override
-        public IItemList<IAEItemStack> getStorageList() {
-            IItemList<IAEItemStack> list = AEApi.instance().storage().createPrimitiveItemList();
-            for (ItemStack stack : getStorage()) {
-                if (stack == null) continue;
-                list.add(AEApi.instance().storage().createItemStack(stack));
-            }
-            return list;
         }
     }
 }

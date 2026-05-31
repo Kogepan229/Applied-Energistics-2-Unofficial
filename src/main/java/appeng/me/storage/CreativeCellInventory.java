@@ -11,23 +11,27 @@
 package appeng.me.storage;
 
 import static appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE;
-import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
 
 import javax.annotation.Nonnull;
 
 import net.minecraft.inventory.IInventory;
 import net.minecraft.item.ItemStack;
+import net.minecraft.util.ChatComponentText;
+import net.minecraft.util.IChatComponent;
+
+import org.jspecify.annotations.NullMarked;
 
 import com.glodblock.github.util.Util;
 
-import appeng.api.config.AccessRestriction;
 import appeng.api.config.Actionable;
 import appeng.api.config.FuzzyMode;
 import appeng.api.implementations.items.IStorageCell;
 import appeng.api.networking.security.BaseActionSource;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.CellState;
 import appeng.api.storage.ICellInventory;
-import appeng.api.storage.IMEInventoryHandler;
-import appeng.api.storage.StorageChannel;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
@@ -35,8 +39,7 @@ import appeng.api.storage.data.IItemList;
 import appeng.items.contents.CellConfig;
 import appeng.tile.inventory.IAEStackInventory;
 
-public class CreativeCellInventory<StackType extends IAEStack<StackType>>
-        implements IMEInventoryHandler<StackType>, ICellInventory<StackType> {
+public class CreativeCellInventory<StackType extends IAEStack<StackType>> implements ICellInventory<StackType> {
 
     private final IItemList<StackType> listCache;
     private final ItemStack cellItem;
@@ -63,89 +66,65 @@ public class CreativeCellInventory<StackType extends IAEStack<StackType>>
     }
 
     @Override
-    public StackType injectItems(final StackType input, final Actionable mode, final BaseActionSource src) {
-        final StackType local = this.listCache.findPrecise(input);
-        if (local == null) {
-            return input;
-        }
-
-        return null;
+    @NullMarked
+    public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, mode, source);
+        final StackType stack = this.toCellStack(what, amount);
+        return stack != null && this.listCache.findPrecise(stack) != null ? amount : 0;
     }
 
     @Override
-    public StackType extractItems(final StackType request, final Actionable mode, final BaseActionSource src) {
-        final StackType local = this.listCache.findPrecise(request);
-        if (local == null) {
+    @NullMarked
+    public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, mode, source);
+        final StackType stack = this.toCellStack(what, amount);
+        return stack != null && this.listCache.findPrecise(stack) != null ? amount : 0;
+    }
+
+    @Override
+    @NullMarked
+    public void getAvailableStacks(KeyCounter out) {
+        for (final StackType stack : this.listCache) {
+            final AEKey key = stack.getKey();
+            if (key != null) {
+                out.add(key, stack.getStackSize());
+            }
+        }
+    }
+
+    @Override
+    @NullMarked
+    public boolean isPreferredStorageFor(AEKey what, BaseActionSource source) {
+        final StackType stack = this.toCellStack(what, 1);
+        return stack != null && this.listCache.findPrecise(stack) != null;
+    }
+
+    @Override
+    @NullMarked
+    public IChatComponent getDescription() {
+        return new ChatComponentText(this.cellItem.getDisplayName());
+    }
+
+    @Override
+    public CellState getStatus() {
+        return CellState.TYPES_FULL;
+    }
+
+    @Override
+    public void persist() {}
+
+    private StackType toCellStack(AEKey what, long amount) {
+        final IAEStack<?> stack = what.toAEStack(amount);
+        if (stack.getStackType() != this.getStackType()) {
             return null;
         }
-
-        return request.copy();
-    }
-
-    @Override
-    public IItemList<StackType> getAvailableItems(final IItemList out, int iteration) {
-        for (final StackType ais : this.listCache) {
-            out.add(ais);
-        }
-        return out;
-    }
-
-    @Override
-    public StackType getAvailableItem(@Nonnull StackType request, int iteration) {
-        final StackType local = this.listCache.findPrecise(request);
-        if (local == null) {
-            return null;
-        }
-
-        return local.copy();
-    }
-
-    @Override
-    public StorageChannel getChannel() {
-        IAEStackType<?> type = this.getStackType();
-        if (type == ITEM_STACK_TYPE) {
-            return StorageChannel.ITEMS;
-        }
-        if (type == FLUID_STACK_TYPE) {
-            return StorageChannel.FLUIDS;
-        }
-        return null;
+        return (StackType) stack;
     }
 
     @Nonnull
     @Override
     public IAEStackType<?> getStackType() {
         return this.cellType.getStackType();
-    }
-
-    @Override
-    public AccessRestriction getAccess() {
-        return AccessRestriction.READ_WRITE;
-    }
-
-    @Override
-    public boolean isPrioritized(final StackType input) {
-        return this.listCache.findPrecise(input) != null;
-    }
-
-    @Override
-    public boolean canAccept(final StackType input) {
-        return this.listCache.findPrecise(input) != null;
-    }
-
-    @Override
-    public int getPriority() {
-        return 0;
-    }
-
-    @Override
-    public int getSlot() {
-        return 0;
-    }
-
-    @Override
-    public boolean validForPass(final int i) {
-        return true;
     }
 
     @Override
@@ -230,11 +209,6 @@ public class CreativeCellInventory<StackType extends IAEStack<StackType>>
 
     @Override
     public int getUnusedItemCount() {
-        return 0;
-    }
-
-    @Override
-    public int getStatusForCell() {
         return 0;
     }
 
