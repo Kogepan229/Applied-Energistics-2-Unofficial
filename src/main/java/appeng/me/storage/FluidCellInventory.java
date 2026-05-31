@@ -5,18 +5,15 @@ import net.minecraft.nbt.NBTTagCompound;
 
 import com.glodblock.github.util.Util;
 
-import appeng.api.AEApi;
 import appeng.api.config.FuzzyMode;
 import appeng.api.exceptions.AppEngException;
 import appeng.api.storage.ISaveProvider;
 import appeng.api.storage.data.IAEFluidStack;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
-import appeng.api.storage.data.IItemList;
 import appeng.tile.inventory.IAEStackInventory;
 import appeng.util.item.AEFluidStack;
-import appeng.util.prioitylist.IPartitionList;
-import appeng.util.prioitylist.PrecisePriorityList;
+import appeng.util.prioritylist.IPartitionList;
 
 public class FluidCellInventory extends CellInventory<IAEFluidStack> {
 
@@ -40,9 +37,9 @@ public class FluidCellInventory extends CellInventory<IAEFluidStack> {
     }
 
     @Override
-    protected IPartitionList<IAEFluidStack> createPartitionList(boolean hasFuzzy, IAEStackInventory config,
-            FuzzyMode fzMode, boolean hasOreFilter, String filter) {
-        final IItemList<IAEFluidStack> priorityList = AEApi.instance().storage().createFluidList();
+    protected IPartitionList createPartitionList(boolean hasFuzzy, IAEStackInventory config, FuzzyMode fzMode,
+            boolean hasOreFilter, String filter) {
+        final IPartitionList.Builder builder = IPartitionList.builder();
         for (int x = 0; x < config.getSizeInventory(); x++) {
             final IAEStack<?> stack = config.getAEStackInSlot(x);
             final IAEFluidStack fluid = stack instanceof IAEFluidStack fluidStack ? fluidStack
@@ -51,7 +48,7 @@ public class FluidCellInventory extends CellInventory<IAEFluidStack> {
                             : null;
             if (fluid != null) {
                 fluid.setStackSize(1);
-                priorityList.add(fluid);
+                builder.add(fluid.getKey());
 
                 if (stack instanceof IAEItemStack) {
                     config.putAEStackInSlot(x, fluid);
@@ -60,7 +57,6 @@ public class FluidCellInventory extends CellInventory<IAEFluidStack> {
             }
         }
 
-        return priorityList.isEmpty() ? super.createPartitionList(hasFuzzy, config, fzMode, hasOreFilter, filter)
-                : new PrecisePriorityList<>(priorityList);
+        return builder.build();
     }
 }

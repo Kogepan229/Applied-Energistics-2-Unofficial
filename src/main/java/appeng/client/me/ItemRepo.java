@@ -47,7 +47,7 @@ import appeng.util.ItemSorters;
 import appeng.util.Platform;
 import appeng.util.item.OreHelper;
 import appeng.util.item.OreReference;
-import appeng.util.prioitylist.IPartitionList;
+import appeng.util.prioritylist.IPartitionList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2BooleanMap;
@@ -289,7 +289,7 @@ public class ItemRepo implements IDisplayRepo {
                 continue;
             }
 
-            if (this.myPartitionList != null && !this.myPartitionList.isListed(is)) {
+            if (this.myPartitionList != null && !this.myPartitionList.isListed(is.getKey())) {
                 continue;
             }
 

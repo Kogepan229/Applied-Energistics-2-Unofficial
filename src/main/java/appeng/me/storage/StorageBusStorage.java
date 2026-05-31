@@ -14,6 +14,8 @@ import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.MEStorage;
+import appeng.util.prioritylist.DefaultPriorityList;
+import appeng.util.prioritylist.IPartitionList;
 import appeng.util.prioritylist.KeyFilter;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
@@ -23,8 +25,8 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
     private AccessRestriction access = AccessRestriction.READ_WRITE;
     private IncludeExclude partitionMode = IncludeExclude.WHITELIST;
     private KeyFilter storageFilter = KeyFilter.empty();
-    private KeyFilter insertFilter = KeyFilter.empty();
-    private KeyFilter extractFilter = KeyFilter.empty();
+    private IPartitionList insertFilter = DefaultPriorityList.INSTANCE;
+    private IPartitionList extractFilter = DefaultPriorityList.INSTANCE;
     private boolean filterAvailableContents;
     private boolean voidOverflow;
     private boolean visibleWithoutReadAccess;
@@ -54,12 +56,22 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
         this.storageFilter = storageFilter == null ? KeyFilter.empty() : storageFilter;
     }
 
+    public void setInsertFilter(@Nullable IPartitionList insertFilter) {
+        this.insertFilter = insertFilter == null ? DefaultPriorityList.INSTANCE : insertFilter;
+    }
+
     public void setInsertFilter(@Nullable KeyFilter insertFilter) {
-        this.insertFilter = insertFilter == null ? KeyFilter.empty() : insertFilter;
+        this.insertFilter = insertFilter == null ? DefaultPriorityList.INSTANCE
+                : new KeyFilterPartitionList(insertFilter);
+    }
+
+    public void setExtractFilter(@Nullable IPartitionList extractFilter) {
+        this.extractFilter = extractFilter == null ? DefaultPriorityList.INSTANCE : extractFilter;
     }
 
     public void setExtractFilter(@Nullable KeyFilter extractFilter) {
-        this.extractFilter = extractFilter == null ? KeyFilter.empty() : extractFilter;
+        this.extractFilter = extractFilter == null ? DefaultPriorityList.INSTANCE
+                : new KeyFilterPartitionList(extractFilter);
     }
 
     public void setFilterAvailableContents(boolean filterAvailableContents) {
@@ -112,7 +124,7 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
             return false;
         }
         if (this.partitionMode == IncludeExclude.WHITELIST && !this.insertFilter.isEmpty()
-                && this.insertFilter.matches(what)) {
+                && this.insertFilter.isListed(what)) {
             return true;
         }
         return super.isPreferredStorageFor(what, source) || this.extract(what, 1, Actionable.SIMULATE, source) > 0;
@@ -203,16 +215,14 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
         if (this.insertFilter.isEmpty()) {
             return true;
         }
-        boolean listed = this.insertFilter.matches(what);
-        return this.partitionMode == IncludeExclude.WHITELIST ? listed : !listed;
+        return this.insertFilter.matchesFilter(what, this.partitionMode);
     }
 
     protected boolean passesExtractFilter(AEKey what) {
         if (this.extractFilter.isEmpty()) {
             return true;
         }
-        boolean listed = this.extractFilter.matches(what);
-        return this.partitionMode == IncludeExclude.WHITELIST ? listed : !listed;
+        return this.extractFilter.matchesFilter(what, this.partitionMode);
     }
 
     private boolean passesStorageFilter(AEKey what) {
@@ -221,5 +231,29 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
 
     private boolean passesAvailableContentsFilter(AEKey what) {
         return passesStorageFilter(what) && (!this.shouldFilterAvailableContents() || passesExtractFilter(what));
+    }
+
+    private static final class KeyFilterPartitionList implements IPartitionList {
+
+        private final KeyFilter filter;
+
+        private KeyFilterPartitionList(KeyFilter filter) {
+            this.filter = filter;
+        }
+
+        @Override
+        public boolean isListed(AEKey input) {
+            return this.filter.matches(input);
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return this.filter.isEmpty();
+        }
+
+        @Override
+        public Iterable<AEKey> getItems() {
+            return this.filter.getKeys();
+        }
     }
 }

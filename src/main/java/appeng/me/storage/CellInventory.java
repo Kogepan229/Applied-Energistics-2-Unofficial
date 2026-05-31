@@ -46,9 +46,9 @@ import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.tile.inventory.IAEStackInventory;
-import appeng.util.prioitylist.DefaultPriorityList;
-import appeng.util.prioitylist.FuzzyPriorityList;
-import appeng.util.prioitylist.IPartitionList;
+import appeng.util.prioritylist.DefaultPriorityList;
+import appeng.util.prioritylist.FuzzyPriorityList;
+import appeng.util.prioritylist.IPartitionList;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 public abstract class CellInventory<StackType extends IAEStack<StackType>> implements ICellInventory<StackType> {
@@ -67,7 +67,7 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
     private boolean cardDistribution = false;
     private boolean sticky = false;
     private IncludeExclude partitionMode = IncludeExclude.WHITELIST;
-    private IPartitionList<StackType> partitionList = new DefaultPriorityList<>();
+    private IPartitionList partitionList = DefaultPriorityList.INSTANCE;
     private byte restrictionTypes = 0;
     private long restrictionLong = 0;
     private int typeWeight = 1;
@@ -199,14 +199,9 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
             return null;
         }
 
-        if (!this.partitionList.isEmpty()) {
-            final boolean listed = this.partitionList.isListed(input);
-            if (this.partitionMode == IncludeExclude.WHITELIST && !listed) {
-                return input;
-            }
-            if (this.partitionMode == IncludeExclude.BLACKLIST && listed) {
-                return input;
-            }
+        final AEKey inputKey = input.getKey();
+        if (!this.partitionList.matchesFilter(inputKey, this.partitionMode)) {
+            return input;
         }
 
         if (this.cellType.isBlackListed(input)) {
@@ -229,8 +224,6 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
         if (mode == Actionable.MODULATE && input.isCraftable()) {
             input.setCraftable(false);
         }
-
-        final AEKey inputKey = input.getKey();
 
         final long currentAmount = this.cellStacks.get(inputKey);
 
@@ -484,7 +477,7 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
         if (stack == null) {
             return false;
         }
-        if (this.partitionMode == IncludeExclude.WHITELIST && this.partitionList.isListed(stack)) {
+        if (this.partitionMode == IncludeExclude.WHITELIST && this.partitionList.isListed(what)) {
             return true;
         }
         return this.cellStacks.get(what) > 0;
@@ -565,9 +558,9 @@ public abstract class CellInventory<StackType extends IAEStack<StackType>> imple
         return this.partitionMode;
     }
 
-    protected IPartitionList<StackType> createPartitionList(boolean hasFuzzy, IAEStackInventory config,
-            FuzzyMode fzMode, boolean hasOreFilter, String filter) {
-        return new DefaultPriorityList<>();
+    protected IPartitionList createPartitionList(boolean hasFuzzy, IAEStackInventory config, FuzzyMode fzMode,
+            boolean hasOreFilter, String filter) {
+        return DefaultPriorityList.INSTANCE;
     }
 
     @Override

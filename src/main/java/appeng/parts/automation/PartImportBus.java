@@ -21,6 +21,7 @@ import appeng.api.config.PowerMultiplier;
 import appeng.api.config.Upgrades;
 import appeng.api.networking.energy.IEnergyGrid;
 import appeng.api.networking.energy.IEnergySource;
+import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEItemStack;
@@ -32,7 +33,7 @@ import appeng.util.Platform;
 import appeng.util.inv.IInventoryDestination;
 import appeng.util.inv.ItemSlot;
 import appeng.util.item.AEItemStack;
-import appeng.util.prioitylist.OreFilteredList;
+import appeng.util.prioritylist.OreKeyFilter;
 
 public class PartImportBus extends PartBaseImportBus<IAEItemStack> implements IInventoryDestination {
 
@@ -202,12 +203,16 @@ public class PartImportBus extends PartBaseImportBus<IAEItemStack> implements II
             final FuzzyMode fzMode) {
         if (!(myTarget instanceof InventoryAdaptor myAdaptor)) return false;
         if (!oreFilterString.isEmpty()) {
-            if (filterPredicate == null) filterPredicate = OreFilteredList.makeFilter(oreFilterString);
+            if (filterPredicate == null) filterPredicate = OreKeyFilter.makeFilter(oreFilterString);
             for (ItemSlot slot : myAdaptor) {
                 if (this.itemToSend <= 0) break;
-                if (slot.isExtractable() && filterPredicate != null && filterPredicate.test(slot.getAEItemStack())) {
+                final IAEItemStack stack = slot.getAEItemStack();
+                final AEKey key = stack == null ? null : stack.getKey();
+                if (slot.isExtractable() && key instanceof AEItemKey itemKey
+                        && filterPredicate != null
+                        && filterPredicate.test(itemKey)) {
                     while (this.itemToSend > 0) {
-                        if (this.importStuff(myAdaptor, slot.getAEItemStack(), inv, energy, fzMode)) break;
+                        if (this.importStuff(myAdaptor, stack, inv, energy, fzMode)) break;
                     }
                 }
             }

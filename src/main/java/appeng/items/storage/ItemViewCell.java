@@ -25,15 +25,12 @@ import org.jetbrains.annotations.Nullable;
 
 import com.gtnewhorizon.gtnhlib.item.ItemStackNBT;
 
-import appeng.api.AEApi;
 import appeng.api.config.FuzzyMode;
 import appeng.api.config.Upgrades;
 import appeng.api.implementations.items.IUpgradeModule;
 import appeng.api.storage.ICellWorkbenchItem;
-import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
-import appeng.api.storage.data.IItemList;
 import appeng.core.features.AEFeature;
 import appeng.core.localization.ButtonToolTips;
 import appeng.core.localization.GuiText;
@@ -43,11 +40,9 @@ import appeng.items.contents.CellConfigLegacy;
 import appeng.items.contents.CellUpgrades;
 import appeng.tile.inventory.IAEStackInventory;
 import appeng.util.Platform;
-import appeng.util.prioitylist.FuzzyPriorityList;
-import appeng.util.prioitylist.IPartitionList;
-import appeng.util.prioitylist.MergedPriorityList;
-import appeng.util.prioitylist.OreFilteredList;
-import appeng.util.prioitylist.PrecisePriorityList;
+import appeng.util.prioritylist.IPartitionList;
+import appeng.util.prioritylist.MergedPriorityList;
+import appeng.util.prioritylist.OreKeyFilter;
 
 public class ItemViewCell extends AEBaseItem implements ICellWorkbenchItem {
 
@@ -57,10 +52,10 @@ public class ItemViewCell extends AEBaseItem implements ICellWorkbenchItem {
         this.setMaxStackSize(1);
     }
 
-    public static IPartitionList<IAEItemStack> createFilter(final ItemStack[] list) {
-        IPartitionList<IAEItemStack> myPartitionList = null;
+    public static IPartitionList createFilter(final ItemStack[] list) {
+        IPartitionList myPartitionList = null;
 
-        final MergedPriorityList<IAEItemStack> myMergedList = new MergedPriorityList<>();
+        final MergedPriorityList myMergedList = new MergedPriorityList();
 
         for (final ItemStack currentViewCell : list) {
             if (currentViewCell == null) {
@@ -93,23 +88,23 @@ public class ItemViewCell extends AEBaseItem implements ICellWorkbenchItem {
                 }
 
                 if (hasOreFilter && !filter.isEmpty()) {
-                    myMergedList.addNewList(new OreFilteredList(filter), !hasInverter);
+                    myMergedList.addNewList(new OreKeyFilter(filter), !hasInverter);
                 } else {
-                    final IItemList priorityList = AEApi.instance().storage().createAEStackList();
+                    final IPartitionList.Builder builder = IPartitionList.builder();
+                    if (hasFuzzy) {
+                        builder.fuzzyMode(fzMode);
+                    }
 
                     for (int x = 0; x < config.getSizeInventory(); x++) {
                         final IAEStack<?> aes = config.getAEStackInSlot(x);
                         if (aes != null) {
-                            priorityList.add(aes);
+                            builder.add(aes.getKey());
                         }
                     }
 
+                    final IPartitionList priorityList = builder.build();
                     if (!priorityList.isEmpty()) {
-                        if (hasFuzzy) {
-                            myMergedList.addNewList(new FuzzyPriorityList(priorityList, fzMode), !hasInverter);
-                        } else {
-                            myMergedList.addNewList(new PrecisePriorityList(priorityList), !hasInverter);
-                        }
+                        myMergedList.addNewList(priorityList, !hasInverter);
                     }
                 }
                 myPartitionList = myMergedList;

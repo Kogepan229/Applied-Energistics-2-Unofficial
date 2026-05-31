@@ -132,7 +132,7 @@ import appeng.util.item.AESharedNBT;
 import appeng.util.item.AEStack;
 import appeng.util.item.OreHelper;
 import appeng.util.item.OreReference;
-import appeng.util.prioitylist.IPartitionList;
+import appeng.util.prioritylist.IPartitionList;
 import baubles.api.BaublesApi;
 import buildcraft.api.tools.IToolWrench;
 import cofh.api.item.IToolHammer;
@@ -1547,7 +1547,7 @@ public class Platform {
     public static ItemStack extractItemsByRecipe(final IEnergySource energySrc, final BaseActionSource mySrc,
             final MEStorage src, final World w, final IRecipe r, final ItemStack output, final InventoryCrafting ci,
             final ItemStack providedTemplate, final int slot, final KeyCounter items, final Actionable realForFake,
-            final IPartitionList<IAEItemStack> filter) {
+            final IPartitionList filter) {
         return extractItemsByRecipe(
                 energySrc,
                 mySrc,
@@ -1567,7 +1567,7 @@ public class Platform {
     public static ItemStack extractItemsByRecipe(final IEnergySource energySrc, final BaseActionSource mySrc,
             final MEStorage src, final World w, final IRecipe r, final ItemStack output, final InventoryCrafting ci,
             final ItemStack providedTemplate, final int slot, final KeyCounter items, final Actionable realForFake,
-            final IPartitionList<IAEItemStack> filter, int multiple) {
+            final IPartitionList filter, int multiple) {
         if (energySrc.extractAEPower(multiple, Actionable.SIMULATE, PowerMultiplier.CONFIG) > 0.9) {
             if (providedTemplate == null) {
                 return null;
@@ -1580,7 +1580,7 @@ public class Platform {
 
             final IAEItemStack aeReq = requestKey.toAEStack(multiple);
 
-            if (filter == null || filter.isListed(aeReq)) {
+            if (filter == null || filter.isListed(requestKey)) {
                 final long extracted = src.extract(requestKey, multiple, realForFake, mySrc);
                 if (extracted > 0) {
                     energySrc.extractAEPower(multiple, realForFake, PowerMultiplier.CONFIG);
@@ -1607,8 +1607,7 @@ public class Platform {
                         cp.stackSize = 1;
                         ci.setInventorySlotContents(slot, cp);
                         if (r.matches(ci, w) && Platform.isSameItem(r.getCraftingResult(ci), output)) {
-                            final IAEItemStack ax = itemKey.toAEStack(multiple);
-                            if (filter == null || filter.isListed(ax)) {
+                            if (filter == null || filter.isListed(itemKey)) {
                                 final long extracted = src.extract(itemKey, multiple, realForFake, mySrc);
                                 if (extracted > 0) {
                                     energySrc.extractAEPower(multiple, realForFake, PowerMultiplier.CONFIG);

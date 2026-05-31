@@ -19,6 +19,7 @@ import appeng.api.config.Settings;
 import appeng.api.config.Upgrades;
 import appeng.api.networking.crafting.ICraftingRequester;
 import appeng.api.networking.energy.IEnergyGrid;
+import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.MEStorage;
@@ -27,7 +28,7 @@ import appeng.api.storage.data.IAEStackType;
 import appeng.helpers.Reflected;
 import appeng.me.GridAccessException;
 import appeng.util.InventoryAdaptor;
-import appeng.util.prioitylist.OreFilteredList;
+import appeng.util.prioritylist.OreKeyFilter;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 public class PartExportBus extends PartBaseExportBus<IAEItemStack> implements ICraftingRequester {
@@ -101,13 +102,15 @@ public class PartExportBus extends PartBaseExportBus<IAEItemStack> implements IC
     @Override
     protected void doOreDict(IEnergyGrid energy, MEStorage gridInv) {
         if (!oreFilterString.isEmpty()) {
-            if (filterPredicate == null) filterPredicate = OreFilteredList.makeFilter(oreFilterString);
+            if (filterPredicate == null) filterPredicate = OreKeyFilter.makeFilter(oreFilterString);
 
             KeyCounter available = new KeyCounter();
             gridInv.getAvailableStacks(available);
             for (Object2LongMap.Entry<AEKey> entry : available) {
                 if (entry.getKey().toAEStack(entry.getLongValue()) instanceof IAEItemStack stack) {
-                    if (filterPredicate == null || !this.filterPredicate.test(stack)) continue;
+                    if (!(entry.getKey() instanceof AEItemKey itemKey) || filterPredicate == null
+                            || !this.filterPredicate.test(itemKey))
+                        continue;
                     this.pushItemIntoTarget(energy, gridInv, stack);
                     if (this.itemToSend <= 0) break;
                 }

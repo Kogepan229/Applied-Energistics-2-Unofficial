@@ -24,7 +24,7 @@ import appeng.core.AELog;
 import codechicken.nei.FormattedTextField.TextFormatter;
 import cpw.mods.fml.common.Optional;
 
-public class OreKeyFilter implements KeyFilter {
+public class OreKeyFilter implements KeyFilter, IPartitionList {
 
     @Optional.Interface(modid = "NotEnoughItems", iface = "codechicken.nei.FormattedTextField.TextFormatter")
     public static class OreFilterTextFormatter implements TextFormatter {
@@ -96,6 +96,11 @@ public class OreKeyFilter implements KeyFilter {
 
     @Override
     public boolean matches(@Nullable AEKey input) {
+        return this.isListed(input);
+    }
+
+    @Override
+    public boolean isListed(@Nullable AEKey input) {
         return input instanceof AEItemKey itemKey && this.filterPredicate != null && this.filterPredicate.test(itemKey);
     }
 
@@ -106,6 +111,11 @@ public class OreKeyFilter implements KeyFilter {
 
     @Override
     public Iterable<AEKey> getKeys() {
+        return Collections.emptyList();
+    }
+
+    @Override
+    public Iterable<AEKey> getItems() {
         return Collections.emptyList();
     }
 

@@ -16,9 +16,6 @@ import static appeng.util.Platform.writeStackNBT;
 import static appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE;
 import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
 
-import java.util.ArrayList;
-import java.util.List;
-
 import net.minecraft.client.renderer.RenderBlocks;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
@@ -92,10 +89,10 @@ import appeng.parts.automation.PartUpgradeable;
 import appeng.tile.inventory.IAEStackInventory;
 import appeng.transformer.annotations.Integration.Method;
 import appeng.util.Platform;
-import appeng.util.prioritylist.FuzzyKeyFilter;
+import appeng.util.prioritylist.DefaultPriorityList;
+import appeng.util.prioritylist.IPartitionList;
 import appeng.util.prioritylist.KeyFilter;
 import appeng.util.prioritylist.OreKeyFilter;
-import appeng.util.prioritylist.PreciseKeyFilter;
 import buildcraft.api.transport.IPipeTile.PipeType;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
@@ -648,7 +645,7 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
         final AccessRestriction currentAccess = (AccessRestriction) this.getConfigManager().getSetting(Settings.ACCESS);
         final IncludeExclude partitionMode = this.getInstalledUpgrades(Upgrades.INVERTER) > 0 ? IncludeExclude.BLACKLIST
                 : IncludeExclude.WHITELIST;
-        final KeyFilter partitionFilter = this.createKeyPartitionFilter();
+        final IPartitionList partitionFilter = this.createPartitionList();
         final AEKeyType keyType = this.getKeyType();
 
         this.mountedStorage.setAccessRestriction(currentAccess);
@@ -666,7 +663,7 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
         if (currentExtractionMode == ExtractionMode.STRICT) {
             extractFilterActive |= currentAccess == AccessRestriction.READ_WRITE;
         }
-        this.mountedStorage.setExtractFilter(extractFilterActive ? partitionFilter : KeyFilter.empty());
+        this.mountedStorage.setExtractFilter(extractFilterActive ? partitionFilter : DefaultPriorityList.INSTANCE);
         this.mountedStorage.setFilterAvailableContents(extractFilterActive);
     }
 
@@ -709,12 +706,16 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
         }
     }
 
-    private KeyFilter createKeyPartitionFilter() {
+    private IPartitionList createPartitionList() {
         if (!this.oreFilterString.isEmpty()) {
             return new OreKeyFilter(this.oreFilterString);
         }
 
-        final List<AEKey> keys = new ArrayList<>();
+        final IPartitionList.Builder builder = IPartitionList.builder();
+        if (this.getStackType() == ITEM_STACK_TYPE && this.getInstalledUpgrades(Upgrades.FUZZY) > 0) {
+            builder.fuzzyMode((FuzzyMode) this.getConfigManager().getSetting(Settings.FUZZY_MODE));
+        }
+
         final int slotsToUse = 18 + this.getInstalledUpgrades(Upgrades.CAPACITY) * 9;
         for (int x = 0; x < this.config.getSizeInventory() && x < slotsToUse; x++) {
             IAEStack<?> stack = this.config.getAEStackInSlot(x);
@@ -726,14 +727,11 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
             }
 
             if (stack != null) {
-                keys.add(stack.getKey());
+                builder.add(stack.getKey());
             }
         }
 
-        if (this.getStackType() == ITEM_STACK_TYPE && this.getInstalledUpgrades(Upgrades.FUZZY) > 0) {
-            return new FuzzyKeyFilter(keys, (FuzzyMode) this.getConfigManager().getSetting(Settings.FUZZY_MODE));
-        }
-        return new PreciseKeyFilter(keys);
+        return builder.build();
     }
 
     private void checkInterfaceVsStorageBus(final TileEntity target, final ForgeDirection side) {

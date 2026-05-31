@@ -41,7 +41,6 @@ import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
-import appeng.api.AEApi;
 import appeng.api.config.Actionable;
 import appeng.api.config.FuzzyMode;
 import appeng.api.config.IncludeExclude;
@@ -57,20 +56,17 @@ import appeng.api.storage.StorageMounts;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
-import appeng.api.storage.data.IItemList;
 import appeng.client.texture.CableBusTextures;
 import appeng.core.AEConfig;
 import appeng.util.Platform;
-import appeng.util.prioitylist.DefaultPriorityList;
-import appeng.util.prioitylist.FuzzyPriorityList;
-import appeng.util.prioitylist.IPartitionList;
-import appeng.util.prioitylist.PrecisePriorityList;
+import appeng.util.prioritylist.DefaultPriorityList;
+import appeng.util.prioritylist.IPartitionList;
 
 public class PartFormationPlane extends PartBaseFormationPlane implements IStorageProvider {
 
     private final MEStorage storage = new InWorldStorage();
     private IncludeExclude partitionMode = IncludeExclude.WHITELIST;
-    private IPartitionList<IAEItemStack> partitionList = new DefaultPriorityList<>();
+    private IPartitionList partitionList = DefaultPriorityList.INSTANCE;
     private EntityPlayer owner = null;
 
     public PartFormationPlane(final ItemStack is) {
@@ -91,21 +87,18 @@ public class PartFormationPlane extends PartBaseFormationPlane implements IStora
         this.partitionMode = this.getInstalledUpgrades(Upgrades.INVERTER) > 0 ? IncludeExclude.BLACKLIST
                 : IncludeExclude.WHITELIST;
 
-        final IItemList<IAEItemStack> priorityList = AEApi.instance().storage().createItemList();
+        final IPartitionList.Builder builder = IPartitionList.builder();
+        if (this.getInstalledUpgrades(Upgrades.FUZZY) > 0) {
+            builder.fuzzyMode((FuzzyMode) this.getConfigManager().getSetting(Settings.FUZZY_MODE));
+        }
 
         final int slotsToUse = 18 + this.getInstalledUpgrades(Upgrades.CAPACITY) * 9;
         for (int x = 0; x < this.Config.getSizeInventory() && x < slotsToUse; x++) {
             if (!(this.Config.getAEStackInSlot(x) instanceof IAEItemStack ais)) continue;
-            priorityList.add(ais);
+            builder.add(ais.getKey());
         }
 
-        if (this.getInstalledUpgrades(Upgrades.FUZZY) > 0) {
-            this.partitionList = new FuzzyPriorityList(
-                    priorityList,
-                    (FuzzyMode) this.getConfigManager().getSetting(Settings.FUZZY_MODE));
-        } else {
-            this.partitionList = new PrecisePriorityList(priorityList);
-        }
+        this.partitionList = builder.build();
 
         IStorageProvider.requestUpdate(this.getProxy().getNode());
     }
@@ -117,19 +110,15 @@ public class PartFormationPlane extends PartBaseFormationPlane implements IStora
         }
     }
 
-    private boolean canAccept(final IAEItemStack input) {
+    private boolean canAccept(final AEKey input) {
         if (input == null) {
             return false;
         }
 
-        if (this.partitionMode == IncludeExclude.BLACKLIST && this.partitionList.isListed(input)) {
-            return false;
-        }
-        return this.partitionList.isEmpty() || this.partitionMode == IncludeExclude.BLACKLIST
-                || this.partitionList.isListed(input);
+        return this.partitionList.matchesFilter(input, this.partitionMode);
     }
 
-    private boolean isPrioritized(final IAEItemStack input) {
+    private boolean isPrioritized(final AEKey input) {
         return this.partitionMode == IncludeExclude.WHITELIST && this.partitionList.isListed(input);
     }
 
@@ -376,8 +365,8 @@ public class PartFormationPlane extends PartBaseFormationPlane implements IStora
         @Override
         public boolean isPreferredStorageFor(AEKey what, BaseActionSource source) {
             final IAEItemStack stack = this.toItemStack(what, 1);
-            return stack != null && PartFormationPlane.this.canAccept(stack)
-                    && PartFormationPlane.this.isPrioritized(stack);
+            return stack != null && PartFormationPlane.this.canAccept(what)
+                    && PartFormationPlane.this.isPrioritized(what);
         }
 
         @Override
@@ -388,7 +377,7 @@ public class PartFormationPlane extends PartBaseFormationPlane implements IStora
             }
 
             final IAEItemStack stack = this.toItemStack(what, amount);
-            if (stack == null || !PartFormationPlane.this.canAccept(stack)) {
+            if (stack == null || !PartFormationPlane.this.canAccept(what)) {
                 return 0;
             }
 

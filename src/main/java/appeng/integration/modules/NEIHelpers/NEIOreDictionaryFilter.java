@@ -6,10 +6,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.item.ItemStack;
 
-import appeng.api.AEApi;
-import appeng.api.storage.data.IAEItemStack;
+import appeng.api.stacks.AEItemKey;
 import appeng.client.gui.implementations.GuiOreFilter;
-import appeng.util.prioitylist.OreFilteredList;
+import appeng.util.prioritylist.OreKeyFilter;
 import codechicken.nei.api.ItemFilter;
 import codechicken.nei.api.ItemFilter.ItemFilterProvider;
 
@@ -32,15 +31,16 @@ public class NEIOreDictionaryFilter implements ItemFilterProvider {
 
     public static class Filter implements ItemFilter {
 
-        private Predicate<IAEItemStack> list;
+        private Predicate<AEItemKey> list;
 
         public Filter(String pattern) {
-            this.list = OreFilteredList.makeFilter(pattern);
+            this.list = OreKeyFilter.makeFilter(pattern);
         }
 
         @Override
         public boolean matches(ItemStack itemStack) {
-            return this.list == null || list.test(AEApi.instance().storage().createItemStack(itemStack));
+            AEItemKey key = AEItemKey.of(itemStack);
+            return this.list == null || key != null && list.test(key);
         }
     }
 }

@@ -24,17 +24,15 @@ import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.items.storage.ItemVoidStorageCell;
 import appeng.tile.inventory.IAEStackInventory;
-import appeng.util.prioritylist.FuzzyKeyFilter;
-import appeng.util.prioritylist.KeyFilter;
+import appeng.util.prioritylist.IPartitionList;
 import appeng.util.prioritylist.OreKeyFilter;
-import appeng.util.prioritylist.PreciseKeyFilter;
 
 public class VoidCellInventory<StackType extends IAEStack<StackType>> implements ICellInventory<StackType> {
 
     private final ItemStack cellItem;
     private final ItemVoidStorageCell cellType;
     private final IncludeExclude partitionMode;
-    private final KeyFilter partitionFilter;
+    private final IPartitionList partitionFilter;
     private final boolean sticky;
     private final boolean fuzzy;
 
@@ -240,25 +238,28 @@ public class VoidCellInventory<StackType extends IAEStack<StackType>> implements
         if (this.partitionFilter.isEmpty()) {
             return true;
         }
-        boolean listed = this.partitionFilter.matches(what);
-        return this.partitionMode == IncludeExclude.WHITELIST ? listed : !listed;
+        return this.partitionFilter.matchesFilter(what, this.partitionMode);
     }
 
-    private KeyFilter createPartitionFilter(boolean hasFuzzy, boolean hasOreFilter) {
+    private IPartitionList createPartitionFilter(boolean hasFuzzy, boolean hasOreFilter) {
         String oreFilter = this.getOreFilter();
         if (hasOreFilter && !oreFilter.isEmpty()) {
             return new OreKeyFilter(oreFilter);
         }
 
-        java.util.List<AEKey> keys = new java.util.ArrayList<>();
+        IPartitionList.Builder builder = IPartitionList.builder();
+        if (hasFuzzy) {
+            builder.fuzzyMode(this.getFuzzyMode());
+        }
+
         IAEStackInventory config = this.getConfigAEInventory();
         for (int i = 0; i < config.getSizeInventory(); i++) {
             IAEStack<?> stack = config.getAEStackInSlot(i);
             if (stack != null) {
-                keys.add(stack.getKey());
+                builder.add(stack.getKey());
             }
         }
 
-        return hasFuzzy ? new FuzzyKeyFilter(keys, this.getFuzzyMode()) : new PreciseKeyFilter(keys);
+        return builder.build();
     }
 }

@@ -49,7 +49,7 @@ import appeng.items.storage.ItemViewCell;
 import appeng.util.InventoryAdaptor;
 import appeng.util.Platform;
 import appeng.util.item.AEItemStack;
-import appeng.util.prioitylist.IPartitionList;
+import appeng.util.prioritylist.IPartitionList;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 
@@ -143,7 +143,7 @@ public class PacketNEIRecipe extends AppEngPacket {
 
         final MEStorage storage = inv.getInventory();
         final KeyCounter all = inv.getCachedInventory();
-        final IPartitionList<IAEItemStack> filter = ItemViewCell.createFilter(cct.getViewCells());
+        final IPartitionList filter = ItemViewCell.createFilter(cct.getViewCells());
 
         for (int x = 0; x < craftMatrix.getSizeInventory(); x++) {
             final ItemStack patternItem = testInv.getStackInSlot(x);
@@ -197,7 +197,7 @@ public class PacketNEIRecipe extends AppEngPacket {
                         final IAEItemStack request = AEItemStack.create(this.recipe[x][y]);
                         final AEItemKey key = AEItemKey.of(this.recipe[x][y]);
                         if (request != null && key != null) {
-                            if (filter == null || filter.isListed(request)) {
+                            if (filter == null || filter.isListed(key)) {
                                 request.setStackSize(1);
                                 final long extracted = Platform
                                         .poweredExtraction(energy, storage, key, 1, cct.getActionSource());
