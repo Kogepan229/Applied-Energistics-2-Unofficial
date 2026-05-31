@@ -17,12 +17,11 @@ import net.minecraft.inventory.IInventory;
 import net.minecraft.item.ItemStack;
 
 import appeng.api.config.FuzzyMode;
-import appeng.api.storage.data.IAEStack;
 import appeng.items.contents.CellConfigLegacy;
 import appeng.items.contents.CellConfigLegacyWrapper;
 import appeng.tile.inventory.IAEStackInventory;
 
-public interface ICellInventory<StackType extends IAEStack<StackType>> extends StorageCell {
+public interface ICellInventory extends StorageCell {
 
     /**
      * @return the item stack of this storage cell.
@@ -104,11 +103,6 @@ public interface ICellInventory<StackType extends IAEStack<StackType>> extends S
      * @return how many more items can be stored.
      */
     long getRemainingItemCount();
-
-    /**
-     * @return how many more items can be stored with Distribution card.
-     */
-    long getRemainingItemsCountDist(StackType l);
 
     /**
      * @return how many items can be added without consuming another byte.

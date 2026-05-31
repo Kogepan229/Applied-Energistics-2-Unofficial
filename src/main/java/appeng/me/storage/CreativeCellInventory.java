@@ -35,20 +35,18 @@ import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
-import appeng.api.storage.data.IItemList;
 import appeng.items.contents.CellConfig;
 import appeng.tile.inventory.IAEStackInventory;
 
-public class CreativeCellInventory<StackType extends IAEStack<StackType>> implements ICellInventory<StackType> {
+public class CreativeCellInventory implements ICellInventory {
 
-    private final IItemList<StackType> listCache;
+    private final KeyCounter listCache = new KeyCounter();
     private final ItemStack cellItem;
     private final IStorageCell cellType;
 
     public CreativeCellInventory(final ItemStack o) {
         this.cellItem = o;
         this.cellType = (IStorageCell) o.getItem();
-        this.listCache = (IItemList<StackType>) this.getStackType().createPrimitiveList();
 
         final IAEStackInventory cc = o.getItem() instanceof IStorageCell sc ? sc.getConfigAEInventory(o)
                 : new IAEStackInventory(null, 0);
@@ -60,7 +58,7 @@ public class CreativeCellInventory<StackType extends IAEStack<StackType>> implem
                 }
 
                 aes.setStackSize((long) (Math.pow(2, 52) - 1));
-                this.listCache.add((StackType) aes);
+                this.listCache.add(aes.getKey(), aes.getStackSize());
             }
         }
     }
@@ -69,34 +67,26 @@ public class CreativeCellInventory<StackType extends IAEStack<StackType>> implem
     @NullMarked
     public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
         MEStorage.checkPreconditions(what, amount, mode, source);
-        final StackType stack = this.toCellStack(what, amount);
-        return stack != null && this.listCache.findPrecise(stack) != null ? amount : 0;
+        return this.canStore(what) && this.listCache.get(what) > 0 ? amount : 0;
     }
 
     @Override
     @NullMarked
     public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
         MEStorage.checkPreconditions(what, amount, mode, source);
-        final StackType stack = this.toCellStack(what, amount);
-        return stack != null && this.listCache.findPrecise(stack) != null ? amount : 0;
+        return this.canStore(what) && this.listCache.get(what) > 0 ? amount : 0;
     }
 
     @Override
     @NullMarked
     public void getAvailableStacks(KeyCounter out) {
-        for (final StackType stack : this.listCache) {
-            final AEKey key = stack.getKey();
-            if (key != null) {
-                out.add(key, stack.getStackSize());
-            }
-        }
+        out.addAll(this.listCache);
     }
 
     @Override
     @NullMarked
     public boolean isPreferredStorageFor(AEKey what, BaseActionSource source) {
-        final StackType stack = this.toCellStack(what, 1);
-        return stack != null && this.listCache.findPrecise(stack) != null;
+        return this.canStore(what) && this.listCache.get(what) > 0;
     }
 
     @Override
@@ -113,12 +103,8 @@ public class CreativeCellInventory<StackType extends IAEStack<StackType>> implem
     @Override
     public void persist() {}
 
-    private StackType toCellStack(AEKey what, long amount) {
-        final IAEStack<?> stack = what.toAEStack(amount);
-        if (stack.getStackType() != this.getStackType()) {
-            return null;
-        }
-        return (StackType) stack;
+    private boolean canStore(AEKey what) {
+        return this.getStackType().getId().equals(what.getType().getId());
     }
 
     @Nonnull
@@ -199,11 +185,6 @@ public class CreativeCellInventory<StackType extends IAEStack<StackType>> implem
 
     @Override
     public long getRemainingItemCount() {
-        return 0;
-    }
-
-    @Override
-    public long getRemainingItemsCountDist(StackType l) {
         return 0;
     }
 

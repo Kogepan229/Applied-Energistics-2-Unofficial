@@ -43,7 +43,7 @@ public class ItemVoidStorageCell extends AEBaseItem implements ICellWorkbenchIte
         lines.add(0 + " " + GuiText.Of.getLocal() + " \u00A7k9999\u00A77 " + GuiText.BytesUsed.getLocal());
         if (stack.getItem() instanceof ItemVoidStorageCell cell) {
             StorageCell storage = VoidCellInventory.getCell(stack, cell.getStackType());
-            if (storage instanceof VoidCellInventory<?>inv && inv.isPreformatted()) {
+            if (storage instanceof VoidCellInventory inv && inv.isPreformatted()) {
                 String filter = cell.getOreFilter(stack);
                 if (filter.isEmpty()) {
                     final String list = (inv.getIncludeExcludeMode() == IncludeExclude.WHITELIST ? GuiText.Included

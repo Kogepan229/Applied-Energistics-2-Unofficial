@@ -65,7 +65,7 @@ public abstract class AEBasePortableCell extends AEBasePoweredItem implements IS
         super.addCheckedInformation(stack, player, lines, displayMoreInfo);
 
         StorageCell inventory = AEApi.instance().registries().cell().getCellInventory(stack, null, this.getStackType());
-        if (inventory instanceof ICellInventory<?>cd) {
+        if (inventory instanceof ICellInventory cd) {
             lines.add(
                     EnumChatFormatting.WHITE + NumberFormat.getInstance().format(cd.getUsedBytes())
                             + EnumChatFormatting.GRAY

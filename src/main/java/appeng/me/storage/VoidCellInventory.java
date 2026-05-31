@@ -27,7 +27,7 @@ import appeng.tile.inventory.IAEStackInventory;
 import appeng.util.prioritylist.IPartitionList;
 import appeng.util.prioritylist.OreKeyFilter;
 
-public class VoidCellInventory<StackType extends IAEStack<StackType>> implements ICellInventory<StackType> {
+public class VoidCellInventory implements ICellInventory {
 
     private final ItemStack cellItem;
     private final ItemVoidStorageCell cellType;
@@ -72,7 +72,7 @@ public class VoidCellInventory<StackType extends IAEStack<StackType>> implements
 
     public static StorageCell getCell(final ItemStack o, final IAEStackType<?> type) {
         if (o != null && o.getItem() instanceof ItemVoidStorageCell cell && cell.getStackType() == type) {
-            return new VoidCellInventory<>(o);
+            return new VoidCellInventory(o);
         }
         return null;
     }
@@ -202,12 +202,6 @@ public class VoidCellInventory<StackType extends IAEStack<StackType>> implements
         return 0;
     }
 
-    @Override
-    public long getRemainingItemsCountDist(StackType l) {
-        return 0;
-    }
-
-    @Override
     public int getUnusedItemCount() {
         return 0;
     }

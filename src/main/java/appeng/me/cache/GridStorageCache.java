@@ -360,7 +360,7 @@ public class GridStorageCache implements IStorageGrid {
         this.essentiaCellCount++;
     }
 
-    private void updateCellsStatusFromInventory(final appeng.api.storage.ICellInventory<?> cell,
+    private void updateCellsStatusFromInventory(final appeng.api.storage.ICellInventory cell,
             final ItemStack newCellStack) {
         if (cell.getStackType() == appeng.util.item.AEItemStackType.ITEM_STACK_TYPE) {
             this.updateItemCellStatus(
@@ -395,7 +395,7 @@ public class GridStorageCache implements IStorageGrid {
             for (IGridNode node : this.myGrid.getMachines(TileDrive.class)) {
                 if (node.getMachine() instanceof TileDrive td) {
                     for (int index = 0; index < td.getCellCount(); index++) {
-                        if (td.getCellInventory(index) instanceof appeng.api.storage.ICellInventory<?>cell) {
+                        if (td.getCellInventory(index) instanceof appeng.api.storage.ICellInventory cell) {
                             this.updateCellsStatusFromInventory(cell, td.getStackInSlot(index));
                         }
                     }
@@ -409,7 +409,7 @@ public class GridStorageCache implements IStorageGrid {
 
                     for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
                         try {
-                            if (tc.getStorageCell(type) instanceof appeng.api.storage.ICellInventory<?>cell) {
+                            if (tc.getStorageCell(type) instanceof appeng.api.storage.ICellInventory cell) {
                                 this.updateCellsStatusFromInventory(cell, stack);
                             }
                             break;

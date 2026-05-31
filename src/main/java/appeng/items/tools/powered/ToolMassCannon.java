@@ -100,7 +100,7 @@ public class ToolMassCannon extends AEBasePoweredItem implements IStorageCell {
         final appeng.api.storage.StorageCell cdi = AEApi.instance().registries().cell()
                 .getCellInventory(stack, null, ITEM_STACK_TYPE);
 
-        if (cdi instanceof ICellInventory<?>cd) {
+        if (cdi instanceof ICellInventory cd) {
             lines.add(
                     cd.getUsedBytes() + " "
                             + GuiText.Of.getLocal()
@@ -506,6 +506,18 @@ public class ToolMassCannon extends AEBasePoweredItem implements IStorageCell {
                 return false;
             }
             return !(ais.getItem() instanceof ItemPaintBall);
+        }
+        return false;
+    }
+
+    @Override
+    public boolean isBlackListed(final ItemStack cellItem, final AEKey requestedAddition) {
+        if (requestedAddition instanceof AEItemKey itemKey) {
+            final float pen = AEApi.instance().registries().matterCannon().getPenetration(itemKey.toStack());
+            if (pen > 0) {
+                return false;
+            }
+            return !(itemKey.getItem() instanceof ItemPaintBall);
         }
         return false;
     }

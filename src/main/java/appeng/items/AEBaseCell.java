@@ -106,7 +106,7 @@ public abstract class AEBaseCell extends AEBaseItem implements IStorageCell, IIt
                 || (cell.getItem() instanceof ItemBasicStorageCell storageCell && storageCell.getTotalTypes(cell) == 0);
     }
 
-    public static boolean cellIsPartitioned(ICellInventory<?> cellInventory) {
+    public static boolean cellIsPartitioned(ICellInventory cellInventory) {
         return cellInventory != null && cellInventory.getConfigAEInventory() != null
                 && IntStream.range(0, cellInventory.getConfigAEInventory().getSizeInventory())
                         .anyMatch(i -> cellInventory.getConfigAEInventory().getAEStackInSlot(i) != null);

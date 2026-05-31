@@ -26,9 +26,9 @@ public abstract class AEBaseInfiniteCell extends AEBaseItem implements IStorageC
             boolean displayMoreInfo) {
         final StorageCell inventory = AEApi.instance().registries().cell()
                 .getCellInventory(stack, null, this.getStackType());
-        if (!(inventory instanceof ICellInventory<?>cellInventory)) return;
+        if (!(inventory instanceof ICellInventory cellInventory)) return;
 
-        if (cellInventory instanceof appeng.me.storage.CellInventory<?>cell && cell.isPreformatted()) {
+        if (cellInventory instanceof appeng.me.storage.CellInventory cell && cell.isPreformatted()) {
             lines.add(GuiText.Partitioned.getLocal());
             if (GuiScreen.isShiftKeyDown()) {
                 int usedFilters = 0;

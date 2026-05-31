@@ -330,7 +330,7 @@ public class TileDrive extends AENetworkInvTile implements IChestOrDrive, IPrior
         this.updateState();
         final DimensionalCoord location = this.getLocation();
         for (int slot = 0; slot < this.storageBySlot.length; slot++) {
-            if (this.storageBySlot[slot] instanceof ICellInventory<?>cell) {
+            if (this.storageBySlot[slot] instanceof ICellInventory cell) {
                 targets.addCell(
                         cell.getItemStack(),
                         cell,

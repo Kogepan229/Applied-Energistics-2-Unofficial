@@ -277,7 +277,7 @@ public class TileChest extends AENetworkPowerTile
         }
         for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
             try {
-                if (this.getStorageCell(type) instanceof ICellInventory<?>cell) {
+                if (this.getStorageCell(type) instanceof ICellInventory cell) {
                     targets.addCell(
                             cell.getItemStack(),
                             cell,

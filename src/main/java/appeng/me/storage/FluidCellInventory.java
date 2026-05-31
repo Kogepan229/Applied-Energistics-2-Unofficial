@@ -15,14 +15,14 @@ import appeng.tile.inventory.IAEStackInventory;
 import appeng.util.item.AEFluidStack;
 import appeng.util.prioritylist.IPartitionList;
 
-public class FluidCellInventory extends CellInventory<IAEFluidStack> {
+public class FluidCellInventory extends CellInventory {
 
     public FluidCellInventory(ItemStack o, ISaveProvider container2) throws AppEngException {
         super(o, container2);
     }
 
     @Override
-    protected IAEFluidStack readStack(NBTTagCompound tag) {
+    protected IAEStack<?> readStack(NBTTagCompound tag) {
         return AEFluidStack.loadFluidStackFromNBT(tag);
     }
 

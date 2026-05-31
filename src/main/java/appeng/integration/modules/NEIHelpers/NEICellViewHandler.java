@@ -52,14 +52,14 @@ public class NEICellViewHandler implements IUsageHandler {
     private static final int ROW_ITEM_NUM = 9;
 
     private final ArrayList<ViewItemStack> stacks = new ArrayList<>();
-    private ICellInventory<?> cellHandler;
+    private ICellInventory cellHandler;
 
     @Override
     public IUsageHandler getUsageHandler(String inputId, Object... ingredients) {
         if (ingredients.length > 0 && ingredients[0] instanceof ItemStack ingredient
                 && ingredient.getItem() instanceof IStorageCell sc
                 && AEApi.instance().registries().cell()
-                        .getCellInventory(ingredient, null, sc.getStackType()) instanceof ICellInventory<?>handler
+                        .getCellInventory(ingredient, null, sc.getStackType()) instanceof ICellInventory handler
                 && handler.getTotalBytes() > 0) {
             this.cellHandler = handler;
 

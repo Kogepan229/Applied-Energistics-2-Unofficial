@@ -21,6 +21,7 @@ import net.minecraft.item.ItemStack;
 
 import org.jetbrains.annotations.NotNull;
 
+import appeng.api.stacks.AEKey;
 import appeng.api.storage.ICellWorkbenchItem;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
@@ -89,6 +90,10 @@ public interface IStorageCell extends ICellWorkbenchItem {
      */
     default boolean isBlackListed(IAEStack<?> requestedAddition) {
         return false;
+    }
+
+    default boolean isBlackListed(ItemStack cellItem, AEKey requestedAddition) {
+        return this.isBlackListed(requestedAddition.toAEStack());
     }
 
     /**

@@ -13,14 +13,14 @@ import appeng.util.item.AEItemStack;
 import appeng.util.prioritylist.IPartitionList;
 import appeng.util.prioritylist.OreKeyFilter;
 
-public class ItemCellInventory extends CellInventory<IAEItemStack> {
+public class ItemCellInventory extends CellInventory {
 
     public ItemCellInventory(ItemStack o, ISaveProvider container2) throws AppEngException {
         super(o, container2);
     }
 
     @Override
-    protected IAEItemStack readStack(NBTTagCompound tag) {
+    protected IAEStack<?> readStack(NBTTagCompound tag) {
         return AEItemStack.loadItemStackFromNBT(tag);
     }
 

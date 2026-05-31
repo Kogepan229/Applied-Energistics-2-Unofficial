@@ -38,6 +38,6 @@ public class ItemCreativeStorageCell extends AEBaseInfiniteCell {
 
     @Override
     public StorageCell getCellInventory(ItemStack stack) {
-        return new CreativeCellInventory<>(stack);
+        return new CreativeCellInventory(stack);
     }
 }

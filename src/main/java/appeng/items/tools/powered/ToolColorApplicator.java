@@ -567,6 +567,26 @@ public class ToolColorApplicator extends AEBasePoweredItem
     }
 
     @Override
+    public boolean isBlackListed(final ItemStack cellItem, final AEKey requestedAddition) {
+        if (requestedAddition instanceof AEItemKey itemKey) {
+            final int[] id = OreDictionary.getOreIDs(itemKey.toStack());
+
+            for (final int x : id) {
+                if (ORE_TO_COLOR.containsKey(x)) {
+                    return false;
+                }
+            }
+
+            if (itemKey.getItem() instanceof ItemSnowball) {
+                return false;
+            }
+
+            return !(itemKey.getItem() instanceof ItemPaintBall && itemKey.getItemDamage() < 20);
+        }
+        return true;
+    }
+
+    @Override
     public boolean storableInStorageCell() {
         return true;
     }
