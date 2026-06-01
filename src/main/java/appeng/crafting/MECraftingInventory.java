@@ -13,6 +13,7 @@ package appeng.crafting;
 import static appeng.util.Platform.writeAEStackListNBT;
 
 import java.text.NumberFormat;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.IdentityHashMap;
 import java.util.Locale;
@@ -43,6 +44,7 @@ import appeng.api.storage.data.IItemList;
 import appeng.core.AELog;
 import appeng.core.localization.PlayerMessages;
 import appeng.util.Platform;
+import it.unimi.dsi.fastutil.objects.AbstractObject2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 public class MECraftingInventory {
@@ -50,25 +52,22 @@ public class MECraftingInventory {
     private final MECraftingInventory par;
 
     private final MEStorage target;
-    private final Map<IAEStackType<?>, IItemList<IAEStack>> inventoryMap = new IdentityHashMap<>();
+    private final KeyCounter inventory = new KeyCounter();
 
     private final boolean logExtracted;
-    private final IItemList<IAEStack<?>> extractedCache;
+    private final KeyCounter extractedCache;
 
     private final boolean logInjections;
-    private final IItemList<IAEStack<?>> injectedCache;
+    private final KeyCounter injectedCache;
 
     private final boolean logMissing;
-    private final IItemList<IAEStack<?>> missingCache;
+    private final KeyCounter missingCache;
 
-    private final IItemList<IAEStack<?>> failedToExtract = AEApi.instance().storage().createAEStackList();
+    private final KeyCounter failedToExtract = new KeyCounter();
     private MECraftingInventory cpuinv;
     private boolean isMissingMode;
 
     public MECraftingInventory() {
-        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-            this.inventoryMap.put(type, (IItemList) type.createList());
-        }
         this.extractedCache = null;
         this.injectedCache = null;
         this.missingCache = null;
@@ -86,26 +85,24 @@ public class MECraftingInventory {
         this.logMissing = parent.logMissing;
 
         if (this.logMissing) {
-            this.missingCache = AEApi.instance().storage().createAEStackList();
+            this.missingCache = new KeyCounter();
         } else {
             this.missingCache = null;
         }
 
         if (this.logExtracted) {
-            this.extractedCache = AEApi.instance().storage().createAEStackList();
+            this.extractedCache = new KeyCounter();
         } else {
             this.extractedCache = null;
         }
 
         if (this.logInjections) {
-            this.injectedCache = AEApi.instance().storage().createAEStackList();
+            this.injectedCache = new KeyCounter();
         } else {
             this.injectedCache = null;
         }
 
-        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-            this.inventoryMap.put(type, parent.getAvailableItems(type.createList()));
-        }
+        this.inventory.addAll(parent.inventory);
 
         this.par = parent;
     }
@@ -133,44 +130,41 @@ public class MECraftingInventory {
         this.logMissing = logMissing;
 
         if (logMissing) {
-            this.missingCache = AEApi.instance().storage().createAEStackList();
+            this.missingCache = new KeyCounter();
         } else {
             this.missingCache = null;
         }
 
         if (logExtracted) {
-            this.extractedCache = AEApi.instance().storage().createAEStackList();
+            this.extractedCache = new KeyCounter();
         } else {
             this.extractedCache = null;
         }
 
         if (logInjections) {
-            this.injectedCache = AEApi.instance().storage().createAEStackList();
+            this.injectedCache = new KeyCounter();
         } else {
             this.injectedCache = null;
         }
 
-        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-            this.inventoryMap.put(type, (IItemList) type.createList());
-        }
-
-        KeyCounter availableStacks = new KeyCounter();
+        final KeyCounter availableStacks = new KeyCounter();
         target.getAvailableStacks(availableStacks);
-        for (Object2LongMap.Entry<AEKey> entry : availableStacks) {
-            IAEStack<?> stack = entry.getKey().toAEStack(entry.getLongValue());
-            this.inventoryMap.get(stack.getStackType()).add(stack);
-        }
+        this.inventory.addAll(availableStacks);
 
         this.par = null;
     }
 
     public void injectItems(final IAEStack<?> input, final Actionable mode) {
         if (input != null) {
-            if (mode == Actionable.MODULATE) {
-                this.inventoryMap.get(input.getStackType()).add(input);
-                if (this.logInjections) {
-                    this.injectedCache.add(input);
-                }
+            this.inject(input.getKey(), input.getStackSize(), mode);
+        }
+    }
+
+    public void inject(final AEKey what, final long amount, final Actionable mode) {
+        if (what != null && mode == Actionable.MODULATE) {
+            this.inventory.add(what, amount);
+            if (this.logInjections) {
+                this.injectedCache.add(what, amount);
             }
         }
     }
@@ -179,43 +173,43 @@ public class MECraftingInventory {
     public <StackType extends IAEStack> StackType extractItems(final StackType request, final Actionable mode) {
         if (request == null) return null;
 
-        IAEStack<?> stack = this.inventoryMap.get(request.getStackType()).findPrecise(request);
-        if (stack == null || stack.getStackSize() <= 0) return null;
+        final long extracted = this.extract(request.getKey(), request.getStackSize(), mode);
+        if (extracted <= 0) return null;
 
-        if (stack.getStackSize() >= request.getStackSize()) {
-            if (mode == Actionable.MODULATE) {
-                stack.decStackSize(request.getStackSize());
-                if (this.logExtracted) {
-                    this.extractedCache.add(request);
-                }
-            }
-
+        if (extracted >= request.getStackSize()) {
             return request;
         }
 
         final StackType ret = (StackType) request.copy();
-        ret.setStackSize(stack.getStackSize());
+        ret.setStackSize(extracted);
 
+        return ret;
+    }
+
+    public long extract(final AEKey what, final long amount, final Actionable mode) {
+        if (what == null) return 0;
+
+        final long available = this.inventory.get(what);
+        if (available <= 0) return 0;
+
+        final long extracted = Math.min(available, amount);
         if (mode == Actionable.MODULATE) {
-            stack.reset();
+            this.inventory.remove(what, extracted);
             if (this.logExtracted) {
-                this.extractedCache.add(ret);
+                this.extractedCache.add(what, extracted);
             }
         }
 
-        return ret;
+        return extracted;
     }
 
     public IItemList getAvailableItems(final IItemList out) {
         IAEStackType<?> listType = out.getStackType();
 
-        if (listType != null) {
-            for (IAEStack<?> stack : this.inventoryMap.get(listType)) {
-                out.add(stack);
-            }
-        } else {
-            for (IItemList<IAEStack> list : this.inventoryMap.values()) {
-                for (IAEStack<?> stack : list) {
+        for (Object2LongMap.Entry<AEKey> entry : this.inventory) {
+            if (entry.getLongValue() > 0) {
+                final IAEStack<?> stack = entry.getKey().toAEStack(entry.getLongValue());
+                if (listType == null || listType == stack.getStackType()) {
                     out.add(stack);
                 }
             }
@@ -226,8 +220,13 @@ public class MECraftingInventory {
 
     @SuppressWarnings({ "rawtypes" })
     public IAEStack getAvailableItem(@Nonnull IAEStack request) {
-        IAEStack<?> stack = this.inventoryMap.get(request.getStackType()).findPrecise(request);
-        return stack != null ? stack.copy() : null;
+        return this.getAvailableItem(request.getKey());
+    }
+
+    @SuppressWarnings({ "rawtypes" })
+    public IAEStack getAvailableItem(@Nonnull AEKey request) {
+        final long amount = this.inventory.get(request);
+        return amount > 0 ? request.toAEStack(amount) : null;
     }
 
     @SuppressWarnings({ "unchecked", "rawtypes" })
@@ -235,18 +234,52 @@ public class MECraftingInventory {
             final FuzzyMode fuzzy) {
         if (filter == null) return null;
 
-        return (Collection) this.inventoryMap.get(filter.getStackType()).findFuzzy(filter, fuzzy);
+        final Collection<StackType> result = new ArrayList<>();
+        for (Object2LongMap.Entry<AEKey> entry : this.findFuzzy(filter.getKey(), fuzzy)) {
+            result.add((StackType) entry.getKey().toAEStack(entry.getLongValue()));
+        }
+        return result;
+    }
+
+    public Collection<Object2LongMap.Entry<AEKey>> findFuzzy(final AEKey filter, final FuzzyMode fuzzy) {
+        if (filter == null) return null;
+
+        final Collection<Object2LongMap.Entry<AEKey>> result = new ArrayList<>();
+        for (Object2LongMap.Entry<AEKey> entry : this.inventory.findFuzzy(filter, fuzzy)) {
+            if (entry.getLongValue() > 0) {
+                result.add(new AbstractObject2LongMap.BasicEntry<>(entry.getKey(), entry.getLongValue()));
+            }
+        }
+        return result;
     }
 
     @SuppressWarnings({ "unchecked" })
     public <StackType extends IAEStack<StackType>> StackType findPrecise(final StackType is) {
         if (is == null) return null;
 
-        return (StackType) this.inventoryMap.get(is.getStackType()).findPrecise(is);
+        final long amount = this.inventory.get(is.getKey());
+        return amount > 0 ? (StackType) is.getKey().toAEStack(amount) : null;
     }
 
     public IItemList<IAEStack<?>> getExtractFailedList() {
-        return failedToExtract;
+        return Platform.aeStackListFromKeyCounter(this.failedToExtract);
+    }
+
+    public long getAmount(final AEKey what) {
+        return what == null ? 0 : this.inventory.get(what);
+    }
+
+    public void setAmount(final AEKey what, final long amount) {
+        if (what != null) {
+            this.inventory.set(what, amount);
+            this.inventory.removeZeros();
+        }
+    }
+
+    public KeyCounter getKeyCounterSnapshot() {
+        final KeyCounter snapshot = new KeyCounter();
+        snapshot.addAll(this.inventory);
+        return snapshot;
     }
 
     public void setMissingMode(boolean b) {
@@ -257,31 +290,37 @@ public class MECraftingInventory {
         this.cpuinv = cp;
     }
 
+    @Deprecated
+    @SuppressWarnings({ "rawtypes", "unchecked" })
     public Map<IAEStackType<?>, IItemList<IAEStack>> getInventoryMap() {
-        return this.inventoryMap;
+        final Map<IAEStackType<?>, IItemList<IAEStack>> inventoryMap = new IdentityHashMap<>();
+        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
+            inventoryMap.put(type, (IItemList) type.createList());
+        }
+        for (Object2LongMap.Entry<AEKey> entry : this.inventory) {
+            if (entry.getLongValue() > 0) {
+                final IAEStack<?> stack = entry.getKey().toAEStack(entry.getLongValue());
+                inventoryMap.get(stack.getStackType()).add(stack);
+            }
+        }
+        return inventoryMap;
     }
 
-    @SuppressWarnings({ "rawtypes" })
     public boolean isEmpty() {
-        for (IItemList list : this.inventoryMap.values()) {
-            if (!list.isEmpty()) return false;
+        for (Object2LongMap.Entry<AEKey> entry : this.inventory) {
+            if (entry.getLongValue() > 0) return false;
         }
         return true;
     }
 
-    @SuppressWarnings({ "rawtypes" })
     public void resetStatus() {
-        for (IItemList list : this.inventoryMap.values()) {
-            list.resetStatus();
-        }
+        this.inventory.reset();
+        this.inventory.removeZeros();
     }
 
-    @SuppressWarnings({ "rawtypes" })
     public NBTTagList writeInventory() {
         NBTTagList tag = new NBTTagList();
-        for (IItemList list : this.inventoryMap.values()) {
-            writeAEStackListNBT(list, tag);
-        }
+        writeAEStackListNBT(this.getAvailableItems(AEApi.instance().storage().createAEStackList()), tag);
         return tag;
     }
 
@@ -292,28 +331,25 @@ public class MECraftingInventory {
         }
     }
 
-    @SuppressWarnings({ "unchecked", "rawtypes" })
     public boolean commit(final BaseActionSource src) {
-        final IItemList<IAEStack<?>> added = AEApi.instance().storage().createAEStackList();
-        final IItemList<IAEStack<?>> pulled = AEApi.instance().storage().createAEStackList();
-        failedToExtract.resetStatus();
+        final KeyCounter added = new KeyCounter();
+        final KeyCounter pulled = new KeyCounter();
+        failedToExtract.clear();
         boolean failed = false;
 
         if (this.logInjections) {
-            for (final IAEStack<?> inject : this.injectedCache) {
-
-                AEKey key = inject.getKey();
+            for (final Object2LongMap.Entry<AEKey> inject : this.injectedCache) {
+                final AEKey key = inject.getKey();
+                final long amount = inject.getLongValue();
 
                 MEStorage storage = this.target;
-                long inserted = storage.insert(key, inject.getStackSize(), Actionable.MODULATE, src);
-                IAEStack<?> result = inserted >= inject.getStackSize() ? null
-                        : key.toAEStack(inject.getStackSize() - inserted);
+                long inserted = storage.insert(key, amount, Actionable.MODULATE, src);
 
                 if (inserted > 0) {
-                    added.add(key.toAEStack(inserted));
+                    added.add(key, inserted);
                 }
 
-                if (result != null) {
+                if (inserted < amount) {
                     failed = true;
                     break;
                 }
@@ -321,46 +357,44 @@ public class MECraftingInventory {
         }
 
         if (failed) {
-            for (final IAEStack<?> is : added) {
-                AEKey key = is.getKey();
-                if (key != null) {
-                    this.target.extract(key, is.getStackSize(), Actionable.MODULATE, src);
-                }
+            for (final Object2LongMap.Entry<AEKey> is : added) {
+                this.target.extract(is.getKey(), is.getLongValue(), Actionable.MODULATE, src);
             }
 
             return false;
         }
 
         if (this.logExtracted) {
-            for (final IAEStack<?> extra : this.extractedCache) {
-                AEKey key = extra.getKey();
+            for (final Object2LongMap.Entry<AEKey> extra : this.extractedCache) {
+                final AEKey key = extra.getKey();
+                long expectedAmount = extra.getLongValue();
 
-                long extracted = this.target.extract(key, extra.getStackSize(), Actionable.MODULATE, src);
+                long extracted = this.target.extract(key, expectedAmount, Actionable.MODULATE, src);
                 IAEStack<?> result = extracted <= 0 ? null : key.toAEStack(extracted);
 
-                if (result != null) {
-                    pulled.add(result);
+                if (extracted > 0) {
+                    pulled.add(key, extracted);
                 }
 
-                if (result == null || result.getStackSize() != extra.getStackSize()) {
+                if (extracted != expectedAmount) {
+                    final IAEStack<?> expected = key.toAEStack(expectedAmount);
                     if (isMissingMode) {
-                        if (result == null) {
-                            failedToExtract.add(extra.copy());
+                        if (extracted <= 0) {
+                            failedToExtract.add(key, expectedAmount);
 
-                            this.cpuinv.inventoryMap.get(extra.getStackType()).findPrecise(extra).setStackSize(0);
+                            if (this.cpuinv != null) {
+                                this.cpuinv.setAmount(key, 0);
+                            }
 
-                            extra.setStackSize(0);
-                        } else if (result.getStackSize() != extra.getStackSize()) {
-                            failedToExtract
-                                    .add(extra.copy().setStackSize(extra.getStackSize() - result.getStackSize()));
+                            expectedAmount = 0;
+                        } else {
+                            failedToExtract.add(key, expectedAmount - extracted);
 
-                            this.cpuinv.inventoryMap.get(extra.getStackType()).findPrecise(extra);
-
-                            extra.setStackSize(result.getStackSize());
+                            expectedAmount = extracted;
                         }
                     } else {
                         failed = true;
-                        handleCraftExtractFailure(extra, result, src);
+                        handleCraftExtractFailure(expected, result, src);
                         break;
                     }
                 }
@@ -368,26 +402,20 @@ public class MECraftingInventory {
         }
 
         if (failed) {
-            for (final IAEStack<?> is : added) {
-                AEKey key = is.getKey();
-                if (key != null) {
-                    this.target.extract(key, is.getStackSize(), Actionable.MODULATE, src);
-                }
+            for (final Object2LongMap.Entry<AEKey> is : added) {
+                this.target.extract(is.getKey(), is.getLongValue(), Actionable.MODULATE, src);
             }
 
-            for (final IAEStack<?> is : pulled) {
-                AEKey key = is.getKey();
-                if (key != null) {
-                    this.target.insert(key, is.getStackSize(), Actionable.MODULATE, src);
-                }
+            for (final Object2LongMap.Entry<AEKey> is : pulled) {
+                this.target.insert(is.getKey(), is.getLongValue(), Actionable.MODULATE, src);
             }
 
             return false;
         }
 
         if (this.logMissing && this.par != null) {
-            for (final IAEStack<?> extra : this.missingCache) {
-                this.par.addMissing(extra);
+            for (final Object2LongMap.Entry<AEKey> extra : this.missingCache) {
+                this.par.addMissing(extra.getKey(), extra.getLongValue());
             }
         }
 
@@ -395,13 +423,16 @@ public class MECraftingInventory {
     }
 
     private void addMissing(final IAEStack<?> extra) {
-        this.missingCache.add(extra);
+        this.addMissing(extra.getKey(), extra.getStackSize());
+    }
+
+    private void addMissing(final AEKey key, final long amount) {
+        this.missingCache.add(key, amount);
     }
 
     public void ignore(final IAEStack<?> what) {
-        IAEStack<?> stack = this.inventoryMap.get(what.getStackType()).findPrecise(what);
-        if (stack != null) {
-            stack.setStackSize(0);
+        if (what != null) {
+            this.setAmount(what.getKey(), 0);
         }
     }
 

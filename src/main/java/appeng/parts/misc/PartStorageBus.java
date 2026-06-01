@@ -437,7 +437,6 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
 
         if (this.monitor != null) {
             TickRateModulation result = this.monitor.onTick();
-            this.invalidateStorageCache();
             return result;
         }
 
@@ -460,19 +459,9 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
             this.monitor.onTick();
         }
 
-        this.invalidateStorageCache();
-
         if (fullReset || this.hasConnectedStorage() != this.storageMounted
                 || previousLinkedNetwork != this.mountedStorage.getLinkedNetwork()) {
             IStorageProvider.requestUpdate(this.getProxy().getNode());
-        }
-    }
-
-    private void invalidateStorageCache() {
-        try {
-            this.getProxy().getStorage().invalidateCache();
-        } catch (final GridAccessException e) {
-            // :P
         }
     }
 

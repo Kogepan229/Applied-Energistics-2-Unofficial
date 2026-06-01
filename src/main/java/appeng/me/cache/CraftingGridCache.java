@@ -77,6 +77,7 @@ import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.security.PlayerSource;
 import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.AEKeyFilter;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEItemStack;
@@ -113,9 +114,10 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
     private final Map<ICraftingPatternDetails, List<ICraftingMedium>> craftingMethods = new HashMap<>();
     // Used for fuzzy lookups
     private final OreListMultiMap<ICraftingPatternDetails> craftableItemSubstitutes = new OreListMultiMap<>();
+    private final KeyCounter craftableItemFuzzyIndex = new KeyCounter();
     private final Map<IAEItemStack, ImmutableList<ICraftingPatternDetails>> craftableItemsLegacy = new HashMap<>();
-    private final Map<IAEStack<?>, ImmutableList<ICraftingPatternDetails>> craftableItems = new HashMap<>();
-    private final Set<IAEStack<?>> emitableItems = new HashSet<>();
+    private final Map<AEKey, ImmutableList<ICraftingPatternDetails>> craftableItems = new HashMap<>();
+    private final Set<AEKey> emitableItems = new HashSet<>();
     private final Map<UUID, ICraftingPatternDetails> inputOnlyPatterns = new HashMap<>();
     private final Map<String, CraftingLinkNexus> craftingLinks = new HashMap<>();
     private final Multimap<IAEStack, CraftingWatcher> interests = HashMultimap.create();
@@ -274,7 +276,9 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
         // erase list.
         this.craftingMethods.clear();
         this.craftableItems.clear();
+        this.craftableItemsLegacy.clear();
         this.craftableItemSubstitutes.clear();
+        this.craftableItemFuzzyIndex.clear();
         this.emitableItems.clear();
         this.inputOnlyPatterns.clear();
 
@@ -294,14 +298,16 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
     /** Only for unit test usage */
     public void setMockPatternsFromMethods() {
         this.craftableItems.clear();
+        this.craftableItemsLegacy.clear();
         this.craftableItemSubstitutes.clear();
+        this.craftableItemFuzzyIndex.clear();
         this.emitableItems.clear();
         this.inputOnlyPatterns.clear();
         setPatternsFromCraftingMethods();
     }
 
     private void setPatternsFromCraftingMethods() {
-        final Map<IAEStack<?>, Set<ICraftingPatternDetails>> tmpCraft = new HashMap<>();
+        final Map<AEKey, Set<ICraftingPatternDetails>> tmpCraft = new HashMap<>();
 
         // new craftables!
         for (final ICraftingPatternDetails details : this.craftingMethods.keySet()) {
@@ -316,12 +322,17 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
                 out = out.copy();
                 out.reset();
                 out.setCraftable(true);
+                final AEKey key = out.getKey();
+                if (key == null) {
+                    continue;
+                }
 
                 if (details.canBeSubstitute() && out instanceof IAEItemStack ais) {
                     craftableItemSubstitutes.put(ais, details);
+                    craftableItemFuzzyIndex.add(key, 1);
                 }
 
-                Set<ICraftingPatternDetails> methods = tmpCraft.computeIfAbsent(out, k -> new TreeSet<>(COMPARATOR));
+                Set<ICraftingPatternDetails> methods = tmpCraft.computeIfAbsent(key, k -> new TreeSet<>(COMPARATOR));
 
                 methods.add(details);
             }
@@ -330,10 +341,10 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
         craftableItemSubstitutes.freeze();
 
         // make them immutable
-        for (final Entry<IAEStack<?>, Set<ICraftingPatternDetails>> e : tmpCraft.entrySet()) {
+        for (final Entry<AEKey, Set<ICraftingPatternDetails>> e : tmpCraft.entrySet()) {
             this.craftableItems.put(e.getKey(), ImmutableList.copyOf(e.getValue()));
 
-            final IAEItemStack ais = stackConvert(e.getKey());
+            final IAEItemStack ais = stackConvert(e.getKey().toAEStack(1));
             if (ais != null) craftableItemsLegacy.put(ais, ImmutableList.copyOf(e.getValue()));
         }
     }
@@ -398,12 +409,14 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
 
     @Override
     public void setEmitable(final IAEItemStack someItem) {
-        this.emitableItems.add(someItem.copy());
+        this.setEmitable(convertStack(someItem));
     }
 
     @Override
     public void setEmitable(final IAEStack<?> someItem) {
-        this.emitableItems.add(someItem.copy());
+        if (someItem != null && someItem.getKey() != null) {
+            this.emitableItems.add(someItem.getKey());
+        }
     }
 
     public boolean canAccept(final IAEStack input) {
@@ -436,14 +449,18 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
         final Predicate<IAEStack> predicate = filter.orElse(null);
 
         // add craftable items!
-        for (final IAEStack<?> stack : this.craftableItems.keySet()) {
+        for (final AEKey key : this.craftableItems.keySet()) {
+            final IAEStack<?> stack = key.toAEStack(1);
+            stack.reset();
+            stack.setCraftable(true);
             if ((outType == null || outType == stack.getStackType())
                     && (predicate == null || predicate.test((IAEStack) stack))) {
                 out.addCrafting((IAEStack) stack);
             }
         }
 
-        for (final IAEStack<?> stack : emitableItems) {
+        for (final AEKey key : emitableItems) {
+            final IAEStack<?> stack = key.toAEStack(1);
             if ((outType == null || outType == stack.getStackType())
                     && (predicate == null || predicate.test((IAEStack) stack))) {
                 out.addCrafting((IAEStack) stack);
@@ -455,6 +472,18 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
 
     @Override
     public ImmutableMap<IAEStack<?>, ImmutableList<ICraftingPatternDetails>> getCraftingMultiPatterns() {
+        final ImmutableMap.Builder<IAEStack<?>, ImmutableList<ICraftingPatternDetails>> builder = ImmutableMap
+                .builder();
+        for (Entry<AEKey, ImmutableList<ICraftingPatternDetails>> entry : this.craftableItems.entrySet()) {
+            final IAEStack<?> stack = entry.getKey().toAEStack(1);
+            stack.reset();
+            stack.setCraftable(true);
+            builder.put(stack, entry.getValue());
+        }
+        return builder.build();
+    }
+
+    public ImmutableMap<AEKey, ImmutableList<ICraftingPatternDetails>> getCraftingKeyPatterns() {
         return ImmutableMap.copyOf(this.craftableItems);
     }
 
@@ -462,16 +491,14 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
     public Set<AEKey> getCraftables(final AEKeyFilter filter) {
         final Set<AEKey> result = new HashSet<>();
 
-        for (final IAEStack<?> stack : this.craftableItems.keySet()) {
-            final AEKey key = stack.getKey();
-            if (key != null && filter.matches(key)) {
+        for (final AEKey key : this.craftableItems.keySet()) {
+            if (filter.matches(key)) {
                 result.add(key);
             }
         }
 
-        for (final IAEStack<?> stack : this.emitableItems) {
-            final AEKey key = stack.getKey();
-            if (key != null && filter.matches(key)) {
+        for (final AEKey key : this.emitableItems) {
+            if (filter.matches(key)) {
                 result.add(key);
             }
         }
@@ -493,25 +520,27 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
     @Override
     public ImmutableCollection<ICraftingPatternDetails> getCraftingFor(final IAEStack<?> whatToCraft,
             final ICraftingPatternDetails details, final int slotIndex, final World world) {
-        if (whatToCraft instanceof IAEItemStack wtc) {
-            final ImmutableList<ICraftingPatternDetails> res = this.craftableItems.get(whatToCraft);
+        if (whatToCraft == null || whatToCraft.getKey() == null) {
+            return ImmutableSet.of();
+        }
 
-            if (res == null) {
-                if (details != null && details.isCraftable()) {
-                    for (final IAEStack<?> aes : this.craftableItems.keySet()) {
-                        if (aes instanceof IAEItemStack ais && ais.getItem() == wtc.getItem()
-                                && (!ais.getItem().getHasSubtypes() || ais.getItemDamage() == wtc.getItemDamage())) {
-                            if (details.isValidItemForSlot(slotIndex, ais.getItemStack(), world)) {
-                                return this.craftableItems.get(ais);
-                            }
+        final ImmutableList<ICraftingPatternDetails> res = this.craftableItems.get(whatToCraft.getKey());
+        if (res != null) {
+            return res;
+        }
+
+        if (whatToCraft instanceof IAEItemStack wtc) {
+            if (details != null && details.isCraftable()) {
+                for (final AEKey key : this.craftableItems.keySet()) {
+                    final IAEStack<?> aes = key.toAEStack(1);
+                    if (aes instanceof IAEItemStack ais && ais.getItem() == wtc.getItem()
+                            && (!ais.getItem().getHasSubtypes() || ais.getItemDamage() == wtc.getItemDamage())) {
+                        if (details.isValidItemForSlot(slotIndex, ais.getItemStack(), world)) {
+                            return this.craftableItems.get(key);
                         }
                     }
                 }
-
-                return ImmutableSet.of();
             }
-
-            return res;
         }
 
         return ImmutableSet.of();
@@ -638,12 +667,12 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
 
     @Override
     public boolean canEmitFor(final IAEStack<?> someItem) {
-        return this.emitableItems.contains(someItem);
+        return someItem != null && this.emitableItems.contains(someItem.getKey());
     }
 
     @Override
     public boolean canEmitFor(final IAEItemStack someItem) {
-        return this.emitableItems.contains(convertStack(someItem));
+        return someItem != null && this.emitableItems.contains(convertStack(someItem).getKey());
     }
 
     @Override

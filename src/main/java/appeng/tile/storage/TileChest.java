@@ -515,12 +515,7 @@ public class TileChest extends AENetworkPowerTile
             this.exposedStorageMap.clear();
             this.isCached = false; // recalculate the storage cell.
 
-            try {
-                IStorageProvider.requestUpdate(this.getProxy().getNode());
-                this.getProxy().getStorage().invalidateCache();
-            } catch (final GridAccessException ignored) {
-
-            }
+            IStorageProvider.requestUpdate(this.getProxy().getNode());
 
             // update the neighbors
             if (this.worldObj != null) {
@@ -790,14 +785,6 @@ public class TileChest extends AENetworkPowerTile
     }
 
     private void postCellChange() {
-        try {
-            if (TileChest.this.getProxy().isActive()) {
-                TileChest.this.getProxy().getStorage().invalidateCache();
-            }
-        } catch (final GridAccessException e) {
-            // :(
-        }
-
         TileChest.this.displayNeedsUpdate = true;
     }
 

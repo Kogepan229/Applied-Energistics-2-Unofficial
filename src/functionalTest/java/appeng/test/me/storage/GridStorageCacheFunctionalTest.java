@@ -1,6 +1,7 @@
 package appeng.test.me.storage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import net.minecraft.item.ItemStack;
@@ -85,6 +86,16 @@ public class GridStorageCacheFunctionalTest {
         storageGrid.collectStorageScanTargets(NOOP_SCAN_TARGETS);
 
         assertEquals(1, first.scans);
+    }
+
+    @Test
+    public void networkInventoryUsesNetworkStorageDirectly() {
+        GridNode node = new GridNode(new MockGridBlock());
+        node.updateState();
+
+        GridStorageCache storageGrid = node.getGrid().getCache(IStorageGrid.class);
+
+        assertSame(storageGrid.getNetworkStorage(), storageGrid.getInventory());
     }
 
     private static final class ProviderGridBlock extends MockGridBlock {

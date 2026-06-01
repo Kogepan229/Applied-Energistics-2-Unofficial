@@ -11,6 +11,7 @@ import javax.annotation.Nonnull;
 
 import appeng.api.config.Actionable;
 import appeng.api.config.FuzzyMode;
+import appeng.api.stacks.AEKey;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IItemList;
 import appeng.core.localization.GuiText;
@@ -22,6 +23,7 @@ import appeng.crafting.v2.CraftingTreeSerializer;
 import appeng.crafting.v2.ITreeSerializable;
 import appeng.me.cluster.implementations.CraftingCPUCluster;
 import appeng.util.Platform;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 public class ExtractItemResolver implements CraftingRequestResolver {
 
@@ -74,15 +76,17 @@ public class ExtractItemResolver implements CraftingRequestResolver {
             return new StepOutput(Collections.emptyList());
         }
 
+        @SuppressWarnings("unchecked")
         private void extractExact(CraftingContext context, MECraftingInventory source, List<IAEStack<?>> removedList,
                 boolean isFuzzy) {
-            StackType exactMatching = source.extractItems((StackType) request.stack, Actionable.SIMULATE);
-            if (exactMatching != null && exactMatching.getStackSize() > 0) {
-                final long requestSize = this.getRequestSize(exactMatching.getStackSize(), isFuzzy);
+            final AEKey key = request.stack.getKey();
+            final long available = source.getAmount(key);
+            if (available > 0) {
+                final long requestSize = this.getRequestSize(available, isFuzzy);
                 if (requestSize <= 0) return;
-                final StackType extracted = source
-                        .extractItems(exactMatching.copy().setStackSize(requestSize), Actionable.MODULATE);
-                if (extracted != null && extracted.getStackSize() > 0) {
+                final long extractedAmount = source.extract(key, requestSize, Actionable.MODULATE);
+                if (extractedAmount > 0) {
+                    final StackType extracted = (StackType) key.toAEStack(extractedAmount);
                     extracted.setCraftable(false);
                     request.fulfill(this, extracted, context);
                     removedList.add(extracted.copy());
@@ -90,16 +94,21 @@ public class ExtractItemResolver implements CraftingRequestResolver {
             }
         }
 
+        @SuppressWarnings("unchecked")
         private void extractFuzzy(CraftingContext context, MECraftingInventory source, List<IAEStack<?>> removedList) {
-            Collection<StackType> fuzzyMatching = source.findFuzzy((StackType) request.stack, FuzzyMode.IGNORE_ALL);
-            for (final StackType candidate : fuzzyMatching) {
-                if (candidate == null || candidate.getStackSize() <= 0) continue;
+            Collection<Object2LongMap.Entry<AEKey>> fuzzyMatching = source
+                    .findFuzzy(request.stack.getKey(), FuzzyMode.IGNORE_ALL);
+            for (final Object2LongMap.Entry<AEKey> candidateEntry : fuzzyMatching) {
+                if (candidateEntry == null || candidateEntry.getLongValue() <= 0) continue;
+                final StackType candidate = (StackType) candidateEntry.getKey()
+                        .toAEStack(candidateEntry.getLongValue());
                 if (request.acceptableSubstituteFn.test(candidate)) {
                     final long requestSize = this.getRequestSize(candidate.getStackSize(), true);
                     if (requestSize <= 0) continue;
-                    final StackType extracted = source
-                            .extractItems(candidate.copy().setStackSize(requestSize), Actionable.MODULATE);
-                    if (extracted == null || extracted.getStackSize() <= 0) continue;
+                    final long extractedAmount = source
+                            .extract(candidateEntry.getKey(), requestSize, Actionable.MODULATE);
+                    if (extractedAmount <= 0) continue;
+                    final StackType extracted = (StackType) candidateEntry.getKey().toAEStack(extractedAmount);
                     extracted.setCraftable(false);
                     request.fulfill(this, extracted, context);
                     removedList.add(extracted.copy());

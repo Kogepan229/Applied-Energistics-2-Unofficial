@@ -34,6 +34,8 @@ public interface IStorageGrid extends IGridCache {
 
     /**
      * Invalidates the cached inventory, causing it to be rebuilt on the next access or watcher tick.
+     * <p>
+     * This is a performance-intensive operation and should be used with care.
      */
     void invalidateCache();
 

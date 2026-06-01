@@ -59,7 +59,6 @@ import appeng.helpers.IPriorityHost;
 import appeng.items.AEBaseCell;
 import appeng.items.materials.ItemMultiMaterial;
 import appeng.items.storage.ItemBasicStorageCell;
-import appeng.me.GridAccessException;
 import appeng.tile.TileEvent;
 import appeng.tile.events.TileEventType;
 import appeng.tile.grid.AENetworkInvTile;
@@ -262,10 +261,7 @@ public class TileDrive extends AENetworkInvTile implements IChestOrDrive, IPrior
             this.updateState();
         }
 
-        try {
-            IStorageProvider.requestUpdate(this.getProxy().getNode());
-            this.getProxy().getStorage().invalidateCache();
-        } catch (final GridAccessException ignored) {}
+        IStorageProvider.requestUpdate(this.getProxy().getNode());
 
         this.markForUpdate();
     }

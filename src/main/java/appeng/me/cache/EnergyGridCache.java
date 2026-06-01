@@ -600,8 +600,6 @@ public class EnergyGridCache implements IEnergyGrid {
             this.watchers.put(node, iw);
             swh.updateWatcher(iw);
         }
-
-        this.myGrid.postEventTo(node, new MENetworkPowerStatusChange());
     }
 
     @Override

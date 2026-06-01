@@ -165,7 +165,7 @@ public class GridStorageCache implements IStorageGrid {
 
     @Override
     public MEStorage getInventory() {
-        return this.storageMonitor;
+        return this.storage;
     }
 
     public NetworkStorage getNetworkStorage() {
@@ -185,19 +185,16 @@ public class GridStorageCache implements IStorageGrid {
     @Override
     public void setCraftingOutputStorage(@Nullable MEStorage storage) {
         this.storage.setCraftingOutputInterceptor(storage);
-        this.storageMonitor.invalidateCache();
     }
 
     @Override
     public void addCraftingOutputStorage(MEStorage storage) {
         this.storage.addCraftingOutputInterceptor(storage);
-        this.storageMonitor.invalidateCache();
     }
 
     @Override
     public void removeCraftingOutputStorage(MEStorage storage) {
         this.storage.removeCraftingOutputInterceptor(storage);
-        this.storageMonitor.invalidateCache();
     }
 
     @Override
@@ -273,7 +270,6 @@ public class GridStorageCache implements IStorageGrid {
             }
             this.mounted = true;
             this.provider.mountInventories(this);
-            GridStorageCache.this.storageMonitor.invalidateCache();
         }
 
         private void update() {
@@ -290,7 +286,6 @@ public class GridStorageCache implements IStorageGrid {
                 GridStorageCache.this.storage.unmount(storage);
             }
             this.mountedStorages.clear();
-            GridStorageCache.this.storageMonitor.invalidateCache();
         }
 
         private void collectStorageScanTargets(StorageScanTargets targets) {
@@ -308,7 +303,6 @@ public class GridStorageCache implements IStorageGrid {
                 throw new IllegalStateException("Cannot mount the same storage twice");
             }
             GridStorageCache.this.storage.mount(storage, options);
-            GridStorageCache.this.storageMonitor.invalidateCache();
         }
     }
 

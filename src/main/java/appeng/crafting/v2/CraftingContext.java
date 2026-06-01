@@ -33,6 +33,7 @@ import appeng.api.networking.crafting.ICraftingMedium;
 import appeng.api.networking.crafting.ICraftingPatternDetails;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.storage.IStorageGrid;
+import appeng.api.stacks.AEKey;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IItemList;
@@ -125,8 +126,8 @@ public final class CraftingContext {
     private boolean doingWork = false;
     // State at the point when the last task executed.
     private CraftingTask.State finishedState = CraftingTask.State.FAILURE;
-    private final ImmutableMap<IAEStack<?>, ImmutableList<ICraftingPatternDetails>> availablePatterns;
-    private final Map<IAEStack<?>, List<ICraftingPatternDetails>> precisePatternCache = new HashMap<>();
+    private final ImmutableMap<AEKey, ImmutableList<ICraftingPatternDetails>> availablePatterns;
+    private final Map<AEKey, List<ICraftingPatternDetails>> precisePatternCache = new HashMap<>();
     private final Map<ICraftingPatternDetails, IAEItemStack> crafterIconCache = new HashMap<>();
     private final OreListMultiMap<ICraftingPatternDetails> fuzzyPatternCache = new OreListMultiMap<>();
     private final IdentityHashMap<ICraftingPatternDetails, Boolean> isPatternComplexCache = new IdentityHashMap<>();
@@ -141,7 +142,16 @@ public final class CraftingContext {
         this.itemModel = new MECraftingInventory(sg, true, false, true);
         this.byproductsInventory = new MECraftingInventory();
         this.availableCache = new MECraftingInventory(sg, false, false, false);
-        this.availablePatterns = craftingGrid.getCraftingMultiPatterns();
+        if (craftingGrid instanceof CraftingGridCache cache) {
+            this.availablePatterns = cache.getCraftingKeyPatterns();
+        } else {
+            final ImmutableMap.Builder<AEKey, ImmutableList<ICraftingPatternDetails>> builder = ImmutableMap.builder();
+            for (Map.Entry<IAEStack<?>, ImmutableList<ICraftingPatternDetails>> entry : craftingGrid
+                    .getCraftingMultiPatterns().entrySet()) {
+                builder.put(entry.getKey().getKey(), entry.getValue());
+            }
+            this.availablePatterns = builder.build();
+        }
     }
 
     /**
@@ -190,9 +200,9 @@ public final class CraftingContext {
     }
 
     public List<ICraftingPatternDetails> getPrecisePatternsFor(@Nonnull IAEStack<?> stack) {
-        return precisePatternCache.compute(stack, (key, value) -> {
+        return precisePatternCache.compute(stack.getKey(), (key, value) -> {
             if (value == null) {
-                return availablePatterns.getOrDefault(stack, ImmutableList.of());
+                return availablePatterns.getOrDefault(key, ImmutableList.of());
             } else {
                 return value;
             }
@@ -205,7 +215,7 @@ public final class CraftingContext {
                 for (final ImmutableList<ICraftingPatternDetails> patternSet : availablePatterns.values()) {
                     for (final ICraftingPatternDetails pattern : patternSet) {
                         if (pattern.canBeSubstitute()) {
-                            for (final IAEStack<?> output : pattern.getOutputs()) {
+                            for (final IAEStack<?> output : pattern.getAEOutputs()) {
                                 if (output instanceof IAEItemStack ais) fuzzyPatternCache.put(ais.copy(), pattern);
                             }
                         }

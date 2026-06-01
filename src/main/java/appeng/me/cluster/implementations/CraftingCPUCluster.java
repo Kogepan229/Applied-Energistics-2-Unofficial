@@ -129,6 +129,7 @@ import appeng.util.TunnelPatternExpander;
 import appeng.util.inv.MEInventoryCrafting;
 import appeng.util.item.AEItemStack;
 import cpw.mods.fml.common.FMLCommonHandler;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
 
@@ -778,6 +779,7 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
                 .entrySet().iterator();
 
         int executedTasks = 0;
+        boolean needsMarkDirty = false;
         while (craftingTaskIterator.hasNext()) {
             final Entry<ICraftingPatternDetails, TaskProgress> craftingEntry = craftingTaskIterator.next();
 
@@ -956,7 +958,7 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
 
                         craftingInventory = null; // hand off complete!
                         didPatternCraft = true;
-                        this.markDirty();
+                        needsMarkDirty = true;
 
                         executedTasks += 1;
                         craftingEntry.getValue().value--;
@@ -967,6 +969,9 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
 
                         if (this.remainingOperations == 0) {
                             if (mediumListCheck != null) parallelismProvider.put(details, mediumListCheck);
+                            if (needsMarkDirty) {
+                                this.markDirty();
+                            }
                             return;
                         }
                         // Smart blocking is fine sending the same recipe again.
@@ -1002,6 +1007,9 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
             }
 
         }
+        if (needsMarkDirty) {
+            this.markDirty();
+        }
         for (IntConsumer craftingStatusListener : craftUpdateListeners) {
             // if executed tasks is 0 for too much long time, we may need to send an alert in callback registered by
             // addon mods, like an email.
@@ -1027,23 +1035,22 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
         final IStorageGrid sg = g.getCache(IStorageGrid.class);
         final MEStorage networkInventory = sg.getInventory();
 
-        for (var inventory : this.inventory.getInventoryMap().entrySet()) {
-            for (IAEStack<?> is : inventory.getValue()) {
-                is = this.inventory.extractItems(is.copy(), Actionable.MODULATE);
+        for (final Object2LongMap.Entry<AEKey> entry : this.inventory.getKeyCounterSnapshot()) {
+            IAEStack<?> is = entry.getKey().toAEStack(entry.getLongValue());
+            is = this.inventory.extractItems(is, Actionable.MODULATE);
 
-                if (is != null) {
-                    this.postChange(is, this.machineSrc);
-                    final AEKey key = is.getKey();
-                    if (key != null) {
-                        final long inserted = networkInventory
-                                .insert(key, is.getStackSize(), Actionable.MODULATE, this.machineSrc);
-                        is = inserted >= is.getStackSize() ? null : key.toAEStack(is.getStackSize() - inserted);
-                    }
+            if (is != null) {
+                this.postChange(is, this.machineSrc);
+                final AEKey key = is.getKey();
+                if (key != null) {
+                    final long inserted = networkInventory
+                            .insert(key, is.getStackSize(), Actionable.MODULATE, this.machineSrc);
+                    is = inserted >= is.getStackSize() ? null : key.toAEStack(is.getStackSize() - inserted);
                 }
+            }
 
-                if (is != null) {
-                    this.inventory.injectItems(is, Actionable.MODULATE);
-                }
+            if (is != null) {
+                this.inventory.injectItems(is, Actionable.MODULATE);
             }
         }
 
@@ -1428,8 +1435,7 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
     public long getStackAmount(final IAEStack what, final CraftingItemList storage2) {
         switch (storage2) {
             case STORAGE: {
-                final IAEStack<?> stack = this.inventory.findPrecise(what);
-                return stack == null ? 0 : stack.getStackSize();
+                return this.inventory.getAmount(what.getKey());
             }
             case ACTIVE: {
                 final IAEStack<?> stack = this.waitingFor.findPrecise(what);
