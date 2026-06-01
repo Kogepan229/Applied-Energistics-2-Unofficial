@@ -13,6 +13,7 @@ import net.minecraftforge.fluids.FluidTankInfo;
 import net.minecraftforge.fluids.IFluidHandler;
 
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import appeng.api.AEApi;
 import appeng.api.config.Actionable;
@@ -29,7 +30,7 @@ import appeng.core.AELog;
 import appeng.util.item.AEFluidStack;
 
 @NullMarked
-public final class ExternalFluidStorage implements MEStorage, TickingMEStorage {
+public final class ExternalFluidStorage implements MEStorage, TickingMEStorage, ExternalStorageChangeNotifier {
 
     private static boolean wrongFluidRemovedWarnIssued;
 
@@ -37,7 +38,9 @@ public final class ExternalFluidStorage implements MEStorage, TickingMEStorage {
     private final ForgeDirection side;
     private IItemList<IAEFluidStack> cache = AEApi.instance().storage().createFluidList();
     private StorageFilter mode = StorageFilter.EXTRACTABLE_ONLY;
+    private @Nullable Runnable changeListener;
     private boolean initialized;
+    private boolean cacheDirty;
 
     public ExternalFluidStorage(IFluidHandler handler, ForgeDirection side) {
         this.handler = handler;
@@ -49,6 +52,11 @@ public final class ExternalFluidStorage implements MEStorage, TickingMEStorage {
     }
 
     @Override
+    public void setChangeListener(@Nullable Runnable listener) {
+        this.changeListener = listener;
+    }
+
+    @Override
     public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
         MEStorage.checkPreconditions(what, amount, mode, source);
         if (!(what instanceof AEFluidKey fluidKey) || !this.handler.canFill(this.side, fluidKey.getFluid())) {
@@ -56,8 +64,8 @@ public final class ExternalFluidStorage implements MEStorage, TickingMEStorage {
         }
 
         int filled = this.handler.fill(this.side, fluidKey.toStack(amount), mode == Actionable.MODULATE);
-        if (mode == Actionable.MODULATE) {
-            this.onTick();
+        if (filled > 0 && mode == Actionable.MODULATE) {
+            markCacheDirty();
         }
         return filled;
     }
@@ -104,16 +112,15 @@ public final class ExternalFluidStorage implements MEStorage, TickingMEStorage {
         }
 
         if (mode == Actionable.MODULATE) {
-            this.onTick();
+            markCacheDirty();
         }
         return removed.amount;
     }
 
     @Override
     public void getAvailableStacks(KeyCounter out) {
-        if (!this.initialized) {
+        if (!this.initialized || this.cacheDirty) {
             this.onTick();
-            this.initialized = true;
         }
         for (IAEFluidStack stack : this.cache) {
             out.add(stack.getKey(), stack.getStackSize());
@@ -148,6 +155,7 @@ public final class ExternalFluidStorage implements MEStorage, TickingMEStorage {
 
         this.cache = current;
         this.initialized = true;
+        this.cacheDirty = false;
         boolean changed = false;
         for (IAEFluidStack stack : changes) {
             if (stack.getStackSize() != 0) {
@@ -157,6 +165,14 @@ public final class ExternalFluidStorage implements MEStorage, TickingMEStorage {
         }
 
         return changed ? TickRateModulation.URGENT : TickRateModulation.SLOWER;
+    }
+
+    private void markCacheDirty() {
+        this.cacheDirty = true;
+        Runnable listener = this.changeListener;
+        if (listener != null) {
+            listener.run();
+        }
     }
 
     private boolean canExtractTankFluid(FluidStack fluid) {

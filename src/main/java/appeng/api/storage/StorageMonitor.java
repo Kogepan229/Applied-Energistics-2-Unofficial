@@ -24,7 +24,9 @@ public class StorageMonitor implements MEStorage {
 
     private final MEStorage storage;
     private final KeyCounter cachedStacks = new KeyCounter();
-    private final Object2LongMap<AEKey> cachedAmounts = new Object2LongOpenHashMap<>();
+    private final KeyCounter.EntryConsumer updateCachedStack = this::updateCachedStack;
+    private Object2LongMap<AEKey> cachedAmounts = new Object2LongOpenHashMap<>();
+    private Object2LongMap<AEKey> newCachedAmounts = new Object2LongOpenHashMap<>();
     private final Map<AEKey, Set<StackWatcher>> interests = new HashMap<>();
     private final Set<StackWatcher> watchAll = newIdentitySet();
     private boolean cacheDirty = true;
@@ -70,23 +72,23 @@ public class StorageMonitor implements MEStorage {
         this.storage.getAvailableStacks(this.cachedStacks);
         this.cachedStacks.removeEmptySubmaps();
 
-        for (Object2LongMap.Entry<AEKey> entry : this.cachedStacks) {
-            long oldAmount = this.cachedAmounts.getLong(entry.getKey());
-            long newAmount = entry.getLongValue();
-            if (oldAmount != newAmount) {
-                postWatcherUpdate(entry.getKey(), newAmount);
-            }
-        }
+        this.cachedStacks.forEachEntry(this.updateCachedStack);
 
-        for (AEKey key : this.cachedAmounts.keySet().toArray(new AEKey[0])) {
-            if (this.cachedStacks.get(key) == 0) {
-                postWatcherUpdate(key, 0);
-            }
+        for (AEKey key : this.cachedAmounts.keySet()) {
+            postWatcherUpdate(key, 0);
         }
 
         this.cachedAmounts.clear();
-        for (Object2LongMap.Entry<AEKey> entry : this.cachedStacks) {
-            this.cachedAmounts.put(entry.getKey(), entry.getLongValue());
+        Object2LongMap<AEKey> previousAmounts = this.cachedAmounts;
+        this.cachedAmounts = this.newCachedAmounts;
+        this.newCachedAmounts = previousAmounts;
+    }
+
+    private void updateCachedStack(AEKey key, long newAmount) {
+        long oldAmount = this.cachedAmounts.removeLong(key);
+        this.newCachedAmounts.put(key, newAmount);
+        if (oldAmount != newAmount) {
+            postWatcherUpdate(key, newAmount);
         }
     }
 
@@ -97,21 +99,15 @@ public class StorageMonitor implements MEStorage {
                 watcher.notifyHost(what, newAmount);
             }
         }
-        for (StackWatcher watcher : this.watchAll.toArray(new StackWatcher[0])) {
-            watcher.notifyHost(what, newAmount);
+        if (!this.watchAll.isEmpty()) {
+            for (StackWatcher watcher : this.watchAll.toArray(new StackWatcher[0])) {
+                watcher.notifyHost(what, newAmount);
+            }
         }
     }
 
     private boolean hasWatchers() {
-        if (!this.watchAll.isEmpty()) {
-            return true;
-        }
-        for (Set<StackWatcher> watchers : this.interests.values()) {
-            if (!watchers.isEmpty()) {
-                return true;
-            }
-        }
-        return false;
+        return !this.watchAll.isEmpty() || !this.interests.isEmpty();
     }
 
     @Override

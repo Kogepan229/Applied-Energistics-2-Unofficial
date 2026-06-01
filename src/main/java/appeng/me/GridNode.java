@@ -66,6 +66,8 @@ public class GridNode implements IGridNode, IPathItem {
     private Object visitorIterationNumber = null;
     // connection criteria
     private int compressedData = 0;
+    private IEnergyGrid cachedEnergyGrid;
+    private IPathingGrid cachedPathingGrid;
     /**
      * Will be modified during pathing and should not be exposed outside of that purpose.
      */
@@ -147,7 +149,7 @@ public class GridNode implements IGridNode, IPathItem {
 
     public Grid getInternalGrid() {
         if (this.myGrid == null) {
-            this.myGrid = new Grid(this);
+            new Grid(this);
         }
 
         return this.myGrid;
@@ -242,6 +244,8 @@ public class GridNode implements IGridNode, IPathItem {
         }
 
         this.myGrid = grid;
+        this.cachedEnergyGrid = grid.getCache(IEnergyGrid.class);
+        this.cachedPathingGrid = grid.getCache(IPathingGrid.class);
         this.myGrid.add(this);
     }
 
@@ -263,6 +267,9 @@ public class GridNode implements IGridNode, IPathItem {
         if (this.myGrid != null) {
             this.myGrid.remove(this);
         }
+        this.myGrid = null;
+        this.cachedEnergyGrid = null;
+        this.cachedPathingGrid = null;
     }
 
     @Override
@@ -295,11 +302,9 @@ public class GridNode implements IGridNode, IPathItem {
 
     @Override
     public boolean isActive() {
-        final IGrid g = this.getGrid();
-        if (g != null) {
-            final IPathingGrid pg = g.getCache(IPathingGrid.class);
-            final IEnergyGrid eg = g.getCache(IEnergyGrid.class);
-            return this.meetsChannelRequirements() && eg.isNetworkPowered() && !pg.isNetworkBooting();
+        if (this.myGrid != null) {
+            return this.meetsChannelRequirements() && this.cachedEnergyGrid.isNetworkPowered()
+                    && !this.cachedPathingGrid.isNetworkBooting();
         }
         return false;
     }

@@ -1,15 +1,14 @@
 package appeng.util;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-import net.minecraft.item.ItemStack;
-
 import appeng.api.networking.crafting.ICraftingPatternDetails;
-import appeng.api.storage.data.IAEItemStack;
+import appeng.api.stacks.AEItemKey;
 import appeng.api.storage.data.IAEStack;
 import appeng.items.misc.ItemTunnelPattern;
 import appeng.me.cache.CraftingGridCache;
@@ -21,7 +20,7 @@ public final class TunnelPatternExpander {
     public static List<IAEStack<?>> expandInputs(final IAEStack<?>[] inputs, final CraftingGridCache cache,
             final Set<ICraftingPatternDetails> parentPatterns) {
         if (inputs == null || inputs.length == 0) {
-            return new ArrayList<>(0);
+            return Collections.emptyList();
         }
         final List<IAEStack<?>> expandedInputs = new ArrayList<>(inputs.length);
         final Set<UUID> expansionStack = new HashSet<>();
@@ -39,16 +38,12 @@ public final class TunnelPatternExpander {
         if (input == null) {
             return true;
         }
-        if (!(input instanceof IAEItemStack ais)) {
+        if (!(input.getKey() instanceof AEItemKey itemKey)
+                || !ItemTunnelPattern.isTunnelPattern(itemKey.getReadonlyStack())) {
             expandedInputs.add(input);
             return true;
         }
-        final ItemStack itemStack = ais.getItemStack();
-        if (!ItemTunnelPattern.isTunnelPattern(itemStack)) {
-            expandedInputs.add(input);
-            return true;
-        }
-        final UUID uuid = ItemTunnelPattern.getTunnelUuid(itemStack);
+        final UUID uuid = ItemTunnelPattern.getTunnelUuid(itemKey.getReadonlyStack());
         if (uuid == null) {
             return false;
         }

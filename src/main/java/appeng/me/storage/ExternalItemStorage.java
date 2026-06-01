@@ -4,6 +4,8 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.IChatComponent;
 
+import org.jspecify.annotations.Nullable;
+
 import appeng.api.AEApi;
 import appeng.api.config.Actionable;
 import appeng.api.config.StorageFilter;
@@ -23,13 +25,15 @@ import it.unimi.dsi.fastutil.ints.IntIterator;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 
-public final class ExternalItemStorage implements MEStorage, TickingMEStorage {
+public final class ExternalItemStorage implements MEStorage, TickingMEStorage, ExternalStorageChangeNotifier {
 
     private final InventoryAdaptor adaptor;
     private final Int2ObjectMap<CachedItemStack> memory = new Int2ObjectOpenHashMap<>();
     private final IntSet observedSlots = new IntOpenHashSet();
     private StorageFilter mode = StorageFilter.EXTRACTABLE_ONLY;
+    private @Nullable Runnable changeListener;
     private boolean initialized;
+    private boolean cacheDirty;
 
     public ExternalItemStorage(InventoryAdaptor adaptor) {
         this.adaptor = adaptor;
@@ -37,6 +41,11 @@ public final class ExternalItemStorage implements MEStorage, TickingMEStorage {
 
     public void setMode(StorageFilter mode) {
         this.mode = mode;
+    }
+
+    @Override
+    public void setChangeListener(@Nullable Runnable listener) {
+        this.changeListener = listener;
     }
 
     @Override
@@ -49,10 +58,11 @@ public final class ExternalItemStorage implements MEStorage, TickingMEStorage {
         ItemStack input = itemKey.toStack(amount);
         ItemStack leftover = mode == Actionable.SIMULATE ? this.adaptor.simulateAdd(input)
                 : this.adaptor.addItems(input);
-        if (mode == Actionable.MODULATE) {
-            this.onTick();
+        int inserted = leftover == null ? input.stackSize : input.stackSize - leftover.stackSize;
+        if (inserted > 0 && mode == Actionable.MODULATE) {
+            markCacheDirty();
         }
-        return leftover == null ? input.stackSize : input.stackSize - leftover.stackSize;
+        return inserted;
     }
 
     @Override
@@ -66,17 +76,16 @@ public final class ExternalItemStorage implements MEStorage, TickingMEStorage {
         ItemStack request = itemKey.toStack(toExtract);
         ItemStack extracted = mode == Actionable.SIMULATE ? this.adaptor.simulateRemove(toExtract, request, null)
                 : this.adaptor.removeItems(toExtract, request, null);
-        if (mode == Actionable.MODULATE) {
-            this.onTick();
+        if (extracted != null && extracted.stackSize > 0 && mode == Actionable.MODULATE) {
+            markCacheDirty();
         }
         return extracted == null ? 0 : extracted.stackSize;
     }
 
     @Override
     public void getAvailableStacks(KeyCounter out) {
-        if (!this.initialized) {
+        if (!this.initialized || this.cacheDirty) {
             this.onTick();
-            this.initialized = true;
         }
         for (CachedItemStack stack : this.memory.values()) {
             if (stack.aeStack != null && stack.aeStack.getStackSize() > 0) {
@@ -123,7 +132,16 @@ public final class ExternalItemStorage implements MEStorage, TickingMEStorage {
         }
 
         this.initialized = true;
+        this.cacheDirty = false;
         return changed ? TickRateModulation.URGENT : TickRateModulation.SLOWER;
+    }
+
+    private void markCacheDirty() {
+        this.cacheDirty = true;
+        Runnable listener = this.changeListener;
+        if (listener != null) {
+            listener.run();
+        }
     }
 
     private boolean isDifferent(ItemStack a, ItemStack b) {

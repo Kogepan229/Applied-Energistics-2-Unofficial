@@ -81,6 +81,7 @@ import appeng.integration.IntegrationType;
 import appeng.me.GridAccessException;
 import appeng.me.storage.ExternalFluidStorage;
 import appeng.me.storage.ExternalItemStorage;
+import appeng.me.storage.ExternalStorageChangeNotifier;
 import appeng.me.storage.NetworkStorage;
 import appeng.me.storage.NullMEStorage;
 import appeng.me.storage.StorageBusStorage;
@@ -452,6 +453,7 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
             this.handlerHash = 0;
         }
 
+        final NetworkStorage previousLinkedNetwork = this.mountedStorage.getLinkedNetwork();
         this.getConnectedStorage();
 
         if (this.monitor != null) {
@@ -460,7 +462,8 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
 
         this.invalidateStorageCache();
 
-        if (fullReset || this.hasConnectedStorage() != this.storageMounted) {
+        if (fullReset || this.hasConnectedStorage() != this.storageMounted
+                || previousLinkedNetwork != this.mountedStorage.getLinkedNetwork()) {
             IStorageProvider.requestUpdate(this.getProxy().getNode());
         }
     }
@@ -516,6 +519,7 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
         }
 
         this.handlerHash = newHandlerHash;
+        clearExternalStorageChangeListener(this.connectedStorage);
         this.connectedStorage = NullMEStorage.INSTANCE;
         this.linkedNetwork = null;
         this.monitor = null;
@@ -537,6 +541,9 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
                     }
                     if (this.connectedStorage instanceof ExternalFluidStorage fluidStorage) {
                         fluidStorage.setMode(storageFilter);
+                    }
+                    if (this.connectedStorage instanceof ExternalStorageChangeNotifier changeNotifier) {
+                        changeNotifier.setChangeListener(this::alertStorageMonitor);
                     }
                     if (this.connectedStorage instanceof TickingMEStorage tickingStorage) {
                         this.monitor = tickingStorage;
@@ -561,6 +568,20 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
         }
 
         return this.connectedStorage;
+    }
+
+    private static void clearExternalStorageChangeListener(MEStorage storage) {
+        if (storage instanceof ExternalStorageChangeNotifier changeNotifier) {
+            changeNotifier.setChangeListener(null);
+        }
+    }
+
+    private void alertStorageMonitor() {
+        try {
+            this.getProxy().getTick().alertDevice(this.getProxy().getNode());
+        } catch (final GridAccessException e) {
+            // :P
+        }
     }
 
     private AEKeyType getKeyType() {

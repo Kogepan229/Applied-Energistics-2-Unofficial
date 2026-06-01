@@ -1,5 +1,8 @@
 package appeng.util.prioritylist;
 
+import java.util.HashSet;
+import java.util.Set;
+
 import org.jetbrains.annotations.Nullable;
 
 import appeng.api.config.FuzzyMode;
@@ -72,7 +75,9 @@ public interface IPartitionList {
                 return new FuzzyPriorityList(this.keys, this.fuzzyMode);
             }
 
-            return new PrecisePriorityList(this.keys);
+            Set<AEKey> preciseKeys = new HashSet<>(this.keys.size());
+            this.keys.forEachEntry((key, amount) -> preciseKeys.add(key));
+            return new PrecisePriorityList(preciseKeys);
         }
     }
 }

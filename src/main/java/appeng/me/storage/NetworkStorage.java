@@ -12,8 +12,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 
-import appeng.api.stacks.AEKeyType;
-import appeng.api.stacks.AEKeyTypeRegistry;
 import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.IChatComponent;
 
@@ -32,6 +30,8 @@ import appeng.api.networking.security.MachineSource;
 import appeng.api.networking.security.PlayerSource;
 import appeng.api.networking.security.ReshuffleActionSource;
 import appeng.api.stacks.AEKey;
+import appeng.api.stacks.AEKeyType;
+import appeng.api.stacks.AEKeyTypeRegistry;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageMountOptions;
@@ -52,6 +52,7 @@ public class NetworkStorage implements MEStorage {
             .newSetFromMap(new IdentityHashMap<>());
     private final IGrid grid;
     private boolean mountsInUse;
+    private int externalNetworkLinks;
     @Nullable
     private MEStorage craftingOutputInterceptor;
 
@@ -96,8 +97,18 @@ public class NetworkStorage implements MEStorage {
         if (this.mountsInUse) {
             this.queuedOperations.add(new MountOperation(storage, options));
         } else {
-            this.priorityInventory.computeIfAbsent(options.priority(), ignored -> new ArrayList<>())
-                    .add(new MountedStorage(storage, options.sticky(), options.bridge()));
+            NetworkBridge bridge = options.bridge();
+            NetworkStorage linkedNetwork = bridge == null ? null : bridge.getLinkedNetwork();
+            MountedStorage mount = new MountedStorage(
+                    storage,
+                    options.sticky(),
+                    bridge,
+                    linkedNetwork != null && linkedNetwork != this,
+                    linkedNetwork == this);
+            this.priorityInventory.computeIfAbsent(options.priority(), ignored -> new ArrayList<>()).add(mount);
+            if (mount.externalNetworkLink) {
+                this.externalNetworkLinks++;
+            }
         }
     }
 
@@ -266,8 +277,7 @@ public class NetworkStorage implements MEStorage {
     }
 
     private boolean isReshuffleLocked(AEKey what, BaseActionSource source) {
-        return !(source instanceof ReshuffleActionSource)
-                && this.reshuffleLockedTypes.contains(what.getType());
+        return !(source instanceof ReshuffleActionSource) && this.reshuffleLockedTypes.contains(what.getType());
     }
 
     private boolean isPermissionDenied(BaseActionSource source, SecurityPermissions permission) {
@@ -308,7 +318,37 @@ public class NetworkStorage implements MEStorage {
 
     @Override
     public void getAvailableStacks(KeyCounter out) {
+        if (this.externalNetworkLinks == 0) {
+            this.getAvailableStacksDirect(out);
+            return;
+        }
+
         buildAvailableStacksTree(new StorageScanContext(), java.util.Optional.empty()).buildFinalList(out);
+    }
+
+    private void getAvailableStacksDirect(KeyCounter out) {
+        boolean wasInUse = this.mountsInUse;
+        if (!wasInUse) {
+            this.mountsInUse = true;
+        }
+        try {
+            for (List<MountedStorage> priorityGroup : this.priorityInventory.values()) {
+                for (MountedStorage mount : priorityGroup) {
+                    if (isQueuedForRemoval(mount.storage)) {
+                        continue;
+                    }
+                    if (mount.selfNetworkLink) {
+                        continue;
+                    }
+                    mount.storage.getAvailableStacks(out);
+                }
+            }
+        } finally {
+            if (!wasInUse) {
+                this.mountsInUse = false;
+                flushQueuedOperations();
+            }
+        }
     }
 
     public NetworkKeyCounter buildAvailableStacksTree(StorageScanContext context,
@@ -430,7 +470,16 @@ public class NetworkStorage implements MEStorage {
                 .iterator();
         while (priorityIterator.hasNext()) {
             Map.Entry<Integer, List<MountedStorage>> entry = priorityIterator.next();
-            entry.getValue().removeIf(mount -> mount.storage == storage);
+            Iterator<MountedStorage> mountIterator = entry.getValue().iterator();
+            while (mountIterator.hasNext()) {
+                MountedStorage mount = mountIterator.next();
+                if (mount.storage == storage) {
+                    if (mount.externalNetworkLink) {
+                        this.externalNetworkLinks--;
+                    }
+                    mountIterator.remove();
+                }
+            }
             if (entry.getValue().isEmpty()) {
                 priorityIterator.remove();
             }
@@ -468,11 +517,16 @@ public class NetworkStorage implements MEStorage {
         private final MEStorage storage;
         private final boolean sticky;
         private final @Nullable NetworkBridge bridge;
+        private final boolean externalNetworkLink;
+        private final boolean selfNetworkLink;
 
-        private MountedStorage(MEStorage storage, boolean sticky, @Nullable NetworkBridge bridge) {
+        private MountedStorage(MEStorage storage, boolean sticky, @Nullable NetworkBridge bridge,
+                boolean externalNetworkLink, boolean selfNetworkLink) {
             this.storage = storage;
             this.sticky = sticky;
             this.bridge = bridge;
+            this.externalNetworkLink = externalNetworkLink;
+            this.selfNetworkLink = selfNetworkLink;
         }
 
         public MEStorage storage() {

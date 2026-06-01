@@ -1,19 +1,20 @@
 package appeng.util.prioritylist;
 
+import java.util.Set;
+
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
 
 public class PrecisePriorityList implements IPartitionList {
 
-    private final KeyCounter list;
+    private final Set<AEKey> list;
 
-    public PrecisePriorityList(KeyCounter in) {
+    public PrecisePriorityList(Set<AEKey> in) {
         this.list = in;
     }
 
     @Override
     public boolean isListed(AEKey input) {
-        return this.list.get(input) > 0;
+        return this.list.contains(input);
     }
 
     @Override
@@ -23,6 +24,6 @@ public class PrecisePriorityList implements IPartitionList {
 
     @Override
     public Iterable<AEKey> getItems() {
-        return this.list.keySet();
+        return this.list;
     }
 }

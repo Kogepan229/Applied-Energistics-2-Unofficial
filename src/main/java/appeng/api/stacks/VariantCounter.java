@@ -31,14 +31,26 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     }
 
     public void addAll(@NotNull VariantCounter other) {
-        for (Object2LongMap.Entry<AEKey> entry : other.getRecords().object2LongEntrySet()) {
+        Iterator<Object2LongMap.Entry<AEKey>> iterator = Object2LongMaps.fastIterator(other.getRecords());
+        while (iterator.hasNext()) {
+            Object2LongMap.Entry<AEKey> entry = iterator.next();
             add(entry.getKey(), entry.getLongValue());
         }
     }
 
     public void removeAll(@NotNull VariantCounter other) {
-        for (Object2LongMap.Entry<AEKey> entry : other.getRecords().object2LongEntrySet()) {
+        Iterator<Object2LongMap.Entry<AEKey>> iterator = Object2LongMaps.fastIterator(other.getRecords());
+        while (iterator.hasNext()) {
+            Object2LongMap.Entry<AEKey> entry = iterator.next();
             add(entry.getKey(), -entry.getLongValue());
+        }
+    }
+
+    public void forEachEntry(@NotNull KeyCounter.EntryConsumer consumer) {
+        Iterator<Object2LongMap.Entry<AEKey>> iterator = Object2LongMaps.fastIterator(this.getRecords());
+        while (iterator.hasNext()) {
+            Object2LongMap.Entry<AEKey> entry = iterator.next();
+            consumer.accept(entry.getKey(), entry.getLongValue());
         }
     }
 
@@ -71,7 +83,9 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     public abstract VariantCounter copy();
 
     public void invert() {
-        for (Object2LongMap.Entry<AEKey> entry : this.getRecords().object2LongEntrySet()) {
+        Iterator<Object2LongMap.Entry<AEKey>> iterator = Object2LongMaps.fastIterator(this.getRecords());
+        while (iterator.hasNext()) {
+            Object2LongMap.Entry<AEKey> entry = iterator.next();
             entry.setValue(-entry.getLongValue());
         }
     }
@@ -82,7 +96,15 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
     static final class UnorderedVariantMap extends VariantCounter {
 
-        private final AEKey2LongMap records = new AEKey2LongMap.OpenHashMap();
+        private final AEKey2LongMap records;
+
+        UnorderedVariantMap() {
+            this.records = new AEKey2LongMap.OpenHashMap();
+        }
+
+        UnorderedVariantMap(int expected) {
+            this.records = new AEKey2LongMap.OpenHashMap(expected);
+        }
 
         @Override
         public Collection<Object2LongMap.Entry<AEKey>> findFuzzy(@NotNull AEKey filter, @NotNull FuzzyMode fuzzy) {
@@ -96,7 +118,7 @@ abstract class VariantCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
         @Override
         public VariantCounter copy() {
-            UnorderedVariantMap result = new UnorderedVariantMap();
+            UnorderedVariantMap result = new UnorderedVariantMap(this.records.size());
             result.records.putAll(this.records);
             return result;
         }

@@ -29,6 +29,7 @@ import appeng.api.networking.IGridStorage;
 import appeng.api.networking.IMachineSet;
 import appeng.api.networking.events.MENetworkEvent;
 import appeng.api.networking.events.MENetworkPostCacheConstruction;
+import appeng.api.networking.events.MENetworkPowerStatusChange;
 import appeng.api.util.IReadOnlyCollection;
 import appeng.core.AEConfig;
 import appeng.core.worlddata.WorldData;
@@ -181,7 +182,7 @@ public class Grid implements IGrid {
         }
 
         gridNode.getGridProxy().gridChanged();
-        // postEventTo( gridNode, networkChanged );
+        this.postEventTo(gridNode, new MENetworkPowerStatusChange());
     }
 
     @Override

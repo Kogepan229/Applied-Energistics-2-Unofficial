@@ -31,6 +31,12 @@ import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
  */
 public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
+    @FunctionalInterface
+    public interface EntryConsumer {
+
+        void accept(@NotNull AEKey key, long amount);
+    }
+
     private final Reference2ObjectMap<Item, ItemCounter> itemCounters = new Reference2ObjectOpenHashMap<>();
     /**
      * Counters for non-item keys whose primary key is reference-stable, such as registry singleton fluids.
@@ -205,6 +211,16 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         return new CounterIterator();
     }
 
+    public void forEachEntry(@NotNull EntryConsumer consumer) {
+        Objects.requireNonNull(consumer, "consumer");
+        for (ItemCounter counter : this.itemCounters.values()) {
+            counter.forEachEntry(consumer);
+        }
+        for (VariantCounter counter : this.simpleCounters.values()) {
+            counter.forEachEntry(consumer);
+        }
+    }
+
     @Nullable
     public AEKey getFirstKey() {
         Object2LongMap.Entry<AEKey> entry = getFirstEntry();
@@ -236,9 +252,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
     public Set<AEKey> keySet() {
         Set<AEKey> keys = new HashSet<>(size());
-        for (Object2LongMap.Entry<AEKey> entry : this) {
-            keys.add(entry.getKey());
-        }
+        this.forEachEntry((key, amount) -> keys.add(key));
         return keys;
     }
 
@@ -617,6 +631,20 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         @NotNull
         public Iterator<Object2LongMap.Entry<AEKey>> iterator() {
             return new ItemCounterIterator();
+        }
+
+        private void forEachEntry(EntryConsumer consumer) {
+            if (this.damageableCounter != null) {
+                this.damageableCounter.forEachEntry(consumer);
+            }
+            if (this.singleMetadataCounter != null) {
+                this.singleMetadataCounter.forEachEntry(consumer);
+            }
+            if (this.metadataCounters != null) {
+                for (VariantCounter counter : this.metadataCounters.values()) {
+                    counter.forEachEntry(consumer);
+                }
+            }
         }
 
         private final class ItemCounterIterator implements Iterator<Object2LongMap.Entry<AEKey>> {

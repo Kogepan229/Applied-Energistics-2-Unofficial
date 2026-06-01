@@ -14,7 +14,6 @@ import org.jspecify.annotations.Nullable;
 
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 @NullMarked
 public final class NetworkKeyCounter {
@@ -145,12 +144,11 @@ public final class NetworkKeyCounter {
             }
 
             Set<AEKey> emittedForNetwork = emittedKeys.computeIfAbsent(network, ignored -> new HashSet<>());
-            for (Object2LongMap.Entry<AEKey> entry : flat) {
-                AEKey key = entry.getKey();
+            flat.forEachEntry((key, amount) -> {
                 if ((filter == null || filter.test(key)) && emittedForNetwork.add(key)) {
-                    consumer.add(network, key, entry.getLongValue());
+                    consumer.add(network, key, amount);
                 }
-            }
+            });
         }
 
         private static Set<NetworkStorage> copyVisitedNetworks(Set<NetworkStorage> visitedNetworks) {

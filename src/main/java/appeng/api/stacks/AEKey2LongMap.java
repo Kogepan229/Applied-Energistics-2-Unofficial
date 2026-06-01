@@ -24,6 +24,12 @@ interface AEKey2LongMap extends Object2LongMap<AEKey> {
     long addTo(@NotNull AEKey k, long incr);
 
     final class OpenHashMap extends Object2LongOpenHashMap<AEKey> implements AEKey2LongMap {
+
+        OpenHashMap() {}
+
+        OpenHashMap(int expected) {
+            super(expected);
+        }
     }
 
     final class AVLTreeMap extends Object2LongAVLTreeMap<AEKey> implements AEKey2LongMap {

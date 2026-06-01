@@ -12,6 +12,8 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
+import appeng.api.networking.events.MENetworkEventSubscribe;
+import appeng.api.networking.events.MENetworkPowerStatusChange;
 import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.IStorageScanProvider;
@@ -59,6 +61,18 @@ public class GridStorageCacheFunctionalTest {
     }
 
     @Test
+    public void storageProviderCanRefreshDuringInitialPowerStatusEvent() {
+        EventRefreshingStorageProvider provider = new EventRefreshingStorageProvider("provider");
+        GridNode node = new GridNode(new ProviderGridBlock(provider));
+        provider.node = node;
+
+        node.updateState();
+
+        assertEquals(1, provider.powerEvents);
+        assertEquals(2, provider.getMounts());
+    }
+
+    @Test
     public void collectStorageScanTargetsVisitsScanProviders() throws Exception {
         TestScanStorageProvider first = new TestScanStorageProvider("first");
         TestStorageProvider second = new TestStorageProvider("second");
@@ -101,6 +115,10 @@ public class GridStorageCacheFunctionalTest {
             this.mounts++;
             storageMounts.mount(this.storage);
         }
+
+        int getMounts() {
+            return this.mounts;
+        }
     }
 
     private static final class TestScanStorageProvider extends TestStorageProvider implements IStorageScanProvider {
@@ -114,6 +132,23 @@ public class GridStorageCacheFunctionalTest {
         @Override
         public void collectStorageScanTargets(StorageScanTargets targets) {
             this.scans++;
+        }
+    }
+
+    private static final class EventRefreshingStorageProvider extends TestStorageProvider {
+
+        @Nullable
+        private GridNode node;
+        private int powerEvents;
+
+        private EventRefreshingStorageProvider(String name) {
+            super(name);
+        }
+
+        @MENetworkEventSubscribe
+        public void powerStatusChanged(MENetworkPowerStatusChange event) {
+            this.powerEvents++;
+            IStorageProvider.requestUpdate(this.node);
         }
     }
 
