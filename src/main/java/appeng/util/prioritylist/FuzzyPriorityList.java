@@ -28,4 +28,15 @@ public class FuzzyPriorityList implements IPartitionList {
     public Iterable<AEKey> getItems() {
         return this.list.keySet();
     }
+
+    @Override
+    public boolean equals(Object obj) {
+        return obj instanceof FuzzyPriorityList other && this.mode == other.mode
+                && this.list.keySet().equals(other.list.keySet());
+    }
+
+    @Override
+    public int hashCode() {
+        return 31 * this.mode.hashCode() + this.list.keySet().hashCode();
+    }
 }

@@ -1,10 +1,14 @@
 package appeng.test.me.storage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.Predicate;
 
@@ -32,15 +36,15 @@ import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.AEKeyType;
 import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageChangeListener;
 import appeng.api.storage.StorageMountOptions;
 import appeng.me.cache.SecurityCache;
 import appeng.me.storage.NetworkBridge;
-import appeng.me.storage.NetworkKeyCounter;
 import appeng.me.storage.NetworkStorage;
-import appeng.me.storage.PrioritizedNetworkKeyCounter;
 import appeng.me.storage.StorageBusStorage;
-import appeng.me.storage.StorageScanContext;
+import appeng.me.storage.StorageGraphProjection;
 import appeng.test.mockme.MockGrid;
 import appeng.test.mockme.MockGridMachine;
 import appeng.util.prioritylist.KeyFilter;
@@ -81,6 +85,69 @@ public class NetworkStorageFunctionalTest {
         network.getAvailableStacks(available);
 
         assertEquals(7, available.get(KEY));
+    }
+
+    @Test
+    public void projectionPlanInvalidatesAfterMountChanges() {
+        NetworkStorage network = network();
+        KeyCounter available = new KeyCounter();
+
+        network.mount(new FixedStorage(1), StorageMountOptions.priority(0));
+        network.getAvailableStacks(available);
+        assertEquals(1, available.get(KEY));
+
+        network.mount(new FixedStorage(2), StorageMountOptions.priority(0));
+        available.clear();
+        network.getAvailableStacks(available);
+
+        assertEquals(3, available.get(KEY));
+    }
+
+    @Test
+    public void storageChangeListenersCanRemoveThemselvesDuringCallback() {
+        NetworkStorage network = network();
+        InsertingStorage storage = new InsertingStorage(1, false);
+        int[] firstCalls = { 0 };
+        int[] secondCalls = { 0 };
+
+        StorageChangeListener first = new StorageChangeListener() {
+
+            @Override
+            public void onExactChange(AEKey key, long delta) {}
+
+            @Override
+            public void onDirtyKey(AEKey key) {
+                firstCalls[0]++;
+                network.removeChangeListener(this);
+            }
+
+            @Override
+            public void onFullChange() {}
+        };
+        StorageChangeListener second = new StorageChangeListener() {
+
+            @Override
+            public void onExactChange(AEKey key, long delta) {}
+
+            @Override
+            public void onDirtyKey(AEKey key) {
+                secondCalls[0]++;
+            }
+
+            @Override
+            public void onFullChange() {}
+        };
+
+        network.mount(storage, StorageMountOptions.priority(0));
+        network.addChangeListener(first);
+        network.addChangeListener(second);
+
+        network.insert(KEY, 1, Actionable.MODULATE, SOURCE);
+        storage.inserted = 0;
+        network.insert(KEY, 1, Actionable.MODULATE, SOURCE);
+
+        assertEquals(1, firstCalls[0]);
+        assertEquals(2, secondCalls[0]);
     }
 
     @Test
@@ -134,6 +201,51 @@ public class NetworkStorageFunctionalTest {
     }
 
     @Test
+    public void availableStackScanEmptyFilteredPathDoesNotHideVisibleSiblingPath() {
+        NetworkStorage root = network();
+        NetworkStorage leaf = network();
+        CountingAvailableStorage leafStorage = new CountingAvailableStorage(2, 3);
+        KeyCounter available = new KeyCounter();
+
+        leaf.mount(leafStorage, StorageMountOptions.priority(0));
+        mountBridge(root, new TestNetworkBridgeStorage(leaf, key -> false));
+        mountBridge(root, new TestNetworkBridgeStorage(leaf, KEY::equals));
+
+        root.getAvailableStacks(available);
+
+        assertEquals(2, available.get(KEY));
+        assertEquals(0, available.get(OTHER_KEY));
+        assertEquals(1, leafStorage.scans);
+    }
+
+    @Test
+    public void storageBusFilteredEdgesShareSubnetworkScanAndPreserveDistinctKeys() {
+        NetworkStorage root = network();
+        NetworkStorage leaf = network();
+        StorageBusStorage keyBus = filteredStorageBus(leaf, filterMatching(KEY));
+        StorageBusStorage otherBus = filteredStorageBus(leaf, filterMatching(OTHER_KEY));
+        CountingAvailableStorage leafStorage = new CountingAvailableStorage(2, 3);
+        KeyCounter available = new KeyCounter();
+
+        leaf.mount(leafStorage, StorageMountOptions.priority(0));
+        mountBridge(root, keyBus);
+        mountBridge(root, otherBus);
+
+        root.getAvailableStacks(available);
+
+        assertEquals(2, available.get(KEY));
+        assertEquals(3, available.get(OTHER_KEY));
+        assertEquals(1, leafStorage.scans);
+
+        available.clear();
+        root.forEachAvailableStacksByPriority(true, available::add);
+
+        assertEquals(2, available.get(KEY));
+        assertEquals(3, available.get(OTHER_KEY));
+        assertEquals(2, leafStorage.scans);
+    }
+
+    @Test
     public void bridgeImplementationWithoutMountMetadataIsScannedAsLocalStorage() {
         NetworkStorage network = network();
         KeyCounter available = new KeyCounter();
@@ -165,27 +277,34 @@ public class NetworkStorageFunctionalTest {
         NetworkStorage root = network();
         NetworkStorage leaf = network();
         StorageBusStorage storageBus = new StorageBusStorage();
+        CountingAvailableStorage localStorage = new CountingAvailableStorage(4);
+        CountingAvailableStorage leafStorage = new CountingAvailableStorage(7);
+        CountingAvailableStorage replacementLocalStorage = new CountingAvailableStorage(9);
         KeyCounter available = new KeyCounter();
 
-        storageBus.setDelegateStorage(new CountingAvailableStorage(4));
+        storageBus.setDelegateStorage(localStorage);
         mountBridge(root, storageBus);
         root.getAvailableStacks(available);
         assertEquals(4, available.get(KEY));
+        assertEquals(1, localStorage.scans);
 
-        leaf.mount(new CountingAvailableStorage(7), StorageMountOptions.priority(0));
+        leaf.mount(leafStorage, StorageMountOptions.priority(0));
         storageBus.setDelegateStorage(new CountingAvailableStorage(0));
         storageBus.setLinkedNetwork(leaf);
         available.clear();
         root.getAvailableStacks(available);
 
         assertEquals(7, available.get(KEY));
+        assertEquals(1, leafStorage.scans);
 
-        storageBus.setDelegateStorage(new CountingAvailableStorage(9));
+        storageBus.setDelegateStorage(replacementLocalStorage);
         storageBus.setLinkedNetwork(null);
         available.clear();
         root.getAvailableStacks(available);
 
         assertEquals(9, available.get(KEY));
+        assertEquals(1, replacementLocalStorage.scans);
+        assertEquals(1, leafStorage.scans);
     }
 
     @Test
@@ -222,7 +341,7 @@ public class NetworkStorageFunctionalTest {
         storageBus.setFilterAvailableContents(true);
         mountBridge(root, storageBus);
 
-        root.buildAvailableStacksByPriority(new StorageScanContext()).buildFinalList(available, false);
+        root.forEachAvailableStacksByPriority(false, available::add);
 
         assertEquals(2, available.get(KEY));
         assertEquals(0, available.get(OTHER_KEY));
@@ -247,7 +366,7 @@ public class NetworkStorageFunctionalTest {
         assertEquals(0, available.get(FLUID_KEY));
 
         available.clear();
-        root.buildAvailableStacksByPriority(new StorageScanContext()).buildFinalList(available, false);
+        root.forEachAvailableStacksByPriority(false, available::add);
 
         assertEquals(2, available.get(KEY));
         assertEquals(0, available.get(FLUID_KEY));
@@ -268,10 +387,189 @@ public class NetworkStorageFunctionalTest {
         mountBridge(root, new TestNetworkBridgeStorage(left));
         mountBridge(root, new TestNetworkBridgeStorage(right));
 
-        root.buildAvailableStacksByPriority(new StorageScanContext()).buildFinalList(available, true);
+        root.forEachAvailableStacksByPriority(true, available::add);
 
         assertEquals(5, available.get(KEY));
         assertEquals(1, leafStorage.scans);
+    }
+
+    @Test
+    public void priorityScanReusesUnfilteredCompletedSubnetworkForFilteredPaths() {
+        NetworkStorage root = network();
+        NetworkStorage leaf = network();
+        CountingAvailableStorage leafStorage = new CountingAvailableStorage(2, 3);
+        KeyCounter available = new KeyCounter();
+
+        leaf.mount(leafStorage, StorageMountOptions.priority(0));
+        mountBridge(root, new TestNetworkBridgeStorage(leaf, KEY::equals));
+        mountBridge(root, new TestNetworkBridgeStorage(leaf, key -> true));
+
+        root.forEachAvailableStacksByPriority(true, available::add);
+
+        assertEquals(2, available.get(KEY));
+        assertEquals(3, available.get(OTHER_KEY));
+        assertEquals(1, leafStorage.scans);
+    }
+
+    @Test
+    public void priorityScanEmptyFilteredPathDoesNotHideVisibleSiblingPath() {
+        NetworkStorage root = network();
+        NetworkStorage leaf = network();
+        CountingAvailableStorage leafStorage = new CountingAvailableStorage(2, 3);
+        KeyCounter available = new KeyCounter();
+
+        leaf.mount(leafStorage, StorageMountOptions.priority(0));
+        mountBridge(root, new TestNetworkBridgeStorage(leaf, key -> false));
+        mountBridge(root, new TestNetworkBridgeStorage(leaf, KEY::equals));
+
+        root.forEachAvailableStacksByPriority(true, available::add);
+
+        assertEquals(2, available.get(KEY));
+        assertEquals(0, available.get(OTHER_KEY));
+        assertEquals(1, leafStorage.scans);
+    }
+
+    @Test
+    public void projectedPriorityScanOrdersByNestedParentPriority() {
+        NetworkStorage root = network();
+        NetworkStorage leaf = network();
+        List<AEKey> ascending = new ArrayList<>();
+        List<AEKey> descending = new ArrayList<>();
+
+        leaf.mount(new CountingAvailableStorage(2, 3), StorageMountOptions.priority(0));
+        TestNetworkBridgeStorage keyBridge = new TestNetworkBridgeStorage(leaf, KEY::equals);
+        TestNetworkBridgeStorage otherBridge = new TestNetworkBridgeStorage(leaf, OTHER_KEY::equals);
+        root.mount(keyBridge, StorageMountOptions.builder().priority(5).bridge(keyBridge).build());
+        root.mount(otherBridge, StorageMountOptions.builder().priority(1).bridge(otherBridge).build());
+
+        root.forEachAvailableStacksByPriority(true, (key, amount) -> ascending.add(key));
+        root.forEachAvailableStacksByPriority(false, (key, amount) -> descending.add(key));
+
+        assertEquals(Arrays.asList(OTHER_KEY, KEY), ascending);
+        assertEquals(Arrays.asList(KEY, OTHER_KEY), descending);
+    }
+
+    @Test
+    public void projectedPriorityScanOrdersByNestedChildPriority() {
+        NetworkStorage root = network();
+        NetworkStorage leaf = network();
+        List<AEKey> ascending = new ArrayList<>();
+        List<AEKey> descending = new ArrayList<>();
+
+        leaf.mount(new CountingAvailableStorage(2, 0), StorageMountOptions.priority(10));
+        leaf.mount(new CountingAvailableStorage(0, 3), StorageMountOptions.priority(2));
+        mountBridge(root, new TestNetworkBridgeStorage(leaf));
+
+        root.forEachAvailableStacksByPriority(true, (key, amount) -> ascending.add(key));
+        root.forEachAvailableStacksByPriority(false, (key, amount) -> descending.add(key));
+
+        assertEquals(Arrays.asList(OTHER_KEY, KEY), ascending);
+        assertEquals(Arrays.asList(KEY, OTHER_KEY), descending);
+    }
+
+    @Test
+    public void projectedPriorityScanKeepsDuplicateKeysPerPriority() {
+        NetworkStorage root = network();
+        KeyCounter ascending = new KeyCounter();
+        KeyCounter descending = new KeyCounter();
+
+        root.mount(new CountingAvailableStorage(10), StorageMountOptions.priority(10));
+        root.mount(new CountingAvailableStorage(2), StorageMountOptions.priority(2));
+
+        root.forEachAvailableStacksByPriority(true, ascending::add);
+        root.forEachAvailableStacksByPriority(false, descending::add);
+
+        assertEquals(12, ascending.get(KEY));
+        assertEquals(12, descending.get(KEY));
+    }
+
+    @Test
+    public void dirtyKeyAmountResolutionReusesSubnetworkAcrossDiamondPaths() {
+        NetworkStorage root = network();
+        NetworkStorage left = network();
+        NetworkStorage right = network();
+        NetworkStorage leaf = network();
+        IndexedAvailableStorage leafStorage = new IndexedAvailableStorage(5, 0);
+
+        leaf.mount(leafStorage, StorageMountOptions.priority(0));
+        mountBridge(left, new TestNetworkBridgeStorage(leaf));
+        mountBridge(right, new TestNetworkBridgeStorage(leaf));
+        mountBridge(root, new TestNetworkBridgeStorage(left));
+        mountBridge(root, new TestNetworkBridgeStorage(right));
+
+        assertEquals(5, root.getStoredAmount(KEY));
+        assertEquals(0, leafStorage.scans);
+    }
+
+    @Test
+    public void dirtyKeyAmountResolutionHandlesBridgeCycles() {
+        NetworkStorage root = network();
+        NetworkStorage child = network();
+
+        root.mount(new IndexedAvailableStorage(2, 0), StorageMountOptions.priority(0));
+        child.mount(new IndexedAvailableStorage(3, 0), StorageMountOptions.priority(0));
+        mountBridge(root, new TestNetworkBridgeStorage(child));
+        mountBridge(child, new TestNetworkBridgeStorage(root));
+
+        assertEquals(5, root.getStoredAmount(KEY));
+    }
+
+    @Test
+    public void storageBusChangeNotificationsHandleBridgeCycles() {
+        NetworkStorage root = network();
+        NetworkStorage child = network();
+        StorageBusStorage rootToChild = new StorageBusStorage();
+        StorageBusStorage childToRoot = new StorageBusStorage();
+        CountingChangeListener rootListener = new CountingChangeListener();
+        CountingChangeListener childListener = new CountingChangeListener();
+
+        rootToChild.setLinkedNetwork(child);
+        childToRoot.setLinkedNetwork(root);
+        root.addChangeListener(rootListener);
+        child.addChangeListener(childListener);
+
+        mountBridge(root, rootToChild);
+        mountBridge(child, childToRoot);
+        root.mount(new FixedStorage(1), StorageMountOptions.priority(0));
+        root.notifyDirtyKeyChanged(KEY);
+
+        assertEquals(3, rootListener.fullChanges);
+        assertEquals(2, childListener.fullChanges);
+        assertEquals(1, rootListener.dirtyKeys);
+        assertEquals(1, childListener.dirtyKeys);
+    }
+
+    @Test
+    public void storageBusDirtyKeyAmountResolutionAppliesAvailableContentFilter() {
+        NetworkStorage root = network();
+        NetworkStorage leaf = network();
+        StorageBusStorage storageBus = new StorageBusStorage();
+
+        leaf.mount(new IndexedAvailableStorage(2, 3), StorageMountOptions.priority(0));
+        storageBus.setDelegateStorage(new CountingAvailableStorage(0));
+        storageBus.setLinkedNetwork(leaf);
+        storageBus.setExtractFilter(filterMatching(KEY));
+        storageBus.setFilterAvailableContents(true);
+        mountBridge(root, storageBus);
+
+        assertEquals(2, root.getStoredAmount(KEY));
+        assertEquals(0, root.getStoredAmount(OTHER_KEY));
+    }
+
+    @Test
+    public void selfLinkedStorageBusDoesNotCountOwnNetwork() {
+        NetworkStorage root = network();
+        StorageBusStorage storageBus = new StorageBusStorage();
+        KeyCounter available = new KeyCounter();
+
+        root.mount(new IndexedAvailableStorage(2, 0), StorageMountOptions.priority(0));
+        storageBus.setLinkedNetwork(root);
+        mountBridge(root, storageBus);
+
+        root.getAvailableStacks(available);
+
+        assertEquals(2, available.get(KEY));
+        assertEquals(2, root.getStoredAmount(KEY));
     }
 
     @Test
@@ -376,7 +674,7 @@ public class NetworkStorageFunctionalTest {
 
     private static long priorityAmount(NetworkStorage network) {
         KeyCounter out = new KeyCounter();
-        network.buildAvailableStacksByPriority(new StorageScanContext()).buildFinalList(out, false);
+        network.forEachAvailableStacksByPriority(false, out::add);
         return out.get(KEY);
     }
 
@@ -384,11 +682,20 @@ public class NetworkStorageFunctionalTest {
         return new NetworkStorage(new MockGrid());
     }
 
-    private static void mountBridge(NetworkStorage network, MEStorage storage) {
+    private static void mountBridge(NetworkStorage network, AmountIndexedStorage storage) {
         if (!(storage instanceof NetworkBridge bridge)) {
             throw new IllegalArgumentException("Storage does not implement NetworkBridge");
         }
         network.mount(storage, StorageMountOptions.builder().bridge(bridge).build());
+    }
+
+    private static StorageBusStorage filteredStorageBus(NetworkStorage linkedNetwork, KeyFilter filter) {
+        StorageBusStorage storageBus = new StorageBusStorage();
+        storageBus.setDelegateStorage(new CountingAvailableStorage(0));
+        storageBus.setLinkedNetwork(linkedNetwork);
+        storageBus.setExtractFilter(filter);
+        storageBus.setFilterAvailableContents(true);
+        return storageBus;
     }
 
     private static KeyFilter filterMatching(AEKey key) {
@@ -447,13 +754,13 @@ public class NetworkStorageFunctionalTest {
         security.updatePermissions(new MENetworkSecurityChange());
     }
 
-    private static final class ReplacingStorage implements MEStorage {
+    private static final class ReplacingStorage implements AmountIndexedStorage {
 
         private final NetworkStorage network;
-        private final MEStorage replacement;
+        private final AmountIndexedStorage replacement;
         private boolean replaced;
 
-        private ReplacingStorage(NetworkStorage network, MEStorage replacement) {
+        private ReplacingStorage(NetworkStorage network, AmountIndexedStorage replacement) {
             this.network = network;
             this.replacement = replacement;
         }
@@ -469,18 +776,23 @@ public class NetworkStorageFunctionalTest {
         }
 
         @Override
+        public long getStoredAmount(AEKey key) {
+            return 0;
+        }
+
+        @Override
         public IChatComponent getDescription() {
             return new ChatComponentText("Replacing Storage");
         }
     }
 
-    private static final class ReplacingOnScanStorage implements MEStorage {
+    private static final class ReplacingOnScanStorage implements AmountIndexedStorage {
 
         private final NetworkStorage network;
-        private final MEStorage replacement;
+        private final AmountIndexedStorage replacement;
         private boolean replaced;
 
-        private ReplacingOnScanStorage(NetworkStorage network, MEStorage replacement) {
+        private ReplacingOnScanStorage(NetworkStorage network, AmountIndexedStorage replacement) {
             this.network = network;
             this.replacement = replacement;
         }
@@ -496,12 +808,17 @@ public class NetworkStorageFunctionalTest {
         }
 
         @Override
+        public long getStoredAmount(AEKey key) {
+            return KEY.equals(key) ? 1 : 0;
+        }
+
+        @Override
         public IChatComponent getDescription() {
             return new ChatComponentText("Replacing On Scan Storage");
         }
     }
 
-    private static final class FixedStorage implements MEStorage {
+    private static final class FixedStorage implements AmountIndexedStorage {
 
         private long amount;
 
@@ -526,12 +843,17 @@ public class NetworkStorageFunctionalTest {
         }
 
         @Override
+        public long getStoredAmount(AEKey key) {
+            return KEY.equals(key) ? this.amount : 0;
+        }
+
+        @Override
         public IChatComponent getDescription() {
             return new ChatComponentText("Fixed Storage");
         }
     }
 
-    private static final class CountingAvailableStorage implements MEStorage {
+    private static final class CountingAvailableStorage implements AmountIndexedStorage {
 
         private final KeyCounter stacks = new KeyCounter();
         private int scans;
@@ -556,12 +878,56 @@ public class NetworkStorageFunctionalTest {
         }
 
         @Override
+        public long getStoredAmount(AEKey key) {
+            return this.stacks.get(key);
+        }
+
+        @Override
         public IChatComponent getDescription() {
             return new ChatComponentText("Counting Available Storage");
         }
     }
 
-    private static final class MixedAvailableStorage implements MEStorage {
+    private static final class IndexedAvailableStorage implements AmountIndexedStorage {
+
+        private final long keyAmount;
+        private final long otherKeyAmount;
+        private int scans;
+
+        private IndexedAvailableStorage(long keyAmount, long otherKeyAmount) {
+            this.keyAmount = keyAmount;
+            this.otherKeyAmount = otherKeyAmount;
+        }
+
+        @Override
+        public long getStoredAmount(AEKey key) {
+            if (KEY.equals(key)) {
+                return this.keyAmount;
+            }
+            if (OTHER_KEY.equals(key)) {
+                return this.otherKeyAmount;
+            }
+            return 0;
+        }
+
+        @Override
+        public void getAvailableStacks(KeyCounter out) {
+            this.scans++;
+            if (this.keyAmount > 0) {
+                out.add(KEY, this.keyAmount);
+            }
+            if (this.otherKeyAmount > 0) {
+                out.add(OTHER_KEY, this.otherKeyAmount);
+            }
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Indexed Available Storage");
+        }
+    }
+
+    private static final class MixedAvailableStorage implements AmountIndexedStorage {
 
         @Override
         public void getAvailableStacks(KeyCounter out) {
@@ -570,12 +936,23 @@ public class NetworkStorageFunctionalTest {
         }
 
         @Override
+        public long getStoredAmount(AEKey key) {
+            if (KEY.equals(key)) {
+                return 2;
+            }
+            if (FLUID_KEY.equals(key)) {
+                return 3;
+            }
+            return 0;
+        }
+
+        @Override
         public IChatComponent getDescription() {
             return new ChatComponentText("Mixed Available Storage");
         }
     }
 
-    private static final class TestNetworkBridgeStorage implements MEStorage, NetworkBridge {
+    private static final class TestNetworkBridgeStorage implements AmountIndexedStorage, NetworkBridge {
 
         private final NetworkStorage externalNetwork;
         private final Optional<Predicate<AEKey>> availableFilter;
@@ -599,14 +976,20 @@ public class NetworkStorageFunctionalTest {
         }
 
         @Override
-        public NetworkKeyCounter getAvailableStacksTree(StorageScanContext context, Optional<Predicate<AEKey>> filter) {
-            return this.externalNetwork.buildAvailableStacksTree(context, combine(filter));
+        public long getStoredAmount(AEKey key) {
+            return this.externalNetwork.getStoredAmount(key);
         }
 
         @Override
-        public PrioritizedNetworkKeyCounter getAvailableStacksByPriority(StorageScanContext context) {
-            PrioritizedNetworkKeyCounter result = this.externalNetwork.buildAvailableStacksByPriority(context);
-            return this.availableFilter.map(result::createFilteredView).orElse(result);
+        public void projectAvailableStacks(StorageGraphProjection projection, StorageGraphProjection.Branch branch,
+                Optional<Predicate<AEKey>> filter) {
+            projection.projectAvailableStacks(this.externalNetwork, branch, combine(filter));
+        }
+
+        @Override
+        public void projectAvailableStacksByPriority(StorageGraphProjection projection, NetworkStorage parentNetwork,
+                StorageGraphProjection.Branch branch, int parentPriority, Optional<Predicate<AEKey>> filter) {
+            projection.projectAvailableStacksByPriority(this.externalNetwork, branch, combine(filter));
         }
 
         @Override
@@ -624,7 +1007,7 @@ public class NetworkStorageFunctionalTest {
         }
     }
 
-    private static final class NullLinkedNetworkBridgeStorage implements MEStorage, NetworkBridge {
+    private static final class NullLinkedNetworkBridgeStorage implements AmountIndexedStorage, NetworkBridge {
 
         private final long amount;
 
@@ -643,13 +1026,8 @@ public class NetworkStorageFunctionalTest {
         }
 
         @Override
-        public NetworkKeyCounter getAvailableStacksTree(StorageScanContext context, Optional<Predicate<AEKey>> filter) {
-            throw new AssertionError("Null linked network bridges must be scanned as local storage");
-        }
-
-        @Override
-        public PrioritizedNetworkKeyCounter getAvailableStacksByPriority(StorageScanContext context) {
-            throw new AssertionError("Null linked network bridges must be scanned as local storage");
+        public long getStoredAmount(AEKey key) {
+            return KEY.equals(key) ? this.amount : 0;
         }
 
         @Override
@@ -658,7 +1036,7 @@ public class NetworkStorageFunctionalTest {
         }
     }
 
-    private static final class InsertingStorage implements MEStorage {
+    private static final class InsertingStorage implements AmountIndexedStorage {
 
         private final long capacity;
         private final boolean preferred;
@@ -681,6 +1059,11 @@ public class NetworkStorageFunctionalTest {
                 this.inserted += accepted;
             }
             return accepted;
+        }
+
+        @Override
+        public long getStoredAmount(AEKey key) {
+            return KEY.equals(key) ? this.inserted : 0;
         }
 
         @Override
@@ -734,6 +1117,25 @@ public class NetworkStorageFunctionalTest {
         @Override
         public int getOwner() {
             return 1;
+        }
+    }
+
+    private static final class CountingChangeListener implements StorageChangeListener {
+
+        private int fullChanges;
+        private int dirtyKeys;
+
+        @Override
+        public void onExactChange(AEKey key, long delta) {}
+
+        @Override
+        public void onDirtyKey(AEKey key) {
+            this.dirtyKeys++;
+        }
+
+        @Override
+        public void onFullChange() {
+            this.fullChanges++;
         }
     }
 }

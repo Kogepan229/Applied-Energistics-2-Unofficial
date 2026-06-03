@@ -51,8 +51,8 @@ import appeng.api.networking.crafting.ICraftingCPU;
 import appeng.api.networking.crafting.ICraftingGrid;
 import appeng.api.networking.energy.IEnergyGrid;
 import appeng.api.networking.security.PlayerSource;
+import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.ITerminalHost;
 import appeng.api.storage.ITerminalPins;
 import appeng.api.storage.ITerminalTypeFilterProvider;
@@ -84,13 +84,13 @@ import appeng.items.contents.PinsHandler;
 import appeng.items.misc.ItemMEStackPacket;
 import appeng.items.storage.ItemViewCell;
 import appeng.me.helpers.ChannelPowerSrc;
+import appeng.me.storage.StorageAmounts;
 import appeng.util.ConfigManager;
 import appeng.util.IConfigManagerHost;
 import appeng.util.InventoryAdaptor;
 import appeng.util.Platform;
 import appeng.util.inv.AdaptorPlayerHand;
 import appeng.util.item.AEItemStack;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.ObjectLongPair;
 import it.unimi.dsi.fastutil.objects.Reference2BooleanMap;
 import it.unimi.dsi.fastutil.objects.Reference2BooleanMap.Entry;
@@ -100,10 +100,8 @@ public class ContainerMEMonitorable extends AEBaseContainer
 
     private final SlotRestrictedInput[] cellView = new SlotRestrictedInput[5];
 
-    private final IncrementalUpdateHelper updateHelper = new IncrementalUpdateHelper();
     private final MEStorage inventory;
-    private KeyCounter previousAvailableStacks = new KeyCounter();
-    private Set<AEKey> previousCraftables = Collections.emptySet();
+    private final TerminalIndex terminalIndex;
 
     private final IConfigManager clientCM;
     private final ITerminalHost host;
@@ -133,6 +131,7 @@ public class ContainerMEMonitorable extends AEBaseContainer
 
         this.host = monitorable;
         this.inventory = monitorable.getInventory();
+        this.terminalIndex = new TerminalIndex(this.inventory, this::isKeyVisible);
         this.clientCM = new ConfigManager(this);
 
         this.clientCM.registerSetting(Settings.SORT_BY, SortOrder.NAME);
@@ -164,6 +163,8 @@ public class ContainerMEMonitorable extends AEBaseContainer
             if (monitorable instanceof ITerminalTypeFilterProvider provider) {
                 this.typeFilters = provider.getTypeFilter(ip.player);
             }
+
+            this.terminalIndex.attachToStorageGrid(this.getStorageGrid());
         }
 
         this.canAccessViewCells = false;
@@ -285,106 +286,25 @@ public class ContainerMEMonitorable extends AEBaseContainer
 
     private void sendInventoryUpdates() {
         try {
-            KeyCounter availableStacks = new KeyCounter();
-            this.inventory.getAvailableStacks(availableStacks);
-            availableStacks.removeZeros();
-
-            Set<AEKey> craftables = this.getCraftables();
-
-            boolean fullUpdate = this.updateHelper.isFullUpdate();
-            if (!fullUpdate) {
-                this.queueCounterChanges(availableStacks, this.previousAvailableStacks);
-                this.queueCounterChanges(this.previousAvailableStacks, availableStacks);
-                this.queueSetChanges(craftables, this.previousCraftables);
-                this.queueSetChanges(this.previousCraftables, craftables);
-            }
-
-            if (fullUpdate || this.updateHelper.hasChanges()) {
-                List<TerminalInventoryEntry> entries = this
-                        .createTerminalEntries(fullUpdate, availableStacks, craftables);
-                if (!entries.isEmpty() || fullUpdate) {
-                    this.sendTerminalEntriesToAll(fullUpdate, entries);
-                }
-                this.updateHelper.commitChanges();
-            }
-
-            this.previousAvailableStacks = availableStacks;
-            this.previousCraftables = craftables;
+            this.terminalIndex.attachToStorageGrid(this.getStorageGrid());
+            this.terminalIndex
+                    .emitUpdate(this.getCraftables(), new TerminalEntryBatcher(this::sendTerminalEntriesToAll));
         } catch (final Exception e) {
             AELog.debug(e);
-            this.updateHelper.reset();
+            this.terminalIndex.reset();
         }
     }
 
     private void sendFullInventory(final EntityPlayerMP player) {
         try {
-            KeyCounter availableStacks = new KeyCounter();
-            this.inventory.getAvailableStacks(availableStacks);
-            availableStacks.removeZeros();
-
-            Set<AEKey> craftables = this.getCraftables();
-            List<TerminalInventoryEntry> entries = this.createTerminalEntries(true, availableStacks, craftables);
-            this.sendTerminalEntries(player, true, entries);
+            this.terminalIndex.attachToStorageGrid(this.getStorageGrid());
+            this.terminalIndex.emitFullEntries(
+                    this.getCraftables(),
+                    new TerminalEntryBatcher(
+                            (fullUpdate, entries) -> this.sendTerminalEntries(player, fullUpdate, entries)));
         } catch (final Exception e) {
             AELog.debug(e);
         }
-    }
-
-    private void queueCounterChanges(KeyCounter left, KeyCounter right) {
-        for (Object2LongMap.Entry<AEKey> entry : left) {
-            AEKey key = entry.getKey();
-            if (this.isKeyVisible(key) && entry.getLongValue() != right.get(key)) {
-                this.updateHelper.addChange(key);
-            }
-        }
-    }
-
-    private void queueSetChanges(Set<AEKey> left, Set<AEKey> right) {
-        for (AEKey key : left) {
-            if (this.isKeyVisible(key) && !right.contains(key)) {
-                this.updateHelper.addChange(key);
-            }
-        }
-    }
-
-    private List<TerminalInventoryEntry> createTerminalEntries(boolean fullUpdate, KeyCounter availableStacks,
-            Set<AEKey> craftables) {
-        List<TerminalInventoryEntry> entries = new ArrayList<>();
-
-        if (fullUpdate) {
-            for (Object2LongMap.Entry<AEKey> entry : availableStacks) {
-                AEKey key = entry.getKey();
-                if (this.isKeyVisible(key)) {
-                    entries.add(this.createTerminalEntry(key, availableStacks, craftables, true));
-                }
-            }
-            for (AEKey key : craftables) {
-                if (this.isKeyVisible(key) && availableStacks.get(key) <= 0) {
-                    entries.add(this.createTerminalEntry(key, availableStacks, craftables, true));
-                }
-            }
-        } else {
-            for (AEKey key : this.updateHelper) {
-                if (this.isKeyVisible(key)) {
-                    entries.add(this.createTerminalEntry(key, availableStacks, craftables, false));
-                }
-            }
-        }
-
-        return entries;
-    }
-
-    private TerminalInventoryEntry createTerminalEntry(AEKey key, KeyCounter availableStacks, Set<AEKey> craftables,
-            boolean forceKey) {
-        long storedAmount = availableStacks.get(key);
-        boolean craftable = craftables.contains(key);
-        Long existingSerial = this.updateHelper.getSerial(key);
-        long serial = existingSerial == null ? this.updateHelper.getOrAssignSerial(key) : existingSerial;
-        AEKey sentKey = forceKey || existingSerial == null ? key : null;
-        if (storedAmount <= 0 && !craftable) {
-            this.updateHelper.removeSerial(serial);
-        }
-        return new TerminalInventoryEntry(serial, sentKey, Math.max(0, storedAmount), craftable);
     }
 
     private void sendTerminalEntriesToAll(boolean fullUpdate, List<TerminalInventoryEntry> entries) {
@@ -396,22 +316,11 @@ public class ContainerMEMonitorable extends AEBaseContainer
     }
 
     private void sendTerminalEntries(EntityPlayerMP player, boolean fullUpdate, List<TerminalInventoryEntry> entries) {
-        final int maxEntriesPerPacket = 2048;
-        for (int start = 0; start < entries.size() || start == 0; start += maxEntriesPerPacket) {
-            int end = Math.min(start + maxEntriesPerPacket, entries.size());
-            if (start >= end && !fullUpdate) {
-                break;
-            }
-            try {
-                NetworkHandler.instance.sendTo(
-                        new PacketTerminalInventoryUpdate(
-                                this.windowId,
-                                fullUpdate && start == 0,
-                                entries.subList(start, end)),
-                        player);
-            } catch (final IOException e) {
-                AELog.debug(e);
-            }
+        try {
+            NetworkHandler.instance
+                    .sendTo(new PacketTerminalInventoryUpdate(this.windowId, fullUpdate, entries), player);
+        } catch (final IOException e) {
+            AELog.debug(e);
         }
     }
 
@@ -434,6 +343,11 @@ public class ContainerMEMonitorable extends AEBaseContainer
         return this.typeFilters.getBoolean(stack.getStackType());
     }
 
+    private IStorageGrid getStorageGrid() {
+        IGrid grid = this.networkNode == null ? null : this.networkNode.getGrid();
+        return grid == null ? null : grid.getCache(IStorageGrid.class);
+    }
+
     @Override
     public void removeCraftingFromCrafters(final ICrafting c) {
         super.removeCraftingFromCrafters(c);
@@ -442,6 +356,7 @@ public class ContainerMEMonitorable extends AEBaseContainer
     @Override
     public void onContainerClosed(final EntityPlayer player) {
         super.onContainerClosed(player);
+        this.terminalIndex.close();
     }
 
     @Override
@@ -496,9 +411,7 @@ public class ContainerMEMonitorable extends AEBaseContainer
             }
 
             provider.saveTypeFilter();
-            this.updateHelper.reset();
-            this.previousAvailableStacks = new KeyCounter();
-            this.previousCraftables = Collections.emptySet();
+            this.terminalIndex.reset();
         }
     }
 
@@ -640,9 +553,7 @@ public class ContainerMEMonitorable extends AEBaseContainer
             return null;
         }
 
-        KeyCounter available = new KeyCounter();
-        this.host.getInventory().getAvailableStacks(available);
-        long amount = available.get(key);
+        long amount = StorageAmounts.getStoredAmount(this.host.getInventory(), key);
         return amount <= 0 ? null : key.toAEStack(amount);
     }
 

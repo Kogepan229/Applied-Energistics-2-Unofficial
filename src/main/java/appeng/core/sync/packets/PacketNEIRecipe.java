@@ -38,7 +38,6 @@ import appeng.api.networking.energy.IEnergyGrid;
 import appeng.api.networking.security.ISecurityGrid;
 import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.stacks.AEItemKey;
-import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.container.ContainerNull;
@@ -142,7 +141,6 @@ public class PacketNEIRecipe extends AppEngPacket {
         if (is == null) return;
 
         final MEStorage storage = inv.getInventory();
-        final KeyCounter all = inv.getCachedInventory();
         final IPartitionList filter = ItemViewCell.createFilter(cct.getViewCells());
 
         for (int x = 0; x < craftMatrix.getSizeInventory(); x++) {
@@ -186,7 +184,7 @@ public class PacketNEIRecipe extends AppEngPacket {
                         testInv,
                         patternItem,
                         x,
-                        all,
+                        inv,
                         realForFake,
                         filter);
 

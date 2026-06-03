@@ -16,21 +16,48 @@ package appeng.api.networking.storage;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
+import appeng.api.config.FuzzyMode;
 import appeng.api.networking.IGridCache;
 import appeng.api.networking.IGridNode;
+import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageCandidateQuery;
+import appeng.api.storage.StoredCandidateSink;
+import appeng.api.storage.StoredCandidateSource;
+import appeng.util.AEStackTypeFilter;
 
 /**
  * Common base class for item / fluid storage caches.
  */
 @NullMarked
-public interface IStorageGrid extends IGridCache {
+public interface IStorageGrid extends IGridCache, StoredCandidateSource {
 
-    MEStorage getInventory();
+    AmountIndexedStorage getInventory();
 
     KeyCounter getCachedInventory();
+
+    long getStoredAmount(AEKey key);
+
+    long getFuzzyStoredAmount(AEKey key, FuzzyMode mode, long stopAfter);
+
+    long getTypeStoredAmount(AEStackTypeFilter types, long stopAfter);
+
+    void forEachStoredCandidate(StorageCandidateQuery query, StoredCandidateSink sink);
+
+    IStackWatcher createStackWatcher(IStackWatcherHost host);
+
+    void destroyStackWatcher(IStackWatcher watcher);
+
+    IStorageAmountWatcher createAmountWatcher(IStorageAmountWatcherHost host);
+
+    void destroyAmountWatcher(IStorageAmountWatcher watcher);
+
+    default boolean hasActiveStoragePollConsumers() {
+        return false;
+    }
 
     /**
      * Invalidates the cached inventory, causing it to be rebuilt on the next access or watcher tick.

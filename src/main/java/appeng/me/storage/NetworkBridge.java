@@ -18,7 +18,24 @@ public interface NetworkBridge {
     @Nullable
     NetworkStorage getLinkedNetwork();
 
-    NetworkKeyCounter getAvailableStacksTree(StorageScanContext context, Optional<Predicate<AEKey>> filter);
+    default void projectAvailableStacks(StorageGraphProjection projection, StorageGraphProjection.Branch branch,
+            Optional<Predicate<AEKey>> filter) {
+        NetworkStorage linkedNetwork = getLinkedNetwork();
+        if (linkedNetwork != null) {
+            projection.projectAvailableStacks(linkedNetwork, branch, filter);
+        }
+    }
 
-    PrioritizedNetworkKeyCounter getAvailableStacksByPriority(StorageScanContext context);
+    default void projectAvailableStacksByPriority(StorageGraphProjection projection, NetworkStorage parentNetwork,
+            StorageGraphProjection.Branch branch, int parentPriority, Optional<Predicate<AEKey>> filter) {
+        NetworkStorage linkedNetwork = getLinkedNetwork();
+        if (linkedNetwork != null) {
+            projection.projectAvailableStacksByPriority(linkedNetwork, branch, filter);
+        }
+    }
+
+    default long getStoredAmount(AEKey key, StorageAmountQueryContext context) {
+        NetworkStorage linkedNetwork = getLinkedNetwork();
+        return linkedNetwork == null ? 0 : linkedNetwork.getStoredAmount(key, context);
+    }
 }

@@ -25,5 +25,5 @@ public interface IStorageMonitorable {
     /**
      * Access the monitorable storage through the AEKey based storage API.
      */
-    MEStorage getInventory();
+    AmountIndexedStorage getInventory();
 }

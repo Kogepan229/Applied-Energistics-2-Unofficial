@@ -24,13 +24,15 @@ import appeng.api.config.Actionable;
 import appeng.api.networking.energy.IEnergySource;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEItemKey;
-import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.IStorageMonitorable;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.StoredCandidateSource;
 import appeng.container.ContainerNull;
 import appeng.helpers.IContainerCraftingPacket;
 import appeng.helpers.InventoryAction;
 import appeng.items.storage.ItemViewCell;
+import appeng.me.storage.StorageAmounts;
 import appeng.util.InventoryAdaptor;
 import appeng.util.Platform;
 import appeng.util.inv.AdaptorPlayerHand;
@@ -78,7 +80,7 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
             return;
         }
 
-        final MEStorage inv = this.storage.getInventory();
+        final AmountIndexedStorage inv = this.storage.getInventory();
         final int howManyPerCraft = this.getStack().stackSize;
         int maxTimesToCraft = 0;
 
@@ -106,10 +108,10 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
         if (rs == null) return;
         rs.stackSize *= maxTimesToCraft;
         if (ia.simulateAdd(rs) != null) return;
-        final KeyCounter all = new KeyCounter();
-        inv.getAvailableStacks(all);
+        final StoredCandidateSource candidates = (query, sink) -> StorageAmounts
+                .forEachStoredCandidate(inv, query, sink);
         do {
-            ItemStack res = this.craftItem(who, rs, inv, all);
+            ItemStack res = this.craftItem(who, rs, inv, candidates);
             if (res == null) break;
             rs.stackSize -= res.stackSize;
             final ItemStack extra = ia.addItems(res);
@@ -127,7 +129,7 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
     }
 
     private ItemStack craftItem(final EntityPlayer p, final ItemStack request, final MEStorage inv,
-            final KeyCounter all) {
+            final StoredCandidateSource candidates) {
         // update crafting matrix...
         ItemStack is = this.getStack();
 
@@ -180,7 +182,7 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
 
                     if (inv != null) {
                         IPartitionList filter = ItemViewCell.createFilter(this.container.getViewCells());
-                        extractItems(p, inv, all, is, set, 1, ic, r, filter);
+                        extractItems(p, inv, candidates, is, set, 1, ic, r, filter);
                     }
                 }
 
@@ -206,8 +208,8 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
         return null;
     }
 
-    private boolean extractItems(EntityPlayer p, MEStorage inv, KeyCounter all, ItemStack is, ItemStack[] set,
-            int multiple, InventoryCrafting ic, IRecipe r, IPartitionList filter) {
+    private boolean extractItems(EntityPlayer p, MEStorage inv, StoredCandidateSource candidates, ItemStack is,
+            ItemStack[] set, int multiple, InventoryCrafting ic, IRecipe r, IPartitionList filter) {
         for (int x = 0; x < this.getPattern().getSizeInventory(); x++) {
             if (this.getPattern().getStackInSlot(x) != null) {
                 set[x] = Platform.extractItemsByRecipe(
@@ -220,7 +222,7 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
                         ic,
                         this.getPattern().getStackInSlot(x),
                         x,
-                        all,
+                        candidates,
                         Actionable.MODULATE,
                         filter,
                         multiple);

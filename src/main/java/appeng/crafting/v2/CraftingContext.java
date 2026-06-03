@@ -34,6 +34,7 @@ import appeng.api.networking.crafting.ICraftingPatternDetails;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IItemList;
@@ -139,9 +140,10 @@ public final class CraftingContext {
         this.craftingGrid = meGrid.getCache(ICraftingGrid.class);
         this.actionSource = actionSource;
         final IStorageGrid sg = meGrid.getCache(IStorageGrid.class);
-        this.itemModel = new MECraftingInventory(sg, true, false, true);
+        final KeyCounter availableStacks = MECraftingInventory.getAvailableStacks(sg, actionSource);
+        this.itemModel = new MECraftingInventory(sg, availableStacks, true, false, true);
         this.byproductsInventory = new MECraftingInventory();
-        this.availableCache = new MECraftingInventory(sg, false, false, false);
+        this.availableCache = new MECraftingInventory(sg, availableStacks, false, false, false);
         if (craftingGrid instanceof CraftingGridCache cache) {
             this.availablePatterns = cache.getCraftingKeyPatterns();
         } else {

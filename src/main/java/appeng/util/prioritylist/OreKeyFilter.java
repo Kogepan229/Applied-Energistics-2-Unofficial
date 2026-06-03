@@ -2,6 +2,7 @@ package appeng.util.prioritylist;
 
 import java.util.Collections;
 import java.util.Map;
+import java.util.Objects;
 import java.util.StringJoiner;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
@@ -89,9 +90,11 @@ public class OreKeyFilter implements KeyFilter, IPartitionList {
     }
 
     private final Predicate<AEItemKey> filterPredicate;
+    private final String filterText;
 
     public OreKeyFilter(String filter) {
-        this.filterPredicate = makeFilter(filter.trim());
+        this.filterText = filter.trim();
+        this.filterPredicate = makeFilter(this.filterText);
     }
 
     @Override
@@ -117,6 +120,16 @@ public class OreKeyFilter implements KeyFilter, IPartitionList {
     @Override
     public Iterable<AEKey> getItems() {
         return Collections.emptyList();
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        return obj instanceof OreKeyFilter other && Objects.equals(this.filterText, other.filterText);
+    }
+
+    @Override
+    public int hashCode() {
+        return this.filterText.hashCode();
     }
 
     public static Predicate<AEItemKey> makeFilter(String f) {

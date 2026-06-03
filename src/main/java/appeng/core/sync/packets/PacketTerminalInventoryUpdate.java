@@ -52,7 +52,7 @@ public class PacketTerminalInventoryUpdate extends AppEngPacket {
             throws IOException {
         this.containerId = containerId;
         this.fullUpdate = fullUpdate;
-        this.entries = Collections.unmodifiableList(new ArrayList<>(entries));
+        this.entries = Collections.emptyList();
 
         ByteBuf output = Unpooled.buffer();
         output.writeInt(this.getPacketID());

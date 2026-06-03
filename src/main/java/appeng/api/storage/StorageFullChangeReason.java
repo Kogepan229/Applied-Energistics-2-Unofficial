@@ -1,0 +1,19 @@
+package appeng.api.storage;
+
+import org.jspecify.annotations.NullMarked;
+
+@NullMarked
+public enum StorageFullChangeReason {
+
+    INITIAL_CACHE,
+    EXPLICIT_INVALIDATION,
+    MOUNT_CHANGED,
+    UNMOUNT_CHANGED,
+    MOUNTED_STORAGE_FULL_DIRTY,
+    STORAGE_BUS_POLL_CHANGE,
+    STORAGE_BUS_SETTINGS_CHANGED,
+    STORAGE_BUS_LINKED_NETWORK_FULL_DIRTY,
+    STORAGE_BUS_DELEGATE_FULL_DIRTY,
+    STORAGE_BUS_SNAPSHOT_MISMATCH,
+    UNSPECIFIED
+}

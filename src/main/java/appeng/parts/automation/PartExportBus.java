@@ -21,15 +21,15 @@ import appeng.api.networking.crafting.ICraftingRequester;
 import appeng.api.networking.energy.IEnergyGrid;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageCandidateQuery;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.helpers.Reflected;
 import appeng.me.GridAccessException;
 import appeng.util.InventoryAdaptor;
 import appeng.util.prioritylist.OreKeyFilter;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 public class PartExportBus extends PartBaseExportBus<IAEItemStack> implements ICraftingRequester {
 
@@ -78,7 +78,7 @@ public class PartExportBus extends PartBaseExportBus<IAEItemStack> implements IC
     }
 
     @Override
-    protected MEStorage getInventory() {
+    protected AmountIndexedStorage getInventory() {
         try {
             return this.getProxy().getStorage().getInventory();
         } catch (final GridAccessException e) {
@@ -90,12 +90,16 @@ public class PartExportBus extends PartBaseExportBus<IAEItemStack> implements IC
     protected void doFuzzy(IAEItemStack aes, FuzzyMode fzMode, IEnergyGrid energy, MEStorage gridInv) {
         AEKey key = aes.getKey();
 
-        KeyCounter available = new KeyCounter();
-        gridInv.getAvailableStacks(available);
-        for (Object2LongMap.Entry<AEKey> entry : available.findFuzzy(key, fzMode)) {
-            if (entry.getKey().toAEStack(entry.getLongValue()) instanceof IAEItemStack stack) {
-                this.pushItemIntoTarget(energy, gridInv, stack);
-            }
+        try {
+            this.getProxy().getStorage()
+                    .forEachStoredCandidate(StorageCandidateQuery.fuzzy(key, fzMode), (candidate, amount) -> {
+                        if (candidate.toAEStack(amount) instanceof IAEItemStack stack) {
+                            this.pushItemIntoTarget(energy, gridInv, stack);
+                        }
+                        return this.itemToSend > 0;
+                    });
+        } catch (final GridAccessException e) {
+            // :P
         }
     }
 
@@ -103,17 +107,23 @@ public class PartExportBus extends PartBaseExportBus<IAEItemStack> implements IC
     protected void doOreDict(IEnergyGrid energy, MEStorage gridInv) {
         if (!oreFilterString.isEmpty()) {
             if (filterPredicate == null) filterPredicate = OreKeyFilter.makeFilter(oreFilterString);
+            final var predicate = this.filterPredicate;
+            if (predicate == null) {
+                return;
+            }
 
-            KeyCounter available = new KeyCounter();
-            gridInv.getAvailableStacks(available);
-            for (Object2LongMap.Entry<AEKey> entry : available) {
-                if (entry.getKey().toAEStack(entry.getLongValue()) instanceof IAEItemStack stack) {
-                    if (!(entry.getKey() instanceof AEItemKey itemKey) || filterPredicate == null
-                            || !this.filterPredicate.test(itemKey))
-                        continue;
-                    this.pushItemIntoTarget(energy, gridInv, stack);
-                    if (this.itemToSend <= 0) break;
-                }
+            try {
+                this.getProxy().getStorage().forEachStoredCandidate(
+                        StorageCandidateQuery
+                                .filter(candidate -> candidate instanceof AEItemKey itemKey && predicate.test(itemKey)),
+                        (candidate, amount) -> {
+                            if (candidate.toAEStack(amount) instanceof IAEItemStack stack) {
+                                this.pushItemIntoTarget(energy, gridInv, stack);
+                            }
+                            return this.itemToSend > 0;
+                        });
+            } catch (final GridAccessException e) {
+                // :P
             }
         }
     }

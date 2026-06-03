@@ -23,6 +23,7 @@ import appeng.api.networking.energy.IEnergyGrid;
 import appeng.api.networking.energy.IEnergySource;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStackType;
@@ -70,7 +71,7 @@ public class PartImportBus extends PartBaseImportBus<IAEItemStack> implements II
     }
 
     @Override
-    protected MEStorage getInventory() {
+    protected AmountIndexedStorage getInventory() {
         try {
             return this.getProxy().getStorage().getInventory();
         } catch (final GridAccessException e) {

@@ -10,54 +10,45 @@
 
 package appeng.me.storage;
 
-import javax.annotation.Nonnull;
+import net.minecraft.util.ChatComponentText;
+import net.minecraft.util.IChatComponent;
 
 import appeng.api.config.Actionable;
 import appeng.api.networking.security.BaseActionSource;
-import appeng.api.storage.IMEInventory;
-import appeng.api.storage.StorageChannel;
-import appeng.api.storage.data.IAEItemStack;
-import appeng.api.storage.data.IItemList;
+import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
+import appeng.api.storage.AmountIndexedStorage;
+import appeng.api.storage.MEStorage;
 import appeng.tile.misc.TileCondenser;
 
-public class VoidItemInventory implements IMEInventory<IAEItemStack> {
+public class VoidItemStorage implements MEStorage, AmountIndexedStorage {
 
     private final TileCondenser target;
 
-    public VoidItemInventory(final TileCondenser te) {
+    public VoidItemStorage(final TileCondenser te) {
         this.target = te;
     }
 
     @Override
-    public IAEItemStack injectItems(final IAEItemStack input, final Actionable mode, final BaseActionSource src) {
-        if (mode == Actionable.SIMULATE) {
-            return null;
+    public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, mode, source);
+        if (!(what instanceof AEItemKey)) {
+            return 0;
         }
 
-        if (input != null) {
-            this.target.addPower(input.getStackSize());
+        if (mode == Actionable.MODULATE) {
+            this.target.addPower(amount);
         }
-        return null;
+        return amount;
     }
 
     @Override
-    public IAEItemStack extractItems(final IAEItemStack request, final Actionable mode, final BaseActionSource src) {
-        return null;
+    public long getStoredAmount(AEKey key) {
+        return 0;
     }
 
     @Override
-    public IItemList<IAEItemStack> getAvailableItems(final IItemList out, int iteration) {
-        return out;
+    public IChatComponent getDescription() {
+        return new ChatComponentText("Condenser Item Storage");
     }
-
-    @Override
-    public IAEItemStack getAvailableItem(@Nonnull IAEItemStack request, int iteration) {
-        return null;
-    }
-
-    @Override
-    public StorageChannel getChannel() {
-        return StorageChannel.ITEMS;
-    }
-
 }

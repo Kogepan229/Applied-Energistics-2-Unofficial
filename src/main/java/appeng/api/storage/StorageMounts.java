@@ -6,12 +6,23 @@ import org.jspecify.annotations.NullMarked;
 public interface StorageMounts {
 
     default void mount(MEStorage storage) {
-        mount(storage, StorageMountOptions.builder().build());
+        mount(asIndexedStorage(storage), StorageMountOptions.builder().build());
     }
 
     default void mount(MEStorage storage, int priority) {
-        mount(storage, StorageMountOptions.priority(priority));
+        mount(asIndexedStorage(storage), StorageMountOptions.priority(priority));
     }
 
-    void mount(MEStorage storage, StorageMountOptions options);
+    default void mount(MEStorage storage, StorageMountOptions options) {
+        mount(asIndexedStorage(storage), options);
+    }
+
+    void mount(AmountIndexedStorage storage, StorageMountOptions options);
+
+    static AmountIndexedStorage asIndexedStorage(MEStorage storage) {
+        if (storage instanceof AmountIndexedStorage indexedStorage) {
+            return indexedStorage;
+        }
+        throw new IllegalArgumentException("Mounted storage must implement AmountIndexedStorage: " + storage);
+    }
 }

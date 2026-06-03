@@ -34,7 +34,8 @@ public interface IExternalStorageHandler {
     boolean canHandle(TileEntity te, ForgeDirection d, AEKeyType keyType, BaseActionSource mySrc);
 
     /**
-     * if this can handle the given inventory, return the MEStorage implementing class for it, if not return null.
+     * if this can handle the given inventory, return the indexed ME storage implementing class for it, if not return
+     * null.
      *
      * @param te      to be handled tile entity
      * @param d       direction
@@ -42,5 +43,5 @@ public interface IExternalStorageHandler {
      * @param src     source
      * @return The Handler for the inventory
      */
-    MEStorage getStorage(TileEntity te, ForgeDirection d, AEKeyType keyType, BaseActionSource src);
+    AmountIndexedStorage getStorage(TileEntity te, ForgeDirection d, AEKeyType keyType, BaseActionSource src);
 }

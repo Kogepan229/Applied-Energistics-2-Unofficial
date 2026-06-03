@@ -10,9 +10,7 @@
 
 package appeng.tile.storage;
 
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 import net.minecraft.block.Block;
 import net.minecraft.inventory.IInventory;
@@ -53,7 +51,6 @@ import appeng.helpers.Reflected;
 import appeng.me.GridAccessException;
 import appeng.me.cache.GridStorageCache;
 import appeng.me.storage.NetworkStorage;
-import appeng.me.storage.StorageScanContext;
 import appeng.parts.automation.BlockUpgradeInventory;
 import appeng.parts.automation.UpgradeInventory;
 import appeng.tile.TileEvent;
@@ -67,6 +64,7 @@ import appeng.util.InventoryAdaptor;
 import appeng.util.Platform;
 import appeng.util.inv.WrapperInventoryRange;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 
 public class TileIOPort extends AENetworkInvTile implements IUpgradeableHost, IConfigManagerHost, IGridTickable {
 
@@ -107,6 +105,10 @@ public class TileIOPort extends AENetworkInvTile implements IUpgradeableHost, IC
     private ItemStack currentCell;
     private StorageCell cachedInventory;
     private int[] moveQueue = { 0, 0, 0, 0, 0, 0 };
+    private final ObjectOpenHashSet<AEKey> transferSeenPriorityKeys = new ObjectOpenHashSet<>();
+    private final KeyCounter transferSourceList = new KeyCounter();
+    private final KeyCounter transferRemainingList = new KeyCounter();
+    private final KeyCounter fullnessCheckList = new KeyCounter();
 
     private static final class TransferResult {
 
@@ -383,19 +385,13 @@ public class TileIOPort extends AENetworkInvTile implements IUpgradeableHost, IC
                             final long transferBudget = amountToMove * amountPerUnit;
                             final TransferResult transferResult;
                             if (operationMode == OperationMode.EMPTY) {
-                                transferResult = this
-                                        .transferContents(energy, inv, network, null, null, transferBudget);
+                                transferResult = this.transferContents(energy, inv, network, null, transferBudget);
                             } else {
                                 final NetworkStorage prioritySource = storageGrid instanceof GridStorageCache gridStorageCache
                                         ? gridStorageCache.getNetworkStorage()
                                         : null;
-                                transferResult = this.transferContents(
-                                        energy,
-                                        network,
-                                        inv,
-                                        storageGrid.getCachedInventory(),
-                                        prioritySource,
-                                        transferBudget);
+                                transferResult = this
+                                        .transferContents(energy, network, inv, prioritySource, transferBudget);
                             }
 
                             amountToMove = Platform.ceilDiv(transferResult.itemsLeftToMove, amountPerUnit);
@@ -471,8 +467,7 @@ public class TileIOPort extends AENetworkInvTile implements IUpgradeableHost, IC
     }
 
     private TransferResult transferContents(final IEnergySource energy, final MEStorage src,
-            final MEStorage destination, final KeyCounter cachedSourceList, final NetworkStorage prioritySource,
-            long itemsToMove) {
+            final MEStorage destination, final NetworkStorage prioritySource, long itemsToMove) {
         boolean didStuff;
         boolean destinationFull = false;
 
@@ -482,33 +477,29 @@ public class TileIOPort extends AENetworkInvTile implements IUpgradeableHost, IC
             if (prioritySource != null) {
                 final boolean[] moved = { false };
                 final long[] remainingItemsToMove = { itemsToMove };
-                final Set<AEKey> seenPriorityKeys = new HashSet<>();
-                prioritySource.buildAvailableStacksByPriority(new StorageScanContext())
-                        .forEach(true, (what, amount) -> {
-                            if (moved[0] || amount <= 0 || !seenPriorityKeys.add(what)) {
-                                return;
-                            }
-                            long remaining = this.transferStack(
-                                    energy,
-                                    src,
-                                    destination,
-                                    what,
-                                    remainingItemsToMove[0],
-                                    remainingItemsToMove[0]);
-                            if (remaining != remainingItemsToMove[0]) {
-                                remainingItemsToMove[0] = remaining;
-                                moved[0] = true;
-                            }
-                        });
+                this.transferSeenPriorityKeys.clear();
+                prioritySource.forEachAvailableStacksByPriority(true, (what, amount) -> {
+                    if (moved[0] || amount <= 0 || !this.transferSeenPriorityKeys.add(what)) {
+                        return;
+                    }
+                    long remaining = this.transferStack(
+                            energy,
+                            src,
+                            destination,
+                            what,
+                            remainingItemsToMove[0],
+                            remainingItemsToMove[0]);
+                    if (remaining != remainingItemsToMove[0]) {
+                        remainingItemsToMove[0] = remaining;
+                        moved[0] = true;
+                    }
+                });
                 itemsToMove = remainingItemsToMove[0];
                 didStuff = moved[0];
             } else {
-                final KeyCounter sourceList = new KeyCounter();
-                if (cachedSourceList == null) {
-                    src.getAvailableStacks(sourceList);
-                } else {
-                    sourceList.addAll(cachedSourceList);
-                }
+                final KeyCounter sourceList = this.transferSourceList;
+                sourceList.clear();
+                src.getAvailableStacks(sourceList);
 
                 for (Object2LongMap.Entry<AEKey> entry : sourceList) {
                     long remaining = this
@@ -524,9 +515,24 @@ public class TileIOPort extends AENetworkInvTile implements IUpgradeableHost, IC
         if (itemsToMove > 0 && !didStuff) {
             destinationFull = true;
         }
-        final KeyCounter remaining = new KeyCounter();
-        src.getAvailableStacks(remaining);
-        return new TransferResult(itemsToMove, remaining.isEmpty(), destinationFull);
+        return new TransferResult(itemsToMove, !hasAnyStored(src, prioritySource), destinationFull);
+    }
+
+    private boolean hasAnyStored(final MEStorage storage, final NetworkStorage prioritySource) {
+        if (prioritySource != null) {
+            final boolean[] found = { false };
+            prioritySource.forEachAvailableStacksByPriority(true, (what, amount) -> {
+                if (amount > 0) {
+                    found[0] = true;
+                }
+            });
+            return found[0];
+        }
+
+        final KeyCounter remaining = this.transferRemainingList;
+        remaining.clear();
+        storage.getAvailableStacks(remaining);
+        return !remaining.isEmpty();
     }
 
     private long transferStack(final IEnergySource energy, final MEStorage src, final MEStorage destination,
@@ -585,7 +591,8 @@ public class TileIOPort extends AENetworkInvTile implements IUpgradeableHost, IC
             return true;
         }
 
-        final KeyCounter myList = new KeyCounter();
+        final KeyCounter myList = this.fullnessCheckList;
+        myList.clear();
         src.getAvailableStacks(myList);
 
         if (fm == FullnessMode.EMPTY) {

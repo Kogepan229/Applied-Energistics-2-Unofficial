@@ -10,21 +10,15 @@
 
 package appeng.me.storage;
 
-import static appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE;
-import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
-
 import net.minecraft.tileentity.TileEntity;
-import net.minecraft.util.ChatComponentText;
 import net.minecraftforge.common.util.ForgeDirection;
 
 import appeng.api.implementations.tiles.ITileStorageMonitorable;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKeyType;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.IExternalStorageHandler;
-import appeng.api.storage.IMEInventory;
 import appeng.api.storage.IStorageMonitorable;
-import appeng.api.storage.MEStorage;
-import appeng.api.storage.data.IAEStackType;
 import appeng.tile.misc.TileCondenser;
 
 public class AEExternalHandler implements IExternalStorageHandler {
@@ -33,45 +27,32 @@ public class AEExternalHandler implements IExternalStorageHandler {
     public boolean canHandle(TileEntity te, ForgeDirection d, AEKeyType keyType, BaseActionSource mySrc) {
         if (te instanceof ITileStorageMonitorable)
             return ((ITileStorageMonitorable) te).getMonitorable(d, mySrc) != null;
-        else return te instanceof TileCondenser && this.toStackType(keyType) != null;
+        else return te instanceof TileCondenser && this.isSupportedKeyType(keyType);
     }
 
     @Override
-    public MEStorage getStorage(TileEntity te, ForgeDirection d, AEKeyType keyType, BaseActionSource src) {
-        IAEStackType<?> type = this.toStackType(keyType);
-        if (type == null) {
+    public AmountIndexedStorage getStorage(TileEntity te, ForgeDirection d, AEKeyType keyType, BaseActionSource src) {
+        if (!this.isSupportedKeyType(keyType)) {
             return null;
         }
 
-        MEStorage storage = null;
-        IMEInventory inventory = null;
         if (te instanceof TileCondenser) {
-            if (type == ITEM_STACK_TYPE) {
-                inventory = new VoidItemInventory((TileCondenser) te);
-            } else if (type == FLUID_STACK_TYPE) {
-                inventory = new VoidFluidInventory((TileCondenser) te);
+            if (keyType == AEKeyType.items()) {
+                return new VoidItemStorage((TileCondenser) te);
+            } else if (keyType == AEKeyType.fluids()) {
+                return new VoidFluidStorage((TileCondenser) te);
             }
         } else if (te instanceof ITileStorageMonitorable iface) {
             IStorageMonitorable monitorable = iface.getMonitorable(d, src);
             if (monitorable != null) {
-                storage = monitorable.getInventory();
+                return monitorable.getInventory();
             }
         }
 
-        if (storage != null) {
-            return storage;
-        }
-        return inventory == null ? null
-                : new IMEInventoryStorageAdapter(inventory, type, new ChatComponentText("External ME Storage"));
+        return null;
     }
 
-    private IAEStackType<?> toStackType(AEKeyType keyType) {
-        if (keyType == AEKeyType.items()) {
-            return ITEM_STACK_TYPE;
-        }
-        if (keyType == AEKeyType.fluids()) {
-            return FLUID_STACK_TYPE;
-        }
-        return null;
+    private boolean isSupportedKeyType(AEKeyType keyType) {
+        return keyType == AEKeyType.items() || keyType == AEKeyType.fluids();
     }
 }

@@ -756,10 +756,12 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
         this.workableTasks.putAll(this.tasks);
         this.knownBusyMediums.clear();
         if (this.remainingOperations > 0) {
+            boolean needMarkDirty = false;
             do {
                 this.somethingChanged = false;
-                this.executeCrafting(eg, cc);
+                needMarkDirty |= this.executeCrafting(eg, cc);
             } while (this.somethingChanged && this.remainingOperations > 0);
+            if (needMarkDirty) markDirty();
         }
         this.usedOps[2] = this.usedOps[1];
         this.usedOps[1] = this.usedOps[0];
@@ -772,8 +774,8 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
         }
     }
 
-    private void executeCrafting(final IEnergyGrid eg, final CraftingGridCache cc) {
-        if (this.suspended) return;
+    private boolean executeCrafting(final IEnergyGrid eg, final CraftingGridCache cc) {
+        if (this.suspended) return false;
 
         final Iterator<Entry<ICraftingPatternDetails, TaskProgress>> craftingTaskIterator = this.workableTasks
                 .entrySet().iterator();
@@ -969,10 +971,7 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
 
                         if (this.remainingOperations == 0) {
                             if (mediumListCheck != null) parallelismProvider.put(details, mediumListCheck);
-                            if (needsMarkDirty) {
-                                this.markDirty();
-                            }
-                            return;
+                            return needsMarkDirty;
                         }
                         // Smart blocking is fine sending the same recipe again.
                         if (medium.getBlockingMode() == BlockingMode.BLOCKING) break;
@@ -1007,14 +1006,13 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
             }
 
         }
-        if (needsMarkDirty) {
-            this.markDirty();
-        }
+
         for (IntConsumer craftingStatusListener : craftUpdateListeners) {
             // if executed tasks is 0 for too much long time, we may need to send an alert in callback registered by
             // addon mods, like an email.
             craftingStatusListener.accept(executedTasks);
         }
+        return needsMarkDirty;
     }
 
     private void returnItems(MEInventoryCrafting ic) {
@@ -1088,7 +1086,7 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
         }
         this.providers.clear();
         final IStorageGrid sg = g.getCache(IStorageGrid.class);
-        final MECraftingInventory ci = new MECraftingInventory(sg, true, false, false);
+        final MECraftingInventory ci = new MECraftingInventory(sg, src, true, false, false);
         this.isMissingMode = job.getCraftingMode() == CraftingMode.IGNORE_MISSING;
         ci.setMissingMode(this.isMissingMode);
         ci.setCpuInventory(this.inventory);
@@ -1201,7 +1199,7 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
     public ICraftingLink mergeJob(final IGrid g, final ICraftingJob job, final BaseActionSource src,
             final ICraftingRequester requestingMachine) {
         final IStorageGrid sg = g.getCache(IStorageGrid.class);
-        final MECraftingInventory ci = new MECraftingInventory(sg, true, false, false);
+        final MECraftingInventory ci = new MECraftingInventory(sg, src, true, false, false);
 
         final MECraftingInventory backupInventory = new MECraftingInventory(inventory);
         final IItemList<IAEStack<?>> backupWaitingForMissing = AEApi.instance().storage().createAEStackList();

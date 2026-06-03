@@ -122,8 +122,23 @@ public class MECraftingInventory {
         this(target.getInventory(), logExtracted, logInjections, logMissing);
     }
 
+    public MECraftingInventory(final IStorageGrid target, final BaseActionSource actionSource,
+            final boolean logExtracted, final boolean logInjections, final boolean logMissing) {
+        this(target, getAvailableStacks(target, actionSource), logExtracted, logInjections, logMissing);
+    }
+
+    public MECraftingInventory(final IStorageGrid target, final KeyCounter availableStacks, final boolean logExtracted,
+            final boolean logInjections, final boolean logMissing) {
+        this(target.getInventory(), availableStacks, logExtracted, logInjections, logMissing);
+    }
+
     public MECraftingInventory(final MEStorage target, final boolean logExtracted, final boolean logInjections,
             final boolean logMissing) {
+        this(target, getAvailableStacks(target), logExtracted, logInjections, logMissing);
+    }
+
+    public MECraftingInventory(final MEStorage target, final KeyCounter availableStacks, final boolean logExtracted,
+            final boolean logInjections, final boolean logMissing) {
         this.target = target;
         this.logExtracted = logExtracted;
         this.logInjections = logInjections;
@@ -147,11 +162,23 @@ public class MECraftingInventory {
             this.injectedCache = null;
         }
 
-        final KeyCounter availableStacks = new KeyCounter();
-        target.getAvailableStacks(availableStacks);
         this.inventory.addAll(availableStacks);
 
         this.par = null;
+    }
+
+    private static KeyCounter getAvailableStacks(final MEStorage target) {
+        final KeyCounter availableStacks = new KeyCounter();
+        target.getAvailableStacks(availableStacks);
+        return availableStacks;
+    }
+
+    public static KeyCounter getAvailableStacks(final IStorageGrid target, final BaseActionSource actionSource) {
+        if (actionSource.isPlayer()) {
+            return getAvailableStacks(target.getInventory());
+        } else {
+            return target.getCachedInventory();
+        }
     }
 
     public void injectItems(final IAEStack<?> input, final Actionable mode) {

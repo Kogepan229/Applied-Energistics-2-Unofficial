@@ -22,22 +22,22 @@ import appeng.api.networking.energy.IEnergyGrid;
 import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.MEStorage;
+import appeng.api.storage.AmountIndexedStorage;
+import appeng.api.storage.StorageCandidateQuery;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.helpers.DualityInterface;
 import appeng.me.GridAccessException;
+import appeng.me.storage.StorageAmounts;
 import appeng.parts.misc.PartInterface;
 import appeng.tile.misc.TileInterface;
 import appeng.util.Platform;
 import appeng.util.item.ImmutableAEItemStackWrapper;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 public class MEItemIO implements ItemIO {
 
     private final DualityInterface duality;
     private final IEnergyGrid energyGrid;
-    private final MEStorage storage;
+    private final AmountIndexedStorage storage;
 
     private int[] allowedSourceSlots, allowedSinkSlots;
 
@@ -114,17 +114,16 @@ public class MEItemIO implements ItemIO {
         if (!duality.getProxy().isActive()) return OptionalInt.empty();
 
         if (filter == null) {
-            long sum = 0;
+            long[] sum = { 0 };
+            StorageAmounts.forEachStoredCandidate(
+                    storage,
+                    StorageCandidateQuery.filter(key -> key instanceof AEItemKey),
+                    (key, amount) -> {
+                        sum[0] += amount;
+                        return true;
+                    });
 
-            KeyCounter available = new KeyCounter();
-            storage.getAvailableStacks(available);
-            for (Object2LongMap.Entry<AEKey> entry : available) {
-                if (entry.getKey() instanceof AEItemKey) {
-                    sum += entry.getLongValue();
-                }
-            }
-
-            return sum == 0 ? ZERO : OptionalInt.of(Platform.longToInt(sum));
+            return sum[0] == 0 ? ZERO : OptionalInt.of(Platform.longToInt(sum[0]));
         }
 
         Collection<ItemStack> stacks = filter.getStacks();
@@ -134,13 +133,11 @@ public class MEItemIO implements ItemIO {
         ImmutableAEItemStackWrapper wrapper = new ImmutableAEItemStackWrapper();
 
         if (stacks != null) {
-            KeyCounter availableStacks = new KeyCounter();
-            storage.getAvailableStacks(availableStacks);
             for (ItemStack stack : stacks) {
                 AEItemKey key = AEItemKey.of(stack);
                 if (key == null) continue;
 
-                long amount = availableStacks.get(key);
+                long amount = StorageAmounts.getStoredAmount(storage, key);
                 IAEItemStack available = amount <= 0 ? null : key.toAEStack(amount);
 
                 if (available != null && filter.test(wrapper.set(available))) {
@@ -148,16 +145,20 @@ public class MEItemIO implements ItemIO {
                 }
             }
         } else {
-            KeyCounter available = new KeyCounter();
-            storage.getAvailableStacks(available);
-            for (Object2LongMap.Entry<AEKey> entry : available) {
-                if (entry.getKey() instanceof AEItemKey itemKey) {
-                    IAEItemStack stack = itemKey.toAEStack(entry.getLongValue());
-                    if (filter.test(wrapper.set(stack))) {
-                        sum += stack.getStackSize();
-                    }
-                }
-            }
+            long[] filteredSum = { sum };
+            StorageAmounts.forEachStoredCandidate(
+                    storage,
+                    StorageCandidateQuery.filter(key -> key instanceof AEItemKey),
+                    (key, amount) -> {
+                        if (key instanceof AEItemKey itemKey) {
+                            IAEItemStack stack = itemKey.toAEStack(amount);
+                            if (filter.test(wrapper.set(stack))) {
+                                filteredSum[0] += stack.getStackSize();
+                            }
+                        }
+                        return true;
+                    });
+            sum = filteredSum[0];
         }
 
         return sum == 0 ? ZERO : OptionalInt.of(Platform.longToInt(sum));

@@ -87,6 +87,7 @@ import appeng.api.parts.IPart;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.IMENetworkStorageAccess;
 import appeng.api.storage.IMEStorageAccess;
 import appeng.api.storage.IStorageMonitorable;
@@ -154,7 +155,7 @@ public class DualityInterface
     private final AppEngInternalInventory patterns = new AppEngInternalInventory(this, NUMBER_OF_PATTERN_SLOTS * 4);
     private WrapperInvSlot slotInv = new WrapperInvSlot(this.storage);
     private final MutableMEStorage networkInventory = new MutableMEStorage(NullMEStorage.INSTANCE);
-    private final MEStorage interfaceInventory = new InterfaceMEStorage();
+    private final AmountIndexedStorage interfaceInventory = new InterfaceMEStorage();
     private final MEStorage craftingLockStorage = new CraftingLockStorage();
     private final UpgradeInventory upgrades;
     private boolean hasConfig = false;
@@ -901,7 +902,7 @@ public class DualityInterface
     }
 
     @Override
-    public MEStorage getInventory() {
+    public AmountIndexedStorage getInventory() {
         if (this.hasConfig()) {
             return this.interfaceInventory;
         }
@@ -960,16 +961,16 @@ public class DualityInterface
         return new IStorageMonitorable() {
 
             @Override
-            public MEStorage getInventory() {
+            public AmountIndexedStorage getInventory() {
                 return DualityInterface.this.interfaceInventory;
             }
         };
     }
 
     @Override
-    public MEStorage getStorage(final BaseActionSource source) {
+    public AmountIndexedStorage getStorage(final BaseActionSource source) {
         IStorageMonitorable monitorable = this.getMonitorable(ForgeDirection.UNKNOWN, source);
-        MEStorage storage = monitorable.getInventory();
+        AmountIndexedStorage storage = monitorable.getInventory();
         return storage == this.networkInventory ? null : storage;
     }
 
@@ -1742,16 +1743,16 @@ public class DualityInterface
 
     private static final class MutableMEStorage extends DelegatingMEStorage {
 
-        private MutableMEStorage(MEStorage delegate) {
+        private MutableMEStorage(AmountIndexedStorage delegate) {
             super(delegate);
         }
 
-        private void updateDelegate(MEStorage delegate) {
+        private void updateDelegate(AmountIndexedStorage delegate) {
             this.setDelegate(delegate);
         }
     }
 
-    private class InterfaceMEStorage implements MEStorage {
+    private class InterfaceMEStorage implements MEStorage, AmountIndexedStorage {
 
         @Override
         public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
@@ -1788,6 +1789,26 @@ public class DualityInterface
                     out.add(key, stack.stackSize);
                 }
             }
+        }
+
+        @Override
+        public long getStoredAmount(AEKey key) {
+            if (!(key instanceof AEItemKey itemKey)) {
+                return 0;
+            }
+
+            long amount = 0;
+            for (ItemStack stack : getStorage()) {
+                if (stack == null || stack.stackSize <= 0) {
+                    continue;
+                }
+
+                AEItemKey storedKey = AEItemKey.of(stack);
+                if (itemKey.equals(storedKey)) {
+                    amount += stack.stackSize;
+                }
+            }
+            return amount;
         }
 
         @Override

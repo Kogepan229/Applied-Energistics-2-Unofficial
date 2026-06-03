@@ -42,7 +42,7 @@ import appeng.api.networking.security.MachineSource;
 import appeng.api.parts.IPatternTerminal;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.ITerminalHost;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageName;
@@ -65,6 +65,7 @@ import appeng.items.contents.WirelessPatternTerminalGuiObject;
 import appeng.items.misc.ItemEncodedPattern;
 import appeng.items.misc.ItemTunnelPattern;
 import appeng.items.storage.ItemViewCell;
+import appeng.me.storage.StorageAmounts;
 import appeng.tile.inventory.AppEngInternalInventory;
 import appeng.tile.inventory.IAEAppEngInventory;
 import appeng.tile.inventory.IAEStackInventory;
@@ -462,9 +463,7 @@ public class ContainerPatternTerm extends ContainerMEMonitorable implements IAEA
                 return;
             }
 
-            final MEStorage storage = this.getPatternTerminal().getInventory();
-            final KeyCounter all = new KeyCounter();
-            storage.getAvailableStacks(all);
+            final AmountIndexedStorage storage = this.getPatternTerminal().getInventory();
 
             final ItemStack is = r.getCraftingResult(ic);
 
@@ -480,7 +479,7 @@ public class ContainerPatternTerm extends ContainerMEMonitorable implements IAEA
                             ic,
                             ic.getStackInSlot(x),
                             x,
-                            all,
+                            (query, sink) -> StorageAmounts.forEachStoredCandidate(storage, query, sink),
                             Actionable.MODULATE,
                             ItemViewCell.createFilter(this.getViewCells()));
                     real.setInventorySlotContents(x, pulled);
@@ -599,9 +598,7 @@ public class ContainerPatternTerm extends ContainerMEMonitorable implements IAEA
                 IAEItemStack blank = createBlankPattern();
                 AEKey blankKey = blank.getKey();
 
-                KeyCounter available = new KeyCounter();
-                this.getPatternTerminal().getInventory().getAvailableStacks(available);
-                long blankAmount = available.get(blankKey);
+                long blankAmount = StorageAmounts.getStoredAmount(this.getPatternTerminal().getInventory(), blankKey);
                 if (blankAmount > 0 && (leftClick || rightClick)) {
                     if (this.getPowerSource() == null) return null;
 

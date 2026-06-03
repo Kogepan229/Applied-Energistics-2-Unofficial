@@ -16,12 +16,12 @@ import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 
 @NullMarked
-public final class MonitorableStorageAdapter implements MEStorage {
+public final class MonitorableStorageAdapter implements MEStorage, AmountIndexedStorage {
 
-    private final Function<IAEStackType<?>, MEStorage> inventoryProvider;
+    private final Function<IAEStackType<?>, AmountIndexedStorage> inventoryProvider;
     private final IChatComponent description;
 
-    public MonitorableStorageAdapter(Function<IAEStackType<?>, MEStorage> inventoryProvider,
+    public MonitorableStorageAdapter(Function<IAEStackType<?>, AmountIndexedStorage> inventoryProvider,
             IChatComponent description) {
         this.inventoryProvider = Objects.requireNonNull(inventoryProvider, "inventoryProvider");
         this.description = Objects.requireNonNull(description, "description");
@@ -55,7 +55,7 @@ public final class MonitorableStorageAdapter implements MEStorage {
     @SuppressWarnings({ "rawtypes", "unchecked" })
     public void getAvailableStacks(KeyCounter out) {
         for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-            MEStorage inventory = this.inventoryProvider.apply(type);
+            AmountIndexedStorage inventory = this.inventoryProvider.apply(type);
             if (inventory == null) {
                 continue;
             }
@@ -65,7 +65,21 @@ public final class MonitorableStorageAdapter implements MEStorage {
     }
 
     @Override
+    public long getStoredAmount(AEKey key) {
+        AmountIndexedStorage inventory = this.getInventory(key);
+        if (inventory == null) {
+            return 0;
+        }
+        return inventory.getStoredAmount(key);
+    }
+
+    @Override
     public IChatComponent getDescription() {
         return this.description;
+    }
+
+    private AmountIndexedStorage getInventory(AEKey key) {
+        IAEStack<?> stack = key.toAEStack(1);
+        return this.inventoryProvider.apply(stack.getStackType());
     }
 }

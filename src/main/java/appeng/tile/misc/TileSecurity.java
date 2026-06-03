@@ -44,9 +44,9 @@ import appeng.api.networking.events.MENetworkEventSubscribe;
 import appeng.api.networking.events.MENetworkPowerStatusChange;
 import appeng.api.networking.events.MENetworkSecurityChange;
 import appeng.api.networking.security.ISecurityProvider;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.IMEInventory;
 import appeng.api.storage.ITerminalHost;
-import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.util.AECableType;
 import appeng.api.util.AEColor;
@@ -75,7 +75,7 @@ public class TileSecurity extends AENetworkTile implements ITerminalHost, IAEApp
     private final AppEngInternalInventory configSlot = new AppEngInternalInventory(this, 1);
     private final IConfigManager cm = new ConfigManager(this);
     private final SecurityInventory inventory = new SecurityInventory(this);
-    private final MEStorage securityInventory = new IMEInventoryStorageAdapter(
+    private final AmountIndexedStorage securityInventory = new IMEInventoryStorageAdapter(
             this.inventory,
             this.inventory.getStackType(),
             new ChatComponentText("Security Terminal"));
@@ -232,7 +232,7 @@ public class TileSecurity extends AENetworkTile implements ITerminalHost, IAEApp
     }
 
     @Override
-    public MEStorage getInventory() {
+    public AmountIndexedStorage getInventory() {
         return this.securityInventory;
     }
 

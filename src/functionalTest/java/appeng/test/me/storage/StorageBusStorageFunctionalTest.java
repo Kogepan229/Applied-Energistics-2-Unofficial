@@ -12,15 +12,22 @@ import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.IChatComponent;
 
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import appeng.api.config.AccessRestriction;
 import appeng.api.config.Actionable;
+import appeng.api.config.IncludeExclude;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.AmountIndexedStorage;
+import appeng.api.storage.ExactDeltaStorage;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageChangeSink;
+import appeng.api.storage.StorageFullChangeReason;
+import appeng.me.storage.DebugPolledExternalStorage;
 import appeng.me.storage.StorageBusStorage;
 import appeng.util.prioritylist.KeyFilter;
 
@@ -72,6 +79,143 @@ public class StorageBusStorageFunctionalTest {
         assertEquals(0, storage.extract(KEY, 1, Actionable.MODULATE, SOURCE));
     }
 
+    @Test
+    public void polledExternalStorageChangeReportsFullDirty() {
+        StorageBusStorage storage = storageWithStoredKey();
+        CountingChangeSink sink = new CountingChangeSink();
+        storage.setChangeSink(sink);
+
+        storage.reportPolledExternalStorageChanged();
+
+        assertEquals(1, sink.fullDirty);
+    }
+
+    @Test
+    public void unchangedSettingsDoNotReportFullDirty() {
+        StorageBusStorage storage = new StorageBusStorage();
+        AmountIndexedStorage backingStorage = new StoredKeyStorage();
+        KeyFilter filter = filterMatching(KEY);
+        CountingChangeSink sink = new CountingChangeSink();
+        storage.setDelegateStorage(backingStorage);
+        storage.setChangeSink(sink);
+
+        storage.setAccessRestriction(AccessRestriction.WRITE);
+        storage.setPartitionMode(IncludeExclude.BLACKLIST);
+        storage.setStorageFilter(filter);
+        storage.setInsertFilter(filter);
+        storage.setExtractFilter(filter);
+        storage.setFilterAvailableContents(true);
+        storage.setVisibleWithoutReadAccess(true);
+
+        assertEquals(7, sink.fullDirty);
+        assertEquals(StorageFullChangeReason.STORAGE_BUS_SETTINGS_CHANGED, sink.lastFullDirtyReason);
+
+        storage.setDelegateStorage(backingStorage);
+        storage.setAccessRestriction(AccessRestriction.WRITE);
+        storage.setPartitionMode(IncludeExclude.BLACKLIST);
+        storage.setStorageFilter(filter);
+        storage.setInsertFilter(filter);
+        storage.setExtractFilter(filter);
+        storage.setFilterAvailableContents(true);
+        storage.setVisibleWithoutReadAccess(true);
+
+        assertEquals(7, sink.fullDirty);
+    }
+
+    @Test
+    public void debugPolledSnapshotValidationAcceptsMatchingVisibleContents() {
+        StorageBusStorage storage = new StorageBusStorage();
+        StoredKeyStorage backingStorage = new StoredKeyStorage();
+        CountingChangeSink sink = new CountingChangeSink();
+        storage.setDelegateStorage(backingStorage);
+        storage.setChangeSink(sink);
+
+        assertTrue(storage.validatePolledExternalStorageSnapshot(backingStorage));
+        assertEquals(0, sink.fullDirty);
+    }
+
+    @Test
+    public void debugPolledSnapshotValidationReportsFullDirtyForMismatch() {
+        StorageBusStorage storage = new StorageBusStorage();
+        MismatchedDebugStorage backingStorage = new MismatchedDebugStorage();
+        CountingChangeSink sink = new CountingChangeSink();
+        storage.setDelegateStorage(backingStorage);
+        storage.setChangeSink(sink);
+
+        assertFalse(storage.validatePolledExternalStorageSnapshot(backingStorage));
+        assertEquals(1, sink.fullDirty);
+    }
+
+    @Test
+    public void delegateExactDeltaIsForwardedForVisibleKeys() {
+        StorageBusStorage storage = new StorageBusStorage();
+        ReportingStorage backingStorage = new ReportingStorage();
+        CountingChangeSink sink = new CountingChangeSink();
+        storage.setDelegateStorage(backingStorage);
+        storage.setStorageFilter(filterMatching(KEY));
+        storage.setChangeSink(sink);
+
+        backingStorage.reportExact(KEY, 3);
+
+        assertEquals(3, sink.exactDelta);
+        assertEquals(0, sink.dirtyKeys);
+    }
+
+    @Test
+    public void delegateExactDeltaIsSuppressedForHiddenKeys() {
+        StorageBusStorage storage = new StorageBusStorage();
+        ReportingStorage backingStorage = new ReportingStorage();
+        CountingChangeSink sink = new CountingChangeSink();
+        storage.setDelegateStorage(backingStorage);
+        storage.setStorageFilter(filterMatching(OTHER_KEY));
+        storage.setChangeSink(sink);
+
+        backingStorage.reportExact(KEY, 3);
+        backingStorage.reportDirty(KEY);
+
+        assertEquals(0, sink.exactDelta);
+        assertEquals(0, sink.dirtyKeys);
+    }
+
+    @Test
+    public void delegateFullDirtyIsSuppressedWhenStorageBusCannotListContents() {
+        StorageBusStorage storage = new StorageBusStorage();
+        ReportingStorage backingStorage = new ReportingStorage();
+        CountingChangeSink sink = new CountingChangeSink();
+        storage.setDelegateStorage(backingStorage);
+        storage.setAccessRestriction(AccessRestriction.WRITE);
+        storage.setChangeSink(sink);
+
+        backingStorage.reportFullDirty();
+
+        assertEquals(0, sink.fullDirty);
+    }
+
+    @Test
+    public void delegateReplacementMaintainsFilteredChangeSink() {
+        StorageBusStorage storage = new StorageBusStorage();
+        ReportingStorage first = new ReportingStorage();
+        ReportingStorage second = new ReportingStorage();
+        CountingChangeSink sink = new CountingChangeSink();
+        storage.setDelegateStorage(first);
+        storage.setChangeSink(sink);
+
+        storage.setDelegateStorage(second);
+        first.reportExact(KEY, 1);
+        second.reportExact(KEY, 2);
+
+        assertEquals(2, sink.exactDelta);
+    }
+
+    @Test
+    public void amountIndexedAccessIsFilteredForDirectStorageBusQueries() {
+        StorageBusStorage storage = new StorageBusStorage();
+        storage.setDelegateStorage(new ReportingStorage());
+        storage.setStorageFilter(filterMatching(OTHER_KEY));
+
+        assertEquals(0, storage.getStoredAmount(KEY));
+    }
+
     private static StorageBusStorage storageWithStoredKey() {
         StorageBusStorage storage = new StorageBusStorage();
         storage.setDelegateStorage(new StoredKeyStorage());
@@ -98,7 +242,7 @@ public class StorageBusStorageFunctionalTest {
         };
     }
 
-    private static final class StoredKeyStorage implements MEStorage {
+    private static final class StoredKeyStorage implements AmountIndexedStorage, DebugPolledExternalStorage {
 
         @Override
         public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
@@ -116,8 +260,122 @@ public class StorageBusStorageFunctionalTest {
         }
 
         @Override
+        public long getStoredAmount(AEKey key) {
+            return KEY.equals(key) ? 1 : 0;
+        }
+
+        @Override
+        public void debugCollectFreshAvailableStacks(KeyCounter out) {
+            out.add(KEY, 1);
+        }
+
+        @Override
         public IChatComponent getDescription() {
             return new ChatComponentText("Stored Key Storage");
+        }
+    }
+
+    private static final class MismatchedDebugStorage implements AmountIndexedStorage, DebugPolledExternalStorage {
+
+        @Override
+        public void getAvailableStacks(KeyCounter out) {
+            out.add(KEY, 1);
+        }
+
+        @Override
+        public long getStoredAmount(AEKey key) {
+            return KEY.equals(key) ? 1 : 0;
+        }
+
+        @Override
+        public void debugCollectFreshAvailableStacks(KeyCounter out) {
+            out.add(KEY, 2);
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Mismatched Debug Storage");
+        }
+    }
+
+    private static final class ReportingStorage
+            implements MEStorage, AmountIndexedStorage, ExactDeltaStorage, DebugPolledExternalStorage {
+
+        private @Nullable StorageChangeSink sink;
+
+        @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
+        }
+
+        @Override
+        public long getStoredAmount(AEKey key) {
+            return KEY.equals(key) ? 1 : 0;
+        }
+
+        @Override
+        public void getAvailableStacks(KeyCounter out) {
+            out.add(KEY, 1);
+        }
+
+        @Override
+        public void debugCollectFreshAvailableStacks(KeyCounter out) {
+            out.add(KEY, 1);
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Reporting Storage");
+        }
+
+        private void reportExact(AEKey key, long delta) {
+            StorageChangeSink currentSink = this.sink;
+            if (currentSink != null) {
+                currentSink.recordExactDelta(key, delta);
+            }
+        }
+
+        private void reportDirty(AEKey key) {
+            StorageChangeSink currentSink = this.sink;
+            if (currentSink != null) {
+                currentSink.recordDirtyKey(key);
+            }
+        }
+
+        private void reportFullDirty() {
+            StorageChangeSink currentSink = this.sink;
+            if (currentSink != null) {
+                currentSink.recordFullDirty();
+            }
+        }
+    }
+
+    private static final class CountingChangeSink implements StorageChangeSink {
+
+        private long exactDelta;
+        private int dirtyKeys;
+        private int fullDirty;
+        private @Nullable StorageFullChangeReason lastFullDirtyReason;
+
+        @Override
+        public void recordExactDelta(AEKey key, long delta) {
+            this.exactDelta += delta;
+        }
+
+        @Override
+        public void recordDirtyKey(AEKey key) {
+            this.dirtyKeys++;
+        }
+
+        @Override
+        public void recordFullDirty() {
+            this.fullDirty++;
+        }
+
+        @Override
+        public void recordFullDirty(StorageFullChangeReason reason, String source) {
+            this.fullDirty++;
+            this.lastFullDirtyReason = reason;
         }
     }
 }

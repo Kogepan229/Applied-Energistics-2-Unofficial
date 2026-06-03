@@ -49,6 +49,7 @@ import appeng.api.config.Upgrades;
 import appeng.api.config.YesNo;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKey;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageMountOptions;
@@ -64,7 +65,7 @@ import appeng.util.prioritylist.IPartitionList;
 
 public class PartFormationPlane extends PartBaseFormationPlane implements IStorageProvider {
 
-    private final MEStorage storage = new InWorldStorage();
+    private final AmountIndexedStorage storage = new InWorldStorage();
     private IncludeExclude partitionMode = IncludeExclude.WHITELIST;
     private IPartitionList partitionList = DefaultPriorityList.INSTANCE;
     private EntityPlayer owner = null;
@@ -360,7 +361,7 @@ public class PartFormationPlane extends PartBaseFormationPlane implements IStora
     }
 
     @NullMarked
-    private class InWorldStorage implements MEStorage {
+    private class InWorldStorage implements AmountIndexedStorage {
 
         @Override
         public boolean isPreferredStorageFor(AEKey what, BaseActionSource source) {
@@ -382,6 +383,11 @@ public class PartFormationPlane extends PartBaseFormationPlane implements IStora
             }
 
             return PartFormationPlane.this.placeInWorld(stack, mode);
+        }
+
+        @Override
+        public long getStoredAmount(AEKey key) {
+            return 0;
         }
 
         @Override

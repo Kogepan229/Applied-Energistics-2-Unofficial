@@ -26,4 +26,14 @@ public class PrecisePriorityList implements IPartitionList {
     public Iterable<AEKey> getItems() {
         return this.list;
     }
+
+    @Override
+    public boolean equals(Object obj) {
+        return obj instanceof PrecisePriorityList other && this.list.equals(other.list);
+    }
+
+    @Override
+    public int hashCode() {
+        return this.list.hashCode();
+    }
 }

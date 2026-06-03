@@ -103,6 +103,8 @@ import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.IMEInventory;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageCandidateQuery;
+import appeng.api.storage.StoredCandidateSource;
 import appeng.api.storage.data.IAEFluidStack;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
@@ -1568,6 +1570,43 @@ public class Platform {
             final MEStorage src, final World w, final IRecipe r, final ItemStack output, final InventoryCrafting ci,
             final ItemStack providedTemplate, final int slot, final KeyCounter items, final Actionable realForFake,
             final IPartitionList filter, int multiple) {
+        return extractItemsByRecipe(energySrc, mySrc, src, w, r, output, ci, providedTemplate, slot, (query, sink) -> {
+            AEKey fuzzyKey = query.fuzzyKey();
+            var fuzzyMode = query.fuzzyMode();
+            Iterable<it.unimi.dsi.fastutil.objects.Object2LongMap.Entry<AEKey>> entries = fuzzyKey != null
+                    && fuzzyMode != null ? items.findFuzzy(fuzzyKey, fuzzyMode) : items;
+            for (var entry : entries) {
+                if (query.matches(entry.getKey()) && !sink.accept(entry.getKey(), entry.getLongValue())) {
+                    break;
+                }
+            }
+        }, realForFake, filter, multiple);
+    }
+
+    public static ItemStack extractItemsByRecipe(final IEnergySource energySrc, final BaseActionSource mySrc,
+            final MEStorage src, final World w, final IRecipe r, final ItemStack output, final InventoryCrafting ci,
+            final ItemStack providedTemplate, final int slot, final StoredCandidateSource candidates,
+            final Actionable realForFake, final IPartitionList filter) {
+        return extractItemsByRecipe(
+                energySrc,
+                mySrc,
+                src,
+                w,
+                r,
+                output,
+                ci,
+                providedTemplate,
+                slot,
+                candidates,
+                realForFake,
+                filter,
+                1);
+    }
+
+    public static ItemStack extractItemsByRecipe(final IEnergySource energySrc, final BaseActionSource mySrc,
+            final MEStorage src, final World w, final IRecipe r, final ItemStack output, final InventoryCrafting ci,
+            final ItemStack providedTemplate, final int slot, final StoredCandidateSource candidates,
+            final Actionable realForFake, final IPartitionList filter, int multiple) {
         if (energySrc.extractAEPower(multiple, Actionable.SIMULATE, PowerMultiplier.CONFIG) > 0.9) {
             if (providedTemplate == null) {
                 return null;
@@ -1593,30 +1632,38 @@ public class Platform {
                     || providedTemplate.hasTagCompound()
                     || providedTemplate.isItemStackDamageable();
 
-            if (items != null && checkFuzzy) {
-                for (final it.unimi.dsi.fastutil.objects.Object2LongMap.Entry<AEKey> entry : items) {
-                    if (!(entry.getKey() instanceof AEItemKey itemKey)) {
-                        continue;
-                    }
-
-                    final ItemStack sh = itemKey.toStack(entry.getLongValue());
-                    final IAEItemStack candidateStack = itemKey.toAEStack(entry.getLongValue());
-                    if ((Platform.isSameItemType(providedTemplate, sh) || aeReq.sameOre(candidateStack))
-                            && !Platform.isSameItem(sh, output)) {
-                        final ItemStack cp = Platform.cloneItemStack(sh);
-                        cp.stackSize = 1;
-                        ci.setInventorySlotContents(slot, cp);
-                        if (r.matches(ci, w) && Platform.isSameItem(r.getCraftingResult(ci), output)) {
-                            if (filter == null || filter.isListed(itemKey)) {
-                                final long extracted = src.extract(itemKey, multiple, realForFake, mySrc);
-                                if (extracted > 0) {
-                                    energySrc.extractAEPower(multiple, realForFake, PowerMultiplier.CONFIG);
-                                    return itemKey.toStack(extracted);
-                                }
+            if (checkFuzzy) {
+                final ItemStack[] result = { null };
+                candidates.forEachStoredCandidate(
+                        StorageCandidateQuery.filter(candidate -> candidate instanceof AEItemKey),
+                        (candidate, amount) -> {
+                            if (!(candidate instanceof AEItemKey itemKey)) {
+                                return true;
                             }
-                        }
-                        ci.setInventorySlotContents(slot, providedTemplate);
-                    }
+
+                            final ItemStack sh = itemKey.toStack(amount);
+                            final IAEItemStack candidateStack = itemKey.toAEStack(amount);
+                            if ((Platform.isSameItemType(providedTemplate, sh) || aeReq.sameOre(candidateStack))
+                                    && !Platform.isSameItem(sh, output)) {
+                                final ItemStack cp = Platform.cloneItemStack(sh);
+                                cp.stackSize = 1;
+                                ci.setInventorySlotContents(slot, cp);
+                                if (r.matches(ci, w) && Platform.isSameItem(r.getCraftingResult(ci), output)) {
+                                    if (filter == null || filter.isListed(itemKey)) {
+                                        final long extracted = src.extract(itemKey, multiple, realForFake, mySrc);
+                                        if (extracted > 0) {
+                                            energySrc.extractAEPower(multiple, realForFake, PowerMultiplier.CONFIG);
+                                            result[0] = itemKey.toStack(extracted);
+                                            return false;
+                                        }
+                                    }
+                                }
+                                ci.setInventorySlotContents(slot, providedTemplate);
+                            }
+                            return true;
+                        });
+                if (result[0] != null) {
+                    return result[0];
                 }
             }
         }

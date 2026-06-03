@@ -253,7 +253,7 @@ public final class AELog {
      * @return true when the debug log is enabled.
      */
     public static boolean isDebugLogEnabled() {
-        return AEConfig.instance.isFeatureEnabled(AEFeature.DebugLogging);
+        return AEConfig.instance != null && AEConfig.instance.isFeatureEnabled(AEFeature.DebugLogging);
     }
 
     //

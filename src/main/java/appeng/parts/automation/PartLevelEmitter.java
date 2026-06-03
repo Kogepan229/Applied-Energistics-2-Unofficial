@@ -12,7 +12,6 @@ package appeng.parts.automation;
 
 import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
 
-import java.util.Collection;
 import java.util.Random;
 
 import net.minecraft.client.renderer.RenderBlocks;
@@ -39,7 +38,6 @@ import appeng.api.config.YesNo;
 import appeng.api.features.LevelItemInfo;
 import appeng.api.features.LevelState;
 import appeng.api.networking.IGridNode;
-import appeng.api.networking.IStackWatcher;
 import appeng.api.networking.crafting.ICraftingGrid;
 import appeng.api.networking.crafting.ICraftingPatternDetails;
 import appeng.api.networking.crafting.ICraftingProviderHelper;
@@ -50,13 +48,14 @@ import appeng.api.networking.events.MENetworkChannelsChanged;
 import appeng.api.networking.events.MENetworkCraftingPatternChange;
 import appeng.api.networking.events.MENetworkEventSubscribe;
 import appeng.api.networking.events.MENetworkPowerStatusChange;
+import appeng.api.networking.storage.IStorageAmountWatcher;
+import appeng.api.networking.storage.IStorageAmountWatcherHost;
 import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
 import appeng.api.parts.ILevelEmitter;
 import appeng.api.parts.IPartCollisionHelper;
 import appeng.api.parts.IPartRenderHelper;
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.StorageName;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
@@ -65,7 +64,6 @@ import appeng.api.util.AECableType;
 import appeng.api.util.IConfigManager;
 import appeng.client.texture.CableBusTextures;
 import appeng.core.AEConfig;
-import appeng.core.AELog;
 import appeng.core.sync.GuiBridge;
 import appeng.helpers.Reflected;
 import appeng.me.GridAccessException;
@@ -76,9 +74,8 @@ import appeng.util.SettingsFrom;
 import appeng.util.item.AEFluidStackType;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
-public class PartLevelEmitter extends PartUpgradeable implements ILevelEmitter {
+public class PartLevelEmitter extends PartUpgradeable implements ILevelEmitter, IStorageAmountWatcherHost {
 
     private static final int FLAG_ON = 8;
 
@@ -89,7 +86,7 @@ public class PartLevelEmitter extends PartUpgradeable implements ILevelEmitter {
     private long lastReportedValue = 0;
     private long reportingValue = 0;
 
-    private IStackWatcher myWatcher;
+    private IStorageAmountWatcher myStorageWatcher;
     private IEnergyWatcher myEnergyWatcher;
     private ICraftingWatcher myCraftingWatcher;
 
@@ -205,8 +202,8 @@ public class PartLevelEmitter extends PartUpgradeable implements ILevelEmitter {
     private void configureWatchers() {
         final IAEStack<?> myStack = this.config.getAEStackInSlot(0);
 
-        if (this.myWatcher != null) {
-            this.myWatcher.reset();
+        if (this.myStorageWatcher != null) {
+            this.myStorageWatcher.clear();
         }
 
         if (this.myEnergyWatcher != null) {
@@ -248,14 +245,15 @@ public class PartLevelEmitter extends PartUpgradeable implements ILevelEmitter {
             return;
         }
 
-        if (this.getInstalledUpgrades(Upgrades.FUZZY) > 0 || myStack == null) {
-            if (this.myWatcher != null) {
-                this.myWatcher.setWatchAll(true);
-            }
-        } else {
-            if (this.myWatcher != null) {
-                AEKey key = myStack.getKey();
-                this.myWatcher.add(key);
+        if (this.myStorageWatcher != null) {
+            if (myStack == null) {
+                this.myStorageWatcher.watchTypeAmount(this.typeFilters, this.reportingValue);
+            } else if (this.getInstalledUpgrades(Upgrades.FUZZY) > 0) {
+                final AEKey key = myStack.getKey();
+                final FuzzyMode fzMode = (FuzzyMode) this.getConfigManager().getSetting(Settings.FUZZY_MODE);
+                this.myStorageWatcher.watchFuzzyAmount(key, fzMode, this.reportingValue);
+            } else {
+                this.myStorageWatcher.watchExactAmount(myStack.getKey());
             }
         }
 
@@ -266,16 +264,17 @@ public class PartLevelEmitter extends PartUpgradeable implements ILevelEmitter {
         final IAEStack<?> myStack = this.config.getAEStackInSlot(0);
 
         try {
-            final KeyCounter stacks = this.getProxy().getStorage().getCachedInventory();
-
             if (myStack == null) {
-                this.lastReportedValue = this.getEnabledTypeAmount(stacks);
+                this.lastReportedValue = this.getProxy().getStorage()
+                        .getTypeStoredAmount(this.typeFilters, this.reportingValue);
             } else if (this.getInstalledUpgrades(Upgrades.FUZZY) > 0) {
                 final AEKey key = myStack.getKey();
-                this.lastReportedValue = this.getFuzzyAmount(stacks, key);
+                final FuzzyMode fzMode = (FuzzyMode) this.getConfigManager().getSetting(Settings.FUZZY_MODE);
+                this.lastReportedValue = this.getProxy().getStorage()
+                        .getFuzzyStoredAmount(key, fzMode, this.reportingValue);
             } else {
                 final AEKey key = myStack.getKey();
-                this.lastReportedValue = stacks.get(key);
+                this.lastReportedValue = this.getProxy().getStorage().getStoredAmount(key);
             }
         } catch (final GridAccessException e) {
             // >.>
@@ -284,66 +283,16 @@ public class PartLevelEmitter extends PartUpgradeable implements ILevelEmitter {
         this.updateState();
     }
 
-    private long getEnabledTypeAmount(final KeyCounter stacks) {
-        long amount = 0;
-        for (final Object2LongMap.Entry<AEKey> entry : stacks) {
-            if (!this.isEnabledType(entry.getKey())) {
-                continue;
-            }
-
-            amount = this.addAmount(amount, entry.getLongValue());
-            if (amount > this.reportingValue) {
-                break;
-            }
-        }
-        return amount;
-    }
-
-    private long getFuzzyAmount(final KeyCounter stacks, final AEKey key) {
-        long amount = 0;
-        final FuzzyMode fzMode = (FuzzyMode) this.getConfigManager().getSetting(Settings.FUZZY_MODE);
-        final Collection<Object2LongMap.Entry<AEKey>> fuzzyList = stacks.findFuzzy(key, fzMode);
-
-        for (final Object2LongMap.Entry<AEKey> entry : fuzzyList) {
-            amount = this.addAmount(amount, entry.getLongValue());
-            if (amount > this.reportingValue) {
-                break;
-            }
-        }
-        return amount;
-    }
-
-    private boolean isEnabledType(final AEKey key) {
-        final IAEStackType<?> stackType = key.toAEStack().getStackType();
-        return this.typeFilters.isEnabled(stackType);
-    }
-
-    private long addAmount(final long current, final long amount) {
-        if (amount > 0 && current > Long.MAX_VALUE - amount) {
-            return Long.MAX_VALUE;
-        }
-        if (amount < 0 && current < Long.MIN_VALUE - amount) {
-            return Long.MIN_VALUE;
-        }
-        return current + amount;
-    }
-
     @Override
-    public void updateWatcher(final IStackWatcher newWatcher) {
-        this.myWatcher = newWatcher;
+    public void updateWatcher(final IStorageAmountWatcher newWatcher) {
+        this.myStorageWatcher = newWatcher;
         this.configureWatchers();
     }
 
     @Override
-    public void onStackChange(AEKey what, long amount) {
-        IAEStack<?> myStack = this.config.getAEStackInSlot(0);
-        if (myStack != null && this.getInstalledUpgrades(Upgrades.FUZZY) <= 0 && what.equals(myStack.getKey())) {
-            this.lastReportedValue = amount;
-            this.updateState();
-            return;
-        }
-
-        this.queueStorageUpdate();
+    public void onAmountChange(long amount) {
+        this.lastReportedValue = amount;
+        this.updateState();
     }
 
     @Override
@@ -380,28 +329,6 @@ public class PartLevelEmitter extends PartUpgradeable implements ILevelEmitter {
             this.onListUpdate();
         }
         return delayedUpdatesQueued ? TickRateModulation.IDLE : TickRateModulation.SLEEP;
-    }
-
-    private void queueStorageUpdate() {
-        if (canDoWork()) {
-            if (delayedUpdatesQueued) {
-                delayedUpdatesQueued = false;
-                try {
-                    this.getProxy().getTick().sleepDevice(this.getProxy().getNode());
-                } catch (GridAccessException e) {
-                    AELog.error(e, "Couldn't put level emitter to sleep after cancelling delayed updates");
-                }
-            }
-            lastWorkingTick = MinecraftServer.getServer().getTickCounter();
-            this.onListUpdate();
-        } else if (!delayedUpdatesQueued) {
-            delayedUpdatesQueued = true;
-            try {
-                this.getProxy().getTick().alertDevice(this.getProxy().getNode());
-            } catch (GridAccessException e) {
-                AELog.error(e, "Couldn't wake up level emitter for delayed updates");
-            }
-        }
     }
 
     public void onListUpdate() {

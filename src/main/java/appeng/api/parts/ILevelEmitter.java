@@ -6,13 +6,12 @@ import appeng.api.implementations.IUpgradeableHost;
 import appeng.api.networking.crafting.ICraftingProvider;
 import appeng.api.networking.crafting.ICraftingWatcherHost;
 import appeng.api.networking.energy.IEnergyWatcherHost;
-import appeng.api.networking.storage.IStackWatcherHost;
 import appeng.api.networking.ticking.IGridTickable;
 import appeng.tile.inventory.IIAEStackInventory;
 import appeng.util.AEStackTypeFilter;
 
-public interface ILevelEmitter extends IEnergyWatcherHost, IStackWatcherHost, ICraftingWatcherHost, ICraftingProvider,
-        IGridTickable, IUpgradeableHost, IIAEStackInventory, ILevelViewable, ITypeFilterProvider {
+public interface ILevelEmitter extends IEnergyWatcherHost, ICraftingWatcherHost, ICraftingProvider, IGridTickable,
+        IUpgradeableHost, IIAEStackInventory, ILevelViewable, ITypeFilterProvider {
 
     void setReportingValue(final long v);
 

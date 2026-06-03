@@ -1,23 +1,28 @@
 package appeng.container.implementations;
 
-import java.util.HashSet;
 import java.util.Iterator;
-import java.util.Set;
 
-import javax.annotation.Nullable;
-
-import com.google.common.collect.BiMap;
-import com.google.common.collect.HashBiMap;
+import org.jspecify.annotations.Nullable;
 
 import appeng.api.stacks.AEKey;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 
 final class IncrementalUpdateHelper implements Iterable<AEKey> {
 
-    private final BiMap<AEKey, Long> serialByKey = HashBiMap.create();
-    private final Set<AEKey> changes = new HashSet<>();
+    private final Object2LongMap<AEKey> serialByKey = new Object2LongOpenHashMap<>();
+    private final Long2ObjectMap<AEKey> keyBySerial = new Long2ObjectOpenHashMap<>();
+    private final ObjectOpenHashSet<AEKey> changes = new ObjectOpenHashSet<>();
 
     private long nextSerial = 1;
     private boolean fullUpdate = true;
+
+    IncrementalUpdateHelper() {
+        this.serialByKey.defaultReturnValue(0);
+    }
 
     boolean isFullUpdate() {
         return this.fullUpdate;
@@ -33,6 +38,7 @@ final class IncrementalUpdateHelper implements Iterable<AEKey> {
 
     void reset() {
         this.serialByKey.clear();
+        this.keyBySerial.clear();
         this.changes.clear();
         this.fullUpdate = true;
         this.nextSerial = 1;
@@ -44,28 +50,31 @@ final class IncrementalUpdateHelper implements Iterable<AEKey> {
     }
 
     long getOrAssignSerial(AEKey key) {
-        Long serial = this.serialByKey.get(key);
-        if (serial != null) {
+        long serial = this.serialByKey.getLong(key);
+        if (serial != 0) {
             return serial;
         }
 
         long newSerial = this.nextSerial++;
         this.serialByKey.put(key, newSerial);
+        this.keyBySerial.put(newSerial, key);
         return newSerial;
     }
 
-    @Nullable
-    Long getSerial(AEKey key) {
-        return this.serialByKey.get(key);
+    long getSerial(AEKey key) {
+        return this.serialByKey.getLong(key);
     }
 
     @Nullable
     AEKey getBySerial(long serial) {
-        return this.serialByKey.inverse().get(serial);
+        return this.keyBySerial.get(serial);
     }
 
     void removeSerial(long serial) {
-        this.serialByKey.inverse().remove(serial);
+        AEKey key = this.keyBySerial.remove(serial);
+        if (key != null) {
+            this.serialByKey.removeLong(key);
+        }
     }
 
     @Override

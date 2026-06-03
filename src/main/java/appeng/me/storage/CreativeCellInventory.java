@@ -29,6 +29,7 @@ import appeng.api.implementations.items.IStorageCell;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.CellState;
 import appeng.api.storage.ICellInventory;
 import appeng.api.storage.MEStorage;
@@ -38,7 +39,7 @@ import appeng.api.storage.data.IAEStackType;
 import appeng.items.contents.CellConfig;
 import appeng.tile.inventory.IAEStackInventory;
 
-public class CreativeCellInventory implements ICellInventory {
+public class CreativeCellInventory implements ICellInventory, AmountIndexedStorage {
 
     private final KeyCounter listCache = new KeyCounter();
     private final ItemStack cellItem;
@@ -61,6 +62,12 @@ public class CreativeCellInventory implements ICellInventory {
                 this.listCache.add(aes.getKey(), aes.getStackSize());
             }
         }
+    }
+
+    @Override
+    @NullMarked
+    public long getStoredAmount(AEKey key) {
+        return this.listCache.get(key);
     }
 
     @Override

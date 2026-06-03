@@ -10,6 +10,7 @@ import appeng.api.config.Actionable;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.IMEInventory;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEStack;
@@ -17,7 +18,7 @@ import appeng.api.storage.data.IAEStackType;
 import appeng.api.storage.data.IItemList;
 import appeng.util.IterationCounter;
 
-public final class IMEInventoryStorageAdapter implements MEStorage {
+public final class IMEInventoryStorageAdapter implements MEStorage, AmountIndexedStorage {
 
     private final IMEInventory inventory;
     private final IAEStackType<?> type;
@@ -63,6 +64,17 @@ public final class IMEInventoryStorageAdapter implements MEStorage {
                 out.add(key, stack.getStackSize());
             }
         }
+    }
+
+    @Override
+    public long getStoredAmount(AEKey key) {
+        IAEStack<?> request = toStack(key, 1);
+        if (request == null) {
+            return 0;
+        }
+
+        IAEStack<?> available = this.inventory.getAvailableItem(request, IterationCounter.fetchNewId());
+        return available == null ? 0 : available.getStackSize();
     }
 
     @Override

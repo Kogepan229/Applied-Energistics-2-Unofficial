@@ -37,7 +37,7 @@ import appeng.api.networking.security.IActionHost;
 import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.storage.ITerminalPins;
 import appeng.api.storage.ITerminalTypeFilterProvider;
-import appeng.api.storage.MEStorage;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.util.AECableType;
 import appeng.api.util.DimensionalCoord;
@@ -117,7 +117,7 @@ public class WirelessTerminalGuiObject implements IPortableCell, IActionHost, II
     }
 
     @Override
-    public MEStorage getInventory() {
+    public AmountIndexedStorage getInventory() {
         if (this.sg == null) {
             return NullMEStorage.INSTANCE;
         }

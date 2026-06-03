@@ -16,6 +16,7 @@ import appeng.api.implementations.items.IUpgradeModule;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.CellState;
 import appeng.api.storage.ICellInventory;
 import appeng.api.storage.MEStorage;
@@ -27,7 +28,7 @@ import appeng.tile.inventory.IAEStackInventory;
 import appeng.util.prioritylist.IPartitionList;
 import appeng.util.prioritylist.OreKeyFilter;
 
-public class VoidCellInventory implements ICellInventory {
+public class VoidCellInventory implements ICellInventory, AmountIndexedStorage {
 
     private final ItemStack cellItem;
     private final ItemVoidStorageCell cellType;
@@ -75,6 +76,12 @@ public class VoidCellInventory implements ICellInventory {
             return new VoidCellInventory(o);
         }
         return null;
+    }
+
+    @Override
+    @NullMarked
+    public long getStoredAmount(AEKey key) {
+        return 0;
     }
 
     @Override

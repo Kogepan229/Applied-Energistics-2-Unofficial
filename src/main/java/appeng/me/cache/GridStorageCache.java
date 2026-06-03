@@ -26,22 +26,29 @@ import org.jspecify.annotations.Nullable;
 
 import com.gtnewhorizon.gtnhlib.util.map.ItemStackMap;
 
+import appeng.api.config.FuzzyMode;
 import appeng.api.networking.IGrid;
 import appeng.api.networking.IGridHost;
 import appeng.api.networking.IGridNode;
 import appeng.api.networking.IGridStorage;
-import appeng.api.networking.IStackWatcher;
+import appeng.api.networking.storage.IStackWatcher;
 import appeng.api.networking.storage.IStackWatcherHost;
+import appeng.api.networking.storage.IStorageAmountWatcher;
+import appeng.api.networking.storage.IStorageAmountWatcherHost;
 import appeng.api.networking.storage.IStorageGrid;
+import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.CellState;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.IStorageScanProvider;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageCandidateQuery;
 import appeng.api.storage.StorageMonitor;
 import appeng.api.storage.StorageMountOptions;
 import appeng.api.storage.StorageMounts;
 import appeng.api.storage.StorageScanTargets;
+import appeng.api.storage.StoredCandidateSink;
 import appeng.api.storage.data.AEStackTypeRegistry;
 import appeng.api.storage.data.IAEStackType;
 import appeng.core.AEConfig;
@@ -58,7 +65,8 @@ public class GridStorageCache implements IStorageGrid {
     private final List<ProviderState> globalStorageProviders = new LinkedList<>();
     private final NetworkStorage storage;
     private final StorageMonitor storageMonitor;
-    private final HashMap<IGridNode, IStackWatcher> watchers = new HashMap<>();
+    private final HashMap<IGridNode, IStackWatcher> stackWatchers = new HashMap<>();
+    private final HashMap<IGridNode, IStorageAmountWatcher> amountWatchers = new HashMap<>();
     private double itemBytesTotal;
     private double itemBytesUsed;
     private long itemTypesTotal;
@@ -100,6 +108,7 @@ public class GridStorageCache implements IStorageGrid {
         this.ticksCount = this.networkBytesUpdateFrequency;
 
         this.storageMonitor = new StorageMonitor(this.storage);
+        this.storage.addChangeListener(this.storageMonitor);
 
     }
 
@@ -118,13 +127,14 @@ public class GridStorageCache implements IStorageGrid {
 
     @Override
     public void removeNode(final IGridNode node, final IGridHost machine) {
-        if (machine instanceof IStackWatcherHost) {
-            final IStackWatcher myWatcher = this.watchers.get(node);
+        final IStackWatcher stackWatcher = this.stackWatchers.remove(node);
+        if (stackWatcher != null) {
+            this.storageMonitor.destroyStackWatcher(stackWatcher);
+        }
 
-            if (myWatcher != null) {
-                this.storageMonitor.destroyWatcher(myWatcher);
-                this.watchers.remove(node);
-            }
+        final IStorageAmountWatcher amountWatcher = this.amountWatchers.remove(node);
+        if (amountWatcher != null) {
+            this.storageMonitor.destroyAmountWatcher(amountWatcher);
         }
 
         final ProviderState providerState = this.nodeStorageProviders.remove(node);
@@ -136,9 +146,15 @@ public class GridStorageCache implements IStorageGrid {
     @Override
     public void addNode(final IGridNode node, final IGridHost machine) {
         if (machine instanceof IStackWatcherHost swh) {
-            final IStackWatcher iw = this.storageMonitor.createWatcher(swh);
-            this.watchers.put(node, iw);
+            final IStackWatcher iw = this.storageMonitor.createStackWatcher(swh);
+            this.stackWatchers.put(node, iw);
             swh.updateWatcher(iw);
+        }
+
+        if (machine instanceof IStorageAmountWatcherHost awh) {
+            final IStorageAmountWatcher iw = this.storageMonitor.createAmountWatcher(awh);
+            this.amountWatchers.put(node, iw);
+            awh.updateWatcher(iw);
         }
 
         if (machine instanceof IStorageProvider storageProvider) {
@@ -164,7 +180,7 @@ public class GridStorageCache implements IStorageGrid {
     }
 
     @Override
-    public MEStorage getInventory() {
+    public AmountIndexedStorage getInventory() {
         return this.storage;
     }
 
@@ -172,9 +188,62 @@ public class GridStorageCache implements IStorageGrid {
         return this.storage;
     }
 
+    public StorageMonitor getStorageMonitor() {
+        return this.storageMonitor;
+    }
+
     @Override
     public KeyCounter getCachedInventory() {
         return this.storageMonitor.getCachedStacks();
+    }
+
+    @Override
+    public long getStoredAmount(AEKey key) {
+        return this.storageMonitor.getStoredAmount(key);
+    }
+
+    @Override
+    public long getFuzzyStoredAmount(AEKey key, FuzzyMode mode, long stopAfter) {
+        return this.storageMonitor.getFuzzyStoredAmount(key, mode, stopAfter);
+    }
+
+    @Override
+    public long getTypeStoredAmount(AEStackTypeFilter types, long stopAfter) {
+        return this.storageMonitor.getTypeStoredAmount(types, stopAfter);
+    }
+
+    @Override
+    public void forEachStoredCandidate(StorageCandidateQuery query, StoredCandidateSink sink) {
+        this.storageMonitor.forEachStoredCandidate(query, sink);
+    }
+
+    @Override
+    public IStackWatcher createStackWatcher(IStackWatcherHost host) {
+        IStackWatcher watcher = this.storageMonitor.createStackWatcher(host);
+        host.updateWatcher(watcher);
+        return watcher;
+    }
+
+    @Override
+    public void destroyStackWatcher(IStackWatcher watcher) {
+        this.storageMonitor.destroyStackWatcher(watcher);
+    }
+
+    @Override
+    public IStorageAmountWatcher createAmountWatcher(IStorageAmountWatcherHost host) {
+        IStorageAmountWatcher watcher = this.storageMonitor.createAmountWatcher(host);
+        host.updateWatcher(watcher);
+        return watcher;
+    }
+
+    @Override
+    public void destroyAmountWatcher(IStorageAmountWatcher watcher) {
+        this.storageMonitor.destroyAmountWatcher(watcher);
+    }
+
+    @Override
+    public boolean hasActiveStoragePollConsumers() {
+        return this.storageMonitor.hasActiveStoragePollConsumers();
     }
 
     @Override
@@ -257,7 +326,7 @@ public class GridStorageCache implements IStorageGrid {
     private class ProviderState implements StorageMounts {
 
         private final IStorageProvider provider;
-        private final Set<MEStorage> mountedStorages = Collections.newSetFromMap(new IdentityHashMap<>());
+        private final Set<AmountIndexedStorage> mountedStorages = Collections.newSetFromMap(new IdentityHashMap<>());
         private boolean mounted;
 
         private ProviderState(IStorageProvider provider) {
@@ -282,7 +351,7 @@ public class GridStorageCache implements IStorageGrid {
                 return;
             }
             this.mounted = false;
-            for (MEStorage storage : this.mountedStorages) {
+            for (AmountIndexedStorage storage : this.mountedStorages) {
                 GridStorageCache.this.storage.unmount(storage);
             }
             this.mountedStorages.clear();
@@ -295,7 +364,7 @@ public class GridStorageCache implements IStorageGrid {
         }
 
         @Override
-        public void mount(MEStorage storage, StorageMountOptions options) {
+        public void mount(AmountIndexedStorage storage, StorageMountOptions options) {
             if (!this.mounted) {
                 throw new IllegalStateException("Cannot mount storage after provider was unmounted");
             }

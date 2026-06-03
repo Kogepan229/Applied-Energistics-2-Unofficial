@@ -23,14 +23,19 @@ import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.stacks.AEFluidKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.data.IAEFluidStack;
 import appeng.api.storage.data.IItemList;
 import appeng.core.AELog;
 import appeng.util.item.AEFluidStack;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 @NullMarked
-public final class ExternalFluidStorage implements MEStorage, TickingMEStorage, ExternalStorageChangeNotifier {
+public final class ExternalFluidStorage
+        implements MEStorage, AmountIndexedStorage, TickingMEStorage, ExternalStorageChangeNotifier,
+        DebugPolledExternalStorage {
 
     private static boolean wrongFluidRemovedWarnIssued;
 
@@ -120,11 +125,25 @@ public final class ExternalFluidStorage implements MEStorage, TickingMEStorage, 
     @Override
     public void getAvailableStacks(KeyCounter out) {
         if (!this.initialized || this.cacheDirty) {
-            this.onTick();
+            this.refresh(null);
         }
         for (IAEFluidStack stack : this.cache) {
             out.add(stack.getKey(), stack.getStackSize());
         }
+    }
+
+    @Override
+    public long getStoredAmount(AEKey key) {
+        if (!this.initialized || this.cacheDirty) {
+            this.refresh(null);
+        }
+        long amount = 0;
+        for (IAEFluidStack stack : this.cache) {
+            if (key.equals(stack.getKey())) {
+                amount += stack.getStackSize();
+            }
+        }
+        return amount;
     }
 
     @Override
@@ -133,7 +152,24 @@ public final class ExternalFluidStorage implements MEStorage, TickingMEStorage, 
     }
 
     @Override
-    public TickRateModulation onTick() {
+    public void debugCollectFreshAvailableStacks(KeyCounter out) {
+        FluidTankInfo[] tankProperties = this.handler.getTankInfo(this.side);
+        if (tankProperties != null) {
+            for (FluidTankInfo tank : tankProperties) {
+                if (tank.fluid != null && this.canExtractTankFluid(tank.fluid)) {
+                    IAEFluidStack stack = AEFluidStack.create(tank.fluid);
+                    out.add(stack.getKey(), stack.getStackSize());
+                }
+            }
+        }
+    }
+
+    @Override
+    public TickRateModulation onTick(StorageChangeSink changes) {
+        return this.refresh(changes);
+    }
+
+    private TickRateModulation refresh(@Nullable StorageChangeSink changes) {
         FluidTankInfo[] tankProperties = this.handler.getTankInfo(this.side);
         IItemList<IAEFluidStack> current = AEApi.instance().storage().createFluidList();
 
@@ -145,26 +181,38 @@ public final class ExternalFluidStorage implements MEStorage, TickingMEStorage, 
             }
         }
 
-        IItemList<IAEFluidStack> changes = AEApi.instance().storage().createFluidList();
+        KeyCounter deltas = changes == null ? null : new KeyCounter();
         for (IAEFluidStack oldStack : this.cache) {
-            changes.add(oldStack.copy().setStackSize(-oldStack.getStackSize()));
+            if (deltas != null) {
+                deltas.remove(oldStack.getKey(), oldStack.getStackSize());
+            }
         }
         for (IAEFluidStack newStack : current) {
-            changes.add(newStack);
+            if (deltas != null) {
+                deltas.add(newStack.getKey(), newStack.getStackSize());
+            }
         }
 
         this.cache = current;
         this.initialized = true;
         this.cacheDirty = false;
+        return deliverDeltas(changes, deltas) ? TickRateModulation.URGENT : TickRateModulation.SLOWER;
+    }
+
+    private static boolean deliverDeltas(@Nullable StorageChangeSink sink, @Nullable KeyCounter deltas) {
         boolean changed = false;
-        for (IAEFluidStack stack : changes) {
-            if (stack.getStackSize() != 0) {
+        if (deltas == null) {
+            return false;
+        }
+        deltas.removeZeros();
+        for (Object2LongMap.Entry<AEKey> entry : deltas) {
+            long delta = entry.getLongValue();
+            if (delta != 0) {
+                sink.recordExactDelta(entry.getKey(), delta);
                 changed = true;
-                break;
             }
         }
-
-        return changed ? TickRateModulation.URGENT : TickRateModulation.SLOWER;
+        return changed;
     }
 
     private void markCacheDirty() {

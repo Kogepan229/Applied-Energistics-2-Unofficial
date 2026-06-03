@@ -14,7 +14,9 @@ import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.util.InventoryAdaptor;
 import appeng.util.Platform;
@@ -24,8 +26,11 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntIterator;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
-public final class ExternalItemStorage implements MEStorage, TickingMEStorage, ExternalStorageChangeNotifier {
+public final class ExternalItemStorage
+        implements MEStorage, AmountIndexedStorage, TickingMEStorage, ExternalStorageChangeNotifier,
+        DebugPolledExternalStorage {
 
     private final InventoryAdaptor adaptor;
     private final Int2ObjectMap<CachedItemStack> memory = new Int2ObjectOpenHashMap<>();
@@ -85,7 +90,7 @@ public final class ExternalItemStorage implements MEStorage, TickingMEStorage, E
     @Override
     public void getAvailableStacks(KeyCounter out) {
         if (!this.initialized || this.cacheDirty) {
-            this.onTick();
+            this.refresh(null);
         }
         for (CachedItemStack stack : this.memory.values()) {
             if (stack.aeStack != null && stack.aeStack.getStackSize() > 0) {
@@ -95,14 +100,44 @@ public final class ExternalItemStorage implements MEStorage, TickingMEStorage, E
     }
 
     @Override
+    public long getStoredAmount(AEKey key) {
+        if (!this.initialized || this.cacheDirty) {
+            this.refresh(null);
+        }
+        long amount = 0;
+        for (CachedItemStack stack : this.memory.values()) {
+            if (stack.aeStack != null && key.equals(stack.aeStack.getKey())) {
+                amount += stack.aeStack.getStackSize();
+            }
+        }
+        return amount;
+    }
+
+    @Override
     public IChatComponent getDescription() {
         return new ChatComponentText("External Item Storage");
     }
 
     @Override
-    public TickRateModulation onTick() {
+    public void debugCollectFreshAvailableStacks(KeyCounter out) {
+        for (ItemSlot slot : this.adaptor) {
+            ItemStack stack = !slot.isExtractable() && this.mode == StorageFilter.EXTRACTABLE_ONLY ? null
+                    : slot.getItemStack();
+            if (stack != null && stack.stackSize > 0) {
+                IAEItemStack aeStack = AEApi.instance().storage().createItemStack(stack);
+                out.add(aeStack.getKey(), aeStack.getStackSize());
+            }
+        }
+    }
+
+    @Override
+    public TickRateModulation onTick(StorageChangeSink changes) {
+        return this.refresh(changes);
+    }
+
+    private TickRateModulation refresh(@Nullable StorageChangeSink changes) {
         this.observedSlots.clear();
-        boolean changed = false;
+        KeyCounter deltas = changes == null ? null : new KeyCounter();
         for (ItemSlot slot : this.adaptor) {
             int slotId = slot.getSlot();
             this.observedSlots.add(slotId);
@@ -115,25 +150,49 @@ public final class ExternalItemStorage implements MEStorage, TickingMEStorage, E
             if (newStack == null) {
                 if (old != null) {
                     this.memory.remove(slotId);
-                    changed = true;
+                    recordDelta(deltas, old, -1);
                 }
             } else if (this.isDifferent(newStack, oldStack) || oldStack.stackSize != newStack.stackSize) {
-                this.memory.put(slotId, new CachedItemStack(newStack));
-                changed = true;
+                CachedItemStack current = new CachedItemStack(newStack);
+                this.memory.put(slotId, current);
+                recordDelta(deltas, old, -1);
+                recordDelta(deltas, current, 1);
             }
         }
 
         for (IntIterator it = this.memory.keySet().iterator(); it.hasNext();) {
             int slotId = it.nextInt();
             if (!this.observedSlots.contains(slotId)) {
+                recordDelta(deltas, this.memory.get(slotId), -1);
                 it.remove();
-                changed = true;
             }
         }
 
         this.initialized = true;
         this.cacheDirty = false;
-        return changed ? TickRateModulation.URGENT : TickRateModulation.SLOWER;
+        return deliverDeltas(changes, deltas) ? TickRateModulation.URGENT : TickRateModulation.SLOWER;
+    }
+
+    private static void recordDelta(@Nullable KeyCounter deltas, @Nullable CachedItemStack stack, long sign) {
+        if (deltas != null && stack != null && stack.aeStack != null) {
+            deltas.add(stack.aeStack.getKey(), sign * stack.aeStack.getStackSize());
+        }
+    }
+
+    private static boolean deliverDeltas(@Nullable StorageChangeSink sink, @Nullable KeyCounter deltas) {
+        boolean changed = false;
+        if (deltas == null) {
+            return false;
+        }
+        deltas.removeZeros();
+        for (Object2LongMap.Entry<AEKey> entry : deltas) {
+            long delta = entry.getLongValue();
+            if (delta != 0) {
+                sink.recordExactDelta(entry.getKey(), delta);
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     private void markCacheDirty() {

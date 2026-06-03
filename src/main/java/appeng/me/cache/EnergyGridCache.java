@@ -40,7 +40,6 @@ import appeng.api.networking.events.MENetworkPowerIdleChange;
 import appeng.api.networking.events.MENetworkPowerStatusChange;
 import appeng.api.networking.events.MENetworkPowerStorage;
 import appeng.api.networking.pathing.IPathingGrid;
-import appeng.api.networking.storage.IStackWatcherHost;
 import appeng.me.Grid;
 import appeng.me.GridNode;
 import appeng.me.energy.EnergyThreshold;
@@ -547,11 +546,11 @@ public class EnergyGridCache implements IEnergyGrid {
             }
         }
 
-        if (machine instanceof IStackWatcherHost) {
-            final IEnergyWatcher myWatcher = this.watchers.get(machine);
+        if (machine instanceof IEnergyWatcherHost) {
+            final IEnergyWatcher myWatcher = this.watchers.get(node);
             if (myWatcher != null) {
                 myWatcher.clear();
-                this.watchers.remove(machine);
+                this.watchers.remove(node);
             }
         }
     }

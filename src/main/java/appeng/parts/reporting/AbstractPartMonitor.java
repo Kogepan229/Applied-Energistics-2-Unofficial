@@ -33,7 +33,7 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 
 import appeng.api.implementations.parts.IPartStorageMonitor;
-import appeng.api.networking.IStackWatcher;
+import appeng.api.networking.storage.IStackWatcher;
 import appeng.api.networking.storage.IStackWatcherHost;
 import appeng.api.parts.IPartRenderHelper;
 import appeng.api.stacks.AEKey;
@@ -203,14 +203,14 @@ public abstract class AbstractPartMonitor extends AbstractPartDisplay
     // update the system...
     private void configureWatchers() {
         if (this.myWatcher != null) {
-            this.myWatcher.reset();
+            this.myWatcher.clear();
         }
 
         try {
             if (this.configuredItem != null) {
                 AEKey key = this.configuredItem.getKey();
                 if (this.myWatcher != null && key != null) {
-                    this.myWatcher.add(key);
+                    this.myWatcher.watch(key);
                 }
 
                 this.updateReportingValue();
@@ -230,7 +230,7 @@ public abstract class AbstractPartMonitor extends AbstractPartDisplay
         if (this.configuredItem != null) {
             AEKey key = this.configuredItem.getKey();
             if (key != null) {
-                this.updateStackSize(this.getProxy().getStorage().getCachedInventory().get(key));
+                this.updateStackSize(this.getProxy().getStorage().getStoredAmount(key));
             }
         }
     }

@@ -24,6 +24,7 @@ import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.IChatComponent;
 
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import com.gtnewhorizon.gtnhlib.item.ItemStackNBT;
 
@@ -38,11 +39,14 @@ import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.CellState;
+import appeng.api.storage.ExactDeltaStorage;
 import appeng.api.storage.ICellInventory;
 import appeng.api.storage.ISaveProvider;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageCell;
+import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.tile.inventory.IAEStackInventory;
@@ -51,7 +55,7 @@ import appeng.util.prioritylist.FuzzyPriorityList;
 import appeng.util.prioritylist.IPartitionList;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
-public abstract class CellInventory implements ICellInventory {
+public abstract class CellInventory implements ICellInventory, AmountIndexedStorage, ExactDeltaStorage {
 
     private static final String STACK_SLOT = "#";
     private static final String STACK_SLOT_COUNT = "@";
@@ -72,6 +76,7 @@ public abstract class CellInventory implements ICellInventory {
     private long restrictionLong = 0;
     private int typeWeight = 1;
     private final int distTypesCount;
+    private @Nullable StorageChangeSink changeSink;
 
     protected CellInventory(final ItemStack o, final ISaveProvider container) throws AppEngException {
         if (o == null) {
@@ -281,6 +286,17 @@ public abstract class CellInventory implements ICellInventory {
 
     @Override
     @NullMarked
+    public long getStoredAmount(AEKey key) {
+        return this.cellStacks.get(key);
+    }
+
+    @Override
+    public void setChangeSink(@Nullable StorageChangeSink sink) {
+        this.changeSink = sink;
+    }
+
+    @Override
+    @NullMarked
     public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
         MEStorage.checkPreconditions(what, amount, mode, source);
 
@@ -316,6 +332,7 @@ public abstract class CellInventory implements ICellInventory {
             this.cellStacks.add(what, inserted);
             this.updateItemCount(inserted);
             this.saveChanges();
+            this.reportExactDelta(what, inserted);
         }
 
         return this.shouldVoidOverflow(currentAmount, inserted) ? amount : inserted;
@@ -344,6 +361,7 @@ public abstract class CellInventory implements ICellInventory {
             }
             this.updateItemCount(-extracted);
             this.saveChanges();
+            this.reportExactDelta(what, -extracted);
         }
 
         return extracted;
@@ -400,6 +418,13 @@ public abstract class CellInventory implements ICellInventory {
     @Override
     public void persist() {
         this.saveChanges();
+    }
+
+    private void reportExactDelta(AEKey key, long delta) {
+        StorageChangeSink sink = this.changeSink;
+        if (sink != null && delta != 0) {
+            sink.recordExactDelta(key, delta);
+        }
     }
 
     private boolean canStore(AEKey what) {

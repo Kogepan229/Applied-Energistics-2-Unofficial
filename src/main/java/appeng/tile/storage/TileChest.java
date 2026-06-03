@@ -58,6 +58,7 @@ import appeng.api.networking.security.PlayerSource;
 import appeng.api.networking.ticking.IGridTickable;
 import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
+import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.CellState;
 import appeng.api.storage.ICellHandler;
 import appeng.api.storage.ICellInventory;
@@ -124,7 +125,7 @@ public class TileChest extends AENetworkPowerTile
     private boolean isCached = false;
     private ICellHandler cellHandler;
     private final Map<IAEStackType<?>, StorageCell> storageCellMap = new IdentityHashMap<>();
-    private final Map<IAEStackType<?>, MEStorage> exposedStorageMap = new IdentityHashMap<>();
+    private final Map<IAEStackType<?>, AmountIndexedStorage> exposedStorageMap = new IdentityHashMap<>();
     private boolean displayNeedsUpdate;
     @NotNull
     private final MonitorableTypeFilter typeFilters = new MonitorableTypeFilter();
@@ -217,12 +218,12 @@ public class TileChest extends AENetworkPowerTile
         return cell;
     }
 
-    public MEStorage getStorage(final IAEStackType<?> type) throws ChestNoHandler {
+    public AmountIndexedStorage getStorage(final IAEStackType<?> type) throws ChestNoHandler {
         if (!this.isCached) {
             this.updateCellCache();
         }
 
-        MEStorage storage = this.exposedStorageMap.get(type);
+        AmountIndexedStorage storage = this.exposedStorageMap.get(type);
         if (storage == null) {
             throw NO_HANDLER;
         }
@@ -486,7 +487,7 @@ public class TileChest extends AENetworkPowerTile
     }
 
     @Override
-    public MEStorage getInventory() {
+    public AmountIndexedStorage getInventory() {
         return new MonitorableStorageAdapter(type -> {
             try {
                 return this.getStorage(type);
@@ -746,6 +747,9 @@ public class TileChest extends AENetworkPowerTile
             } else {
                 TileDrive.partitionStorageCellToItemsOnCell(cellInventory);
             }
+            if (this.isCached) {
+                this.isCached = false;
+            }
             IStorageProvider.requestUpdate(this.getProxy().getNode());
         }
         return true;
@@ -790,7 +794,7 @@ public class TileChest extends AENetworkPowerTile
 
     private class ChestStorage extends DelegatingMEStorage {
 
-        ChestStorage(MEStorage delegate) {
+        ChestStorage(AmountIndexedStorage delegate) {
             super(delegate);
         }
 
