@@ -38,8 +38,8 @@ import appeng.api.stacks.AEKeyType;
 import appeng.api.stacks.AEKeyTypeRegistry;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.AmountIndexedStorage;
-import appeng.api.storage.ExactDeltaStorage;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.ObservableStorage;
 import appeng.api.storage.StorageChangeListener;
 import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.StorageFullChangeReason;
@@ -70,11 +70,8 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
     private MEStorage craftingOutputInterceptor;
     private final ListenerList<Runnable> legacyChangeListeners = new ListenerList<>();
     private final ListenerList<StorageChangeListener> changeListeners = new ListenerList<>();
-    private boolean currentMutationExact;
-    private boolean currentMutationFullDirty;
-    private boolean receivedChangeDuringMountedMutation;
+    private final PendingStorageChange currentMutationChange = new PendingStorageChange();
     private int mountedStorageMutationDepth;
-    private long currentMutationVisibleDelta;
 
     public NetworkStorage(IGrid grid) {
         this.grid = Objects.requireNonNull(grid, "grid");
@@ -131,7 +128,7 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         }
     }
 
-    public void mount(AmountIndexedStorage storage, StorageMountOptions options) {
+    public void mount(ObservableStorage storage, StorageMountOptions options) {
         Objects.requireNonNull(storage, "storage");
         Objects.requireNonNull(options, "options");
         if (this.mountsInUse) {
@@ -173,7 +170,7 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         return getStoredAmount(key, new StorageAmountQueryContext());
     }
 
-    long getStoredAmount(AEKey key, StorageAmountQueryContext context) {
+    public long getStoredAmount(AEKey key, StorageAmountQueryContext context) {
         if (!context.enter(this)) {
             return 0;
         }
@@ -214,17 +211,14 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         }
 
         long inserted = 0;
-        this.currentMutationExact = true;
-        this.currentMutationFullDirty = false;
-        this.currentMutationVisibleDelta = 0;
-        this.receivedChangeDuringMountedMutation = false;
+        this.currentMutationChange.clear();
         this.mountsInUse = true;
         try {
             for (MEStorage interceptor : new ArrayList<>(this.craftingOutputInterceptors)) {
                 if (!this.craftingOutputInterceptorIdentities.contains(interceptor)) {
                     continue;
                 }
-                long accepted = insertIntoStorage(interceptor, what, amount - inserted, mode, source);
+                long accepted = insertIntoCraftingOutputInterceptor(interceptor, what, amount - inserted, mode, source);
                 inserted += accepted;
                 if (inserted >= amount) {
                     break;
@@ -233,7 +227,7 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
 
             MEStorage interceptor = this.craftingOutputInterceptor;
             if (interceptor != null && inserted < amount) {
-                long accepted = insertIntoStorage(interceptor, what, amount - inserted, mode, source);
+                long accepted = insertIntoCraftingOutputInterceptor(interceptor, what, amount - inserted, mode, source);
                 inserted += accepted;
             }
 
@@ -255,7 +249,7 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         }
 
         if (inserted > 0 && mode == Actionable.MODULATE) {
-            notifyStorageChanged(what);
+            notifyStorageChanged();
         }
         return inserted;
     }
@@ -319,24 +313,19 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         return inserted;
     }
 
-    private long insertIntoStorage(MEStorage storage, AEKey what, long amount, Actionable mode,
+    private long insertIntoCraftingOutputInterceptor(MEStorage storage, AEKey what, long amount, Actionable mode,
             BaseActionSource source) {
-        long before = getIndexedAmount(storage, what, mode);
-        boolean previousReceivedChange = this.receivedChangeDuringMountedMutation;
-        this.receivedChangeDuringMountedMutation = false;
+        return storage.insert(what, amount, mode, source);
+    }
+
+    private long insertIntoStorage(ObservableStorage storage, AEKey what, long amount, Actionable mode,
+            BaseActionSource source) {
         this.mountedStorageMutationDepth++;
-        long inserted;
         try {
-            inserted = storage.insert(what, amount, mode, source);
+            return storage.insert(what, amount, mode, source);
         } finally {
             this.mountedStorageMutationDepth--;
         }
-        boolean receivedChange = this.receivedChangeDuringMountedMutation;
-        this.receivedChangeDuringMountedMutation = previousReceivedChange || receivedChange;
-        if (!receivedChange) {
-            recordVisibleMutation(storage, what, before, inserted, mode);
-        }
-        return inserted;
     }
 
     @Override
@@ -350,10 +339,7 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         }
 
         long extracted = 0;
-        this.currentMutationExact = true;
-        this.currentMutationFullDirty = false;
-        this.currentMutationVisibleDelta = 0;
-        this.receivedChangeDuringMountedMutation = false;
+        this.currentMutationChange.clear();
         this.mountsInUse = true;
         try {
             for (List<MountedStorage> priorityGroup : this.priorityInventory.descendingMap().values()) {
@@ -375,44 +361,19 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         }
 
         if (extracted > 0 && mode == Actionable.MODULATE) {
-            notifyStorageChanged(what);
+            notifyStorageChanged();
         }
         return extracted;
     }
 
-    private long extractFromStorage(MEStorage storage, AEKey what, long amount, Actionable mode,
+    private long extractFromStorage(ObservableStorage storage, AEKey what, long amount, Actionable mode,
             BaseActionSource source) {
-        long before = getIndexedAmount(storage, what, mode);
-        boolean previousReceivedChange = this.receivedChangeDuringMountedMutation;
-        this.receivedChangeDuringMountedMutation = false;
         this.mountedStorageMutationDepth++;
-        long extracted;
         try {
-            extracted = storage.extract(what, amount, mode, source);
+            return storage.extract(what, amount, mode, source);
         } finally {
             this.mountedStorageMutationDepth--;
         }
-        boolean receivedChange = this.receivedChangeDuringMountedMutation;
-        this.receivedChangeDuringMountedMutation = previousReceivedChange || receivedChange;
-        if (!receivedChange) {
-            recordVisibleMutation(storage, what, before, extracted, mode);
-        }
-        return extracted;
-    }
-
-    private long getIndexedAmount(MEStorage storage, AEKey what, Actionable mode) {
-        if (mode == Actionable.MODULATE) {
-            return ((AmountIndexedStorage) storage).getStoredAmount(what);
-        }
-        return 0;
-    }
-
-    private void recordVisibleMutation(MEStorage storage, AEKey what, long before, long changedAmount,
-            Actionable mode) {
-        if (changedAmount <= 0 || mode != Actionable.MODULATE) {
-            return;
-        }
-        this.currentMutationVisibleDelta += ((AmountIndexedStorage) storage).getStoredAmount(what) - before;
     }
 
     private boolean isReshuffleLocked(AEKey what, BaseActionSource source) {
@@ -697,30 +658,37 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         this.legacyChangeListeners.notifyEach(Runnable::run);
     }
 
-    private void notifyStorageChanged(AEKey key) {
-        if (this.currentMutationFullDirty) {
-            notifyFullChanged(StorageFullChangeReason.MOUNTED_STORAGE_FULL_DIRTY, "mutation:" + key);
-        } else if (this.currentMutationExact) {
-            notifyExactChanged(key, this.currentMutationVisibleDelta);
-        } else {
+    private void notifyStorageChanged() {
+        PendingStorageChange change = this.currentMutationChange;
+        if (change.full) {
+            notifyFullChanged(change.fullReason, change.fullSource);
+            change.clear();
+            return;
+        }
+
+        for (Map.Entry<AEKey, Long> exactDelta : change.exactDeltas.entrySet()) {
+            notifyExactChanged(exactDelta.getKey(), exactDelta.getValue());
+        }
+        for (AEKey key : change.dirtyKeys) {
             notifyDirtyKeyChangedInternal(key);
         }
+        change.clear();
     }
 
     public final class MountedStorage implements StorageChangeSink {
 
-        private final AmountIndexedStorage storage;
+        private final ObservableStorage storage;
         private final boolean sticky;
         private final @Nullable NetworkBridge bridge;
         private boolean active = true;
 
-        private MountedStorage(AmountIndexedStorage storage, boolean sticky, @Nullable NetworkBridge bridge) {
+        private MountedStorage(ObservableStorage storage, boolean sticky, @Nullable NetworkBridge bridge) {
             this.storage = storage;
             this.sticky = sticky;
             this.bridge = bridge;
         }
 
-        public AmountIndexedStorage storage() {
+        public ObservableStorage storage() {
             return this.storage;
         }
 
@@ -746,16 +714,12 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
             if (this.storage instanceof StorageBusStorage storageBusStorage) {
                 storageBusStorage.setParentNetwork(NetworkStorage.this);
             }
-            if (this.storage instanceof ExactDeltaStorage exactDeltaStorage) {
-                exactDeltaStorage.setChangeSink(this);
-            }
+            this.storage.setChangeSink(this);
         }
 
         private void detachChangeSink() {
             this.active = false;
-            if (this.storage instanceof ExactDeltaStorage exactDeltaStorage) {
-                exactDeltaStorage.setChangeSink(null);
-            }
+            this.storage.setChangeSink(null);
             if (this.storage instanceof StorageBusStorage storageBusStorage) {
                 storageBusStorage.setParentNetwork(null);
             }
@@ -767,8 +731,7 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
                 return;
             }
             if (NetworkStorage.this.mountedStorageMutationDepth > 0) {
-                NetworkStorage.this.receivedChangeDuringMountedMutation = true;
-                NetworkStorage.this.currentMutationVisibleDelta += delta;
+                NetworkStorage.this.currentMutationChange.recordExact(key, delta);
             } else {
                 NetworkStorage.this.notifyExactChanged(key, delta);
             }
@@ -780,8 +743,7 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
                 return;
             }
             if (NetworkStorage.this.mountedStorageMutationDepth > 0) {
-                NetworkStorage.this.receivedChangeDuringMountedMutation = true;
-                NetworkStorage.this.currentMutationExact = false;
+                NetworkStorage.this.currentMutationChange.recordDirtyKey(key);
             } else {
                 NetworkStorage.this.notifyDirtyKeyChangedInternal(key);
             }
@@ -798,8 +760,7 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
                 return;
             }
             if (NetworkStorage.this.mountedStorageMutationDepth > 0) {
-                NetworkStorage.this.receivedChangeDuringMountedMutation = true;
-                NetworkStorage.this.currentMutationFullDirty = true;
+                NetworkStorage.this.currentMutationChange.recordFull(reason, source);
             } else {
                 NetworkStorage.this.notifyFullChanged(reason, source);
             }
@@ -952,6 +913,14 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
             this.exactDeltas.clear();
             this.dirtyKeys.clear();
         }
+
+        private void clear() {
+            this.exactDeltas.clear();
+            this.dirtyKeys.clear();
+            this.fullReason = StorageFullChangeReason.UNSPECIFIED;
+            this.fullSource = "";
+            this.full = false;
+        }
     }
 
     private interface QueuedOperation {
@@ -965,10 +934,10 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
 
     private static final class MountOperation implements QueuedOperation {
 
-        private final AmountIndexedStorage storage;
+        private final ObservableStorage storage;
         private final StorageMountOptions options;
 
-        private MountOperation(AmountIndexedStorage storage, StorageMountOptions options) {
+        private MountOperation(ObservableStorage storage, StorageMountOptions options) {
             this.storage = storage;
             this.options = options;
         }

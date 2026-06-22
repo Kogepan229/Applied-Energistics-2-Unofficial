@@ -15,11 +15,11 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import appeng.api.config.StorageFilter;
+import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.stacks.AEFluidKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.StorageChangeSink;
-import appeng.api.networking.ticking.TickRateModulation;
 import appeng.me.storage.ExternalFluidStorage;
 
 @NullMarked

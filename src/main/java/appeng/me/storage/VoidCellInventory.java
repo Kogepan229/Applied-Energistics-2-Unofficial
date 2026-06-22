@@ -7,6 +7,7 @@ import net.minecraft.util.IChatComponent;
 
 import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import appeng.api.config.Actionable;
 import appeng.api.config.FuzzyMode;
@@ -16,11 +17,11 @@ import appeng.api.implementations.items.IUpgradeModule;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.CellState;
 import appeng.api.storage.ICellInventory;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageCell;
+import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.items.storage.ItemVoidStorageCell;
@@ -28,7 +29,7 @@ import appeng.tile.inventory.IAEStackInventory;
 import appeng.util.prioritylist.IPartitionList;
 import appeng.util.prioritylist.OreKeyFilter;
 
-public class VoidCellInventory implements ICellInventory, AmountIndexedStorage {
+public class VoidCellInventory implements ICellInventory {
 
     private final ItemStack cellItem;
     private final ItemVoidStorageCell cellType;
@@ -121,6 +122,9 @@ public class VoidCellInventory implements ICellInventory, AmountIndexedStorage {
 
     @Override
     public void persist() {}
+
+    @Override
+    public void setChangeSink(@Nullable StorageChangeSink sink) {}
 
     @Override
     @NotNull

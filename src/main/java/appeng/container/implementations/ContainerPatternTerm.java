@@ -44,7 +44,6 @@ import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.ITerminalHost;
-import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageName;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;

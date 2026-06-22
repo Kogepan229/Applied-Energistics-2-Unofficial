@@ -14,8 +14,8 @@ import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.ObservableStorage;
 import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.util.InventoryAdaptor;
@@ -28,15 +28,15 @@ import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
-public final class ExternalItemStorage
-        implements MEStorage, AmountIndexedStorage, TickingMEStorage, ExternalStorageChangeNotifier,
-        DebugPolledExternalStorage {
+public final class ExternalItemStorage implements MEStorage, ObservableStorage, TickingMEStorage,
+        ExternalStorageChangeNotifier, DebugPolledExternalStorage {
 
     private final InventoryAdaptor adaptor;
     private final Int2ObjectMap<CachedItemStack> memory = new Int2ObjectOpenHashMap<>();
     private final IntSet observedSlots = new IntOpenHashSet();
     private StorageFilter mode = StorageFilter.EXTRACTABLE_ONLY;
     private @Nullable Runnable changeListener;
+    private @Nullable StorageChangeSink changeSink;
     private boolean initialized;
     private boolean cacheDirty;
 
@@ -66,6 +66,7 @@ public final class ExternalItemStorage
         int inserted = leftover == null ? input.stackSize : input.stackSize - leftover.stackSize;
         if (inserted > 0 && mode == Actionable.MODULATE) {
             markCacheDirty();
+            recordDirtyKey(what);
         }
         return inserted;
     }
@@ -83,6 +84,7 @@ public final class ExternalItemStorage
                 : this.adaptor.removeItems(toExtract, request, null);
         if (extracted != null && extracted.stackSize > 0 && mode == Actionable.MODULATE) {
             markCacheDirty();
+            recordDirtyKey(what);
         }
         return extracted == null ? 0 : extracted.stackSize;
     }
@@ -116,6 +118,11 @@ public final class ExternalItemStorage
     @Override
     public IChatComponent getDescription() {
         return new ChatComponentText("External Item Storage");
+    }
+
+    @Override
+    public void setChangeSink(@Nullable StorageChangeSink sink) {
+        this.changeSink = sink;
     }
 
     @Override
@@ -200,6 +207,13 @@ public final class ExternalItemStorage
         Runnable listener = this.changeListener;
         if (listener != null) {
             listener.run();
+        }
+    }
+
+    private void recordDirtyKey(AEKey key) {
+        StorageChangeSink sink = this.changeSink;
+        if (sink != null) {
+            sink.recordDirtyKey(key);
         }
     }
 

@@ -6,6 +6,7 @@ import java.util.function.Function;
 import net.minecraft.util.IChatComponent;
 
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import appeng.api.config.Actionable;
 import appeng.api.networking.security.BaseActionSource;
@@ -16,10 +17,11 @@ import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 
 @NullMarked
-public final class MonitorableStorageAdapter implements MEStorage, AmountIndexedStorage {
+public final class MonitorableStorageAdapter implements MEStorage, ObservableStorage {
 
     private final Function<IAEStackType<?>, AmountIndexedStorage> inventoryProvider;
     private final IChatComponent description;
+    private @Nullable StorageChangeSink changeSink;
 
     public MonitorableStorageAdapter(Function<IAEStackType<?>, AmountIndexedStorage> inventoryProvider,
             IChatComponent description) {
@@ -36,7 +38,11 @@ public final class MonitorableStorageAdapter implements MEStorage, AmountIndexed
             return 0;
         }
 
-        return inventory.insert(what, amount, mode, source);
+        long inserted = inventory.insert(what, amount, mode, source);
+        if (inserted > 0 && mode == Actionable.MODULATE) {
+            recordDirtyKey(what);
+        }
+        return inserted;
     }
 
     @Override
@@ -48,7 +54,11 @@ public final class MonitorableStorageAdapter implements MEStorage, AmountIndexed
             return 0;
         }
 
-        return inventory.extract(what, amount, mode, source);
+        long extracted = inventory.extract(what, amount, mode, source);
+        if (extracted > 0 && mode == Actionable.MODULATE) {
+            recordDirtyKey(what);
+        }
+        return extracted;
     }
 
     @Override
@@ -74,8 +84,20 @@ public final class MonitorableStorageAdapter implements MEStorage, AmountIndexed
     }
 
     @Override
+    public void setChangeSink(@Nullable StorageChangeSink sink) {
+        this.changeSink = sink;
+    }
+
+    @Override
     public IChatComponent getDescription() {
         return this.description;
+    }
+
+    private void recordDirtyKey(AEKey key) {
+        StorageChangeSink sink = this.changeSink;
+        if (sink != null) {
+            sink.recordDirtyKey(key);
+        }
     }
 
     private AmountIndexedStorage getInventory(AEKey key) {

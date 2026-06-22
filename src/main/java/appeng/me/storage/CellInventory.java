@@ -39,9 +39,7 @@ import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.CellState;
-import appeng.api.storage.ExactDeltaStorage;
 import appeng.api.storage.ICellInventory;
 import appeng.api.storage.ISaveProvider;
 import appeng.api.storage.MEStorage;
@@ -55,7 +53,7 @@ import appeng.util.prioritylist.FuzzyPriorityList;
 import appeng.util.prioritylist.IPartitionList;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
-public abstract class CellInventory implements ICellInventory, AmountIndexedStorage, ExactDeltaStorage {
+public abstract class CellInventory implements ICellInventory {
 
     private static final String STACK_SLOT = "#";
     private static final String STACK_SLOT_COUNT = "@";

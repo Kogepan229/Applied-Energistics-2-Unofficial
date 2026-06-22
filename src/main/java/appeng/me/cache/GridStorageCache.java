@@ -43,6 +43,7 @@ import appeng.api.storage.CellState;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.IStorageScanProvider;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.ObservableStorage;
 import appeng.api.storage.StorageCandidateQuery;
 import appeng.api.storage.StorageMonitor;
 import appeng.api.storage.StorageMountOptions;
@@ -326,7 +327,7 @@ public class GridStorageCache implements IStorageGrid {
     private class ProviderState implements StorageMounts {
 
         private final IStorageProvider provider;
-        private final Set<AmountIndexedStorage> mountedStorages = Collections.newSetFromMap(new IdentityHashMap<>());
+        private final Set<ObservableStorage> mountedStorages = Collections.newSetFromMap(new IdentityHashMap<>());
         private boolean mounted;
 
         private ProviderState(IStorageProvider provider) {
@@ -351,7 +352,7 @@ public class GridStorageCache implements IStorageGrid {
                 return;
             }
             this.mounted = false;
-            for (AmountIndexedStorage storage : this.mountedStorages) {
+            for (ObservableStorage storage : this.mountedStorages) {
                 GridStorageCache.this.storage.unmount(storage);
             }
             this.mountedStorages.clear();
@@ -364,7 +365,7 @@ public class GridStorageCache implements IStorageGrid {
         }
 
         @Override
-        public void mount(AmountIndexedStorage storage, StorageMountOptions options) {
+        public void mount(ObservableStorage storage, StorageMountOptions options) {
             if (!this.mounted) {
                 throw new IllegalStateException("Cannot mount storage after provider was unmounted");
             }

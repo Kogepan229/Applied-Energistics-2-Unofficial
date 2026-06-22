@@ -16,8 +16,8 @@ import org.junit.jupiter.api.Test;
 
 import appeng.api.config.FuzzyMode;
 import appeng.api.networking.ticking.TickRateModulation;
-import appeng.api.stacks.AEKey;
 import appeng.api.stacks.AEItemKey;
+import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.StorageChangeSink;
 import appeng.me.storage.ExternalItemStorage;

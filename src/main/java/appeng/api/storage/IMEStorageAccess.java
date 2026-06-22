@@ -12,5 +12,5 @@ import appeng.api.networking.security.BaseActionSource;
 public interface IMEStorageAccess {
 
     @Nullable
-    AmountIndexedStorage getStorage(BaseActionSource source);
+    ObservableStorage getStorage(BaseActionSource source);
 }

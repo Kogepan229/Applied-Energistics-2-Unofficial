@@ -13,15 +13,13 @@ package appeng.tile.storage;
 import static appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE;
 import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
 
-import java.util.IdentityHashMap;
-import java.util.Map;
-
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.inventory.IInventory;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.ChatComponentText;
+import net.minecraft.util.IChatComponent;
 import net.minecraftforge.common.util.ForgeDirection;
 import net.minecraftforge.fluids.Fluid;
 import net.minecraftforge.fluids.FluidStack;
@@ -29,6 +27,9 @@ import net.minecraftforge.fluids.FluidTankInfo;
 import net.minecraftforge.fluids.IFluidHandler;
 
 import org.jetbrains.annotations.NotNull;
+import org.jspecify.annotations.Nullable;
+
+import com.google.common.annotations.VisibleForTesting;
 
 import appeng.api.AEApi;
 import appeng.api.config.AccessRestriction;
@@ -58,6 +59,8 @@ import appeng.api.networking.security.PlayerSource;
 import appeng.api.networking.ticking.IGridTickable;
 import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
+import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.CellState;
 import appeng.api.storage.ICellHandler;
@@ -70,8 +73,9 @@ import appeng.api.storage.IStorageScanProvider;
 import appeng.api.storage.ITerminalHost;
 import appeng.api.storage.ITerminalTypeFilterProvider;
 import appeng.api.storage.MEStorage;
-import appeng.api.storage.MonitorableStorageAdapter;
+import appeng.api.storage.ObservableStorage;
 import appeng.api.storage.StorageCell;
+import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.StorageChannel;
 import appeng.api.storage.StorageMountOptions;
 import appeng.api.storage.StorageMounts;
@@ -122,10 +126,11 @@ public class TileChest extends AENetworkPowerTile
     private int type = 0;
     private boolean wasActive = false;
     private AEColor paintedColor = AEColor.Transparent;
-    private boolean isCached = false;
+    private boolean cacheResolved = false;
     private ICellHandler cellHandler;
-    private final Map<IAEStackType<?>, StorageCell> storageCellMap = new IdentityHashMap<>();
-    private final Map<IAEStackType<?>, AmountIndexedStorage> exposedStorageMap = new IdentityHashMap<>();
+    private @Nullable CachedCellStorage cachedStorage;
+    private final ObservableStorage monitorableStorage = new ChestMonitorableStorage();
+    private boolean suppressMonitorableStorageChanges;
     private boolean displayNeedsUpdate;
     @NotNull
     private final MonitorableTypeFilter typeFilters = new MonitorableTypeFilter();
@@ -199,40 +204,29 @@ public class TileChest extends AENetworkPowerTile
 
     @Override
     public MEStorage getCellInventory(final int slot) {
-        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-            try {
-                return this.getStorage(type);
-            } catch (final ChestNoHandler ignored) {}
-        }
-        return null;
+        CachedCellStorage storage = this.getCachedStorage();
+        return storage == null ? null : storage.exposedStorage;
     }
 
     public StorageCell getStorageCell(final IAEStackType<?> type) throws ChestNoHandler {
-        if (!this.isCached) {
-            this.updateCellCache();
+        CachedCellStorage storage = this.getCachedStorage();
+        if (storage != null && storage.type == type) {
+            return storage.cell;
         }
-        StorageCell cell = this.storageCellMap.get(type);
-        if (cell == null) {
-            throw NO_HANDLER;
-        }
-        return cell;
+        throw NO_HANDLER;
     }
 
     public AmountIndexedStorage getStorage(final IAEStackType<?> type) throws ChestNoHandler {
-        if (!this.isCached) {
-            this.updateCellCache();
+        CachedCellStorage storage = this.getCachedStorage();
+        if (storage != null && storage.type == type) {
+            return storage.exposedStorage;
         }
-
-        AmountIndexedStorage storage = this.exposedStorageMap.get(type);
-        if (storage == null) {
-            throw NO_HANDLER;
-        }
-        return storage;
+        throw NO_HANDLER;
     }
 
     private void updateCellCache() {
-        this.storageCellMap.clear();
-        this.exposedStorageMap.clear();
+        this.cachedStorage = null;
+        this.cellHandler = null;
 
         final ItemStack is = this.inv.getStackInSlot(1);
         if (is != null) {
@@ -243,8 +237,7 @@ public class TileChest extends AENetworkPowerTile
                 for (IAEStackType<?> internalType : AEStackTypeRegistry.getAllTypes()) {
                     final StorageCell storage = this.cellHandler.getCellInventory(is, this, internalType);
                     if (storage != null) {
-                        this.storageCellMap.put(internalType, storage);
-                        this.exposedStorageMap.put(internalType, new ChestStorage(storage));
+                        this.cachedStorage = new CachedCellStorage(internalType, storage, new ChestStorage(storage));
                         power += storage.getIdleDrain();
                         break;
                     }
@@ -253,7 +246,7 @@ public class TileChest extends AENetworkPowerTile
                 this.getProxy().setIdlePowerUsage(power);
             }
         }
-        this.isCached = true;
+        this.cacheResolved = true;
     }
 
     @Override
@@ -261,13 +254,11 @@ public class TileChest extends AENetworkPowerTile
         if (!this.getProxy().isActive()) {
             return;
         }
-        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-            try {
-                StorageCell storage = this.getStorageCell(type);
-                storageMounts.mount(
-                        this.getStorage(type),
-                        StorageMountOptions.builder().priority(this.priority).sticky(storage.isSticky()).build());
-            } catch (ChestNoHandler ignored) {}
+        CachedCellStorage storage = this.getCachedStorage();
+        if (storage != null) {
+            storageMounts.mount(
+                    storage.exposedStorage,
+                    StorageMountOptions.builder().priority(this.priority).sticky(storage.cell.isSticky()).build());
         }
     }
 
@@ -276,22 +267,19 @@ public class TileChest extends AENetworkPowerTile
         if (!this.getProxy().isActive()) {
             return;
         }
-        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-            try {
-                if (this.getStorageCell(type) instanceof ICellInventory cell) {
-                    targets.addCell(
-                            cell.getItemStack(),
-                            cell,
-                            cell.getStackType(),
-                            1,
-                            cell.getConfigAEInventory(),
-                            this.getLocation(),
-                            cell.getStoredItemTypes(),
-                            cell.getTotalItemTypes(),
-                            cell.getUsedBytes(),
-                            cell.getTotalBytes());
-                }
-            } catch (ChestNoHandler ignored) {}
+        CachedCellStorage storage = this.getCachedStorage();
+        if (storage != null && storage.cell instanceof ICellInventory cell) {
+            targets.addCell(
+                    cell.getItemStack(),
+                    cell,
+                    cell.getStackType(),
+                    1,
+                    cell.getConfigAEInventory(),
+                    this.getLocation(),
+                    cell.getStoredItemTypes(),
+                    cell.getTotalItemTypes(),
+                    cell.getUsedBytes(),
+                    cell.getTotalBytes());
         }
     }
 
@@ -305,15 +293,9 @@ public class TileChest extends AENetworkPowerTile
             return CellState.fromOrdinal((this.state >> (slot * 3)) & 0b111);
         }
 
-        final ItemStack cell = this.inv.getStackInSlot(1);
-        final ICellHandler ch = AEApi.instance().registries().cell().getHandler(cell);
-
-        if (ch != null) {
-            for (IAEStackType<?> internalType : AEStackTypeRegistry.getAllTypes()) {
-                try {
-                    return this.getStorageCell(internalType).getStatus();
-                } catch (final ChestNoHandler ignored) {}
-            }
+        CachedCellStorage storage = this.getCachedStorage();
+        if (storage != null) {
+            return storage.cell.getStatus();
         }
 
         return CellState.ABSENT;
@@ -325,21 +307,15 @@ public class TileChest extends AENetworkPowerTile
             return (this.type >> (slot * 2)) & 0b11;
         }
 
-        final ItemStack cell = this.inv.getStackInSlot(1);
-        final ICellHandler ch = AEApi.instance().registries().cell().getHandler(cell);
-        if (ch != null) {
-            for (IAEStackType<?> internalType : AEStackTypeRegistry.getAllTypes()) {
-                try {
-                    final StorageCell storage = this.getStorageCell(internalType);
-                    if (storage.getStackType() == ITEM_STACK_TYPE) {
-                        return 0;
-                    }
-                    if (storage.getStackType() == FLUID_STACK_TYPE) {
-                        return 1;
-                    }
-                    return 2;
-                } catch (final ChestNoHandler ignored) {}
+        CachedCellStorage storage = this.getCachedStorage();
+        if (storage != null) {
+            if (storage.cell.getStackType() == ITEM_STACK_TYPE) {
+                return 0;
             }
+            if (storage.cell.getStackType() == FLUID_STACK_TYPE) {
+                return 1;
+            }
+            return 2;
         }
 
         return 0;
@@ -488,13 +464,7 @@ public class TileChest extends AENetworkPowerTile
 
     @Override
     public AmountIndexedStorage getInventory() {
-        return new MonitorableStorageAdapter(type -> {
-            try {
-                return this.getStorage(type);
-            } catch (ChestNoHandler ignored) {
-                return null;
-            }
-        }, new ChatComponentText("ME Chest"));
+        return this.monitorableStorage;
     }
 
     @Override
@@ -512,9 +482,7 @@ public class TileChest extends AENetworkPowerTile
     public void onChangeInventory(final IInventory inv, final int slot, final InvOperation mc, final ItemStack removed,
             final ItemStack added) {
         if (slot == 1) {
-            this.storageCellMap.clear();
-            this.exposedStorageMap.clear();
-            this.isCached = false; // recalculate the storage cell.
+            this.invalidateCellCache();
 
             IStorageProvider.requestUpdate(this.getProxy().getNode());
 
@@ -597,9 +565,7 @@ public class TileChest extends AENetworkPowerTile
     public void setPriority(final int newValue) {
         this.priority = newValue;
 
-        this.storageCellMap.clear();
-        this.exposedStorageMap.clear();
-        this.isCached = false; // recalculate the storage cell.
+        this.invalidateCellCache();
 
         IStorageProvider.requestUpdate(this.getProxy().getNode());
     }
@@ -689,22 +655,16 @@ public class TileChest extends AENetworkPowerTile
     public void updateSetting(final IConfigManager manager, final Enum settingName, final Enum newValue) {}
 
     public boolean openGui(final EntityPlayer p, final ICellHandler ch, final ItemStack cell, final int side) {
-        for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-            try {
-                final StorageCell invHandler = this.getStorageCell(type);
-                if (ch != null && invHandler != null) {
-                    StorageChannel channel = null;
-                    if (type == ITEM_STACK_TYPE) {
-                        channel = StorageChannel.ITEMS;
-                    } else if (type == FLUID_STACK_TYPE) {
-                        channel = StorageChannel.FLUIDS;
-                    }
-                    ch.openChestGui(p, this, ch, this.getStorageCell(type), cell, channel);
-                    return true;
-                }
-            } catch (final ChestNoHandler e) {
-                // :P
+        CachedCellStorage storage = this.getCachedStorage();
+        if (ch != null && storage != null) {
+            StorageChannel channel = null;
+            if (storage.type == ITEM_STACK_TYPE) {
+                channel = StorageChannel.ITEMS;
+            } else if (storage.type == FLUID_STACK_TYPE) {
+                channel = StorageChannel.FLUIDS;
             }
+            ch.openChestGui(p, this, ch, storage.cell, cell, channel);
+            return true;
         }
 
         return false;
@@ -736,6 +696,7 @@ public class TileChest extends AENetworkPowerTile
     }
 
     public boolean toggleItemStorageCellLocking() {
+        this.getCachedStorage();
         final ItemStack cell = this.inv.getStackInSlot(1);
         if (ItemBasicStorageCell.checkInvalidForLockingAndStickyCarding(cell, cellHandler)) {
             return false;
@@ -747,24 +708,21 @@ public class TileChest extends AENetworkPowerTile
             } else {
                 TileDrive.partitionStorageCellToItemsOnCell(cellInventory);
             }
-            if (this.isCached) {
-                this.isCached = false;
-            }
+            this.invalidateCellCache();
             IStorageProvider.requestUpdate(this.getProxy().getNode());
         }
         return true;
     }
 
     public int applyStickyToItemStorageCells(ItemStack cards) {
+        this.getCachedStorage();
         ItemStack cell = this.inv.getStackInSlot(1);
         if (ItemBasicStorageCell.checkInvalidForLockingAndStickyCarding(cell, cellHandler) && cards.stackSize != 0) {
             return 0;
         }
         if (cell.getItem() instanceof ICellWorkbenchItem cellItem) {
             if (TileDrive.applyStickyCardToItemStorageCell(cellHandler, cell, this, cellItem)) {
-                if (this.isCached) {
-                    this.isCached = false;
-                }
+                this.invalidateCellCache();
                 IStorageProvider.requestUpdate(this.getProxy().getNode());
                 return 1;
             }
@@ -790,6 +748,138 @@ public class TileChest extends AENetworkPowerTile
 
     private void postCellChange() {
         TileChest.this.displayNeedsUpdate = true;
+    }
+
+    private @Nullable CachedCellStorage getCachedStorage() {
+        if (!this.cacheResolved) {
+            this.updateCellCache();
+        }
+        return this.cachedStorage;
+    }
+
+    @VisibleForTesting
+    void invalidateCellCache() {
+        this.cachedStorage = null;
+        this.cellHandler = null;
+        this.cacheResolved = false; // recalculate the storage cell.
+        this.recordMonitorableFullDirty();
+    }
+
+    private void recordMonitorableExactDelta(AEKey key, long delta) {
+        if (!this.suppressMonitorableStorageChanges && delta != 0) {
+            ((ChestMonitorableStorage) this.monitorableStorage).recordExactDelta(key, delta);
+        }
+    }
+
+    private void recordMonitorableFullDirty() {
+        ((ChestMonitorableStorage) this.monitorableStorage).recordFullDirty();
+    }
+
+    private class ChestMonitorableStorage implements ObservableStorage {
+
+        private @Nullable StorageChangeSink changeSink;
+
+        @Override
+        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+            MEStorage.checkPreconditions(what, amount, mode, source);
+            AmountIndexedStorage storage = this.getStorage(what);
+            if (storage == null) {
+                return 0;
+            }
+
+            long inserted;
+            TileChest.this.suppressMonitorableStorageChanges = true;
+            try {
+                inserted = storage.insert(what, amount, mode, source);
+            } finally {
+                TileChest.this.suppressMonitorableStorageChanges = false;
+            }
+            if (mode == Actionable.MODULATE && inserted > 0) {
+                recordExactDelta(what, inserted);
+            }
+            return inserted;
+        }
+
+        @Override
+        public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+            MEStorage.checkPreconditions(what, amount, mode, source);
+            AmountIndexedStorage storage = this.getStorage(what);
+            if (storage == null) {
+                return 0;
+            }
+
+            long extracted;
+            TileChest.this.suppressMonitorableStorageChanges = true;
+            try {
+                extracted = storage.extract(what, amount, mode, source);
+            } finally {
+                TileChest.this.suppressMonitorableStorageChanges = false;
+            }
+            if (mode == Actionable.MODULATE && extracted > 0) {
+                recordExactDelta(what, -extracted);
+            }
+            return extracted;
+        }
+
+        @Override
+        public void getAvailableStacks(KeyCounter out) {
+            CachedCellStorage storage = TileChest.this.getCachedStorage();
+            if (storage != null) {
+                storage.exposedStorage.getAvailableStacks(out);
+            }
+        }
+
+        @Override
+        public long getStoredAmount(AEKey key) {
+            AmountIndexedStorage storage = this.getStorage(key);
+            return storage == null ? 0 : storage.getStoredAmount(key);
+        }
+
+        @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.changeSink = sink;
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("ME Chest");
+        }
+
+        private void recordExactDelta(AEKey key, long delta) {
+            StorageChangeSink sink = this.changeSink;
+            if (sink != null && delta != 0) {
+                sink.recordExactDelta(key, delta);
+            }
+        }
+
+        private void recordFullDirty() {
+            StorageChangeSink sink = this.changeSink;
+            if (sink != null) {
+                sink.recordFullDirty();
+            }
+        }
+
+        private AmountIndexedStorage getStorage(AEKey key) {
+            IAEStack<?> stack = key.toAEStack(1);
+            try {
+                return TileChest.this.getStorage(stack.getStackType());
+            } catch (ChestNoHandler ignored) {
+                return null;
+            }
+        }
+    }
+
+    private final class CachedCellStorage {
+
+        private final IAEStackType<?> type;
+        private final StorageCell cell;
+        private final ChestStorage exposedStorage;
+
+        private CachedCellStorage(IAEStackType<?> type, StorageCell cell, ChestStorage exposedStorage) {
+            this.type = type;
+            this.cell = cell;
+            this.exposedStorage = exposedStorage;
+        }
     }
 
     private class ChestStorage extends DelegatingMEStorage {
@@ -825,25 +915,27 @@ public class TileChest extends AENetworkPowerTile
         }
 
         @Override
-        public long insert(appeng.api.stacks.AEKey what, long amount, Actionable mode, BaseActionSource src) {
+        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource src) {
             if (src.isPlayer() && !this.securityCheck(((PlayerSource) src).player, SecurityPermissions.INJECT)) {
                 return 0;
             }
             long inserted = super.insert(what, amount, mode, src);
             if (mode == Actionable.MODULATE && inserted > 0) {
                 TileChest.this.postCellChange();
+                TileChest.this.recordMonitorableExactDelta(what, inserted);
             }
             return inserted;
         }
 
         @Override
-        public long extract(appeng.api.stacks.AEKey what, long amount, Actionable mode, BaseActionSource src) {
+        public long extract(AEKey what, long amount, Actionable mode, BaseActionSource src) {
             if (src.isPlayer() && !this.securityCheck(((PlayerSource) src).player, SecurityPermissions.EXTRACT)) {
                 return 0;
             }
             long extracted = super.extract(what, amount, mode, src);
             if (mode == Actionable.MODULATE && extracted > 0) {
                 TileChest.this.postCellChange();
+                TileChest.this.recordMonitorableExactDelta(what, -extracted);
             }
             return extracted;
         }

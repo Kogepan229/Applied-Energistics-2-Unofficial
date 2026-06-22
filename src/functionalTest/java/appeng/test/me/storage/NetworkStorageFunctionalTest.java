@@ -1,7 +1,6 @@
 package appeng.test.me.storage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -20,6 +19,7 @@ import net.minecraftforge.common.util.ForgeDirection;
 import net.minecraftforge.fluids.FluidRegistry;
 
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import appeng.api.config.Actionable;
@@ -36,9 +36,9 @@ import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.AEKeyType;
 import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.AmountIndexedStorage;
-import appeng.api.storage.MEStorage;
+import appeng.api.storage.ObservableStorage;
 import appeng.api.storage.StorageChangeListener;
+import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.StorageMountOptions;
 import appeng.me.cache.SecurityCache;
 import appeng.me.storage.NetworkBridge;
@@ -282,23 +282,21 @@ public class NetworkStorageFunctionalTest {
         CountingAvailableStorage replacementLocalStorage = new CountingAvailableStorage(9);
         KeyCounter available = new KeyCounter();
 
-        storageBus.setDelegateStorage(localStorage);
+        storageBus.setConnectedStorage(localStorage, null);
         mountBridge(root, storageBus);
         root.getAvailableStacks(available);
         assertEquals(4, available.get(KEY));
         assertEquals(1, localStorage.scans);
 
         leaf.mount(leafStorage, StorageMountOptions.priority(0));
-        storageBus.setDelegateStorage(new CountingAvailableStorage(0));
-        storageBus.setLinkedNetwork(leaf);
+        storageBus.setConnectedStorage(new CountingAvailableStorage(0), leaf);
         available.clear();
         root.getAvailableStacks(available);
 
         assertEquals(7, available.get(KEY));
         assertEquals(1, leafStorage.scans);
 
-        storageBus.setDelegateStorage(replacementLocalStorage);
-        storageBus.setLinkedNetwork(null);
+        storageBus.setConnectedStorage(replacementLocalStorage, null);
         available.clear();
         root.getAvailableStacks(available);
 
@@ -315,8 +313,7 @@ public class NetworkStorageFunctionalTest {
         KeyCounter available = new KeyCounter();
 
         leaf.mount(new CountingAvailableStorage(2, 3), StorageMountOptions.priority(0));
-        storageBus.setDelegateStorage(new CountingAvailableStorage(0));
-        storageBus.setLinkedNetwork(leaf);
+        storageBus.setConnectedStorage(new CountingAvailableStorage(0), leaf);
         storageBus.setExtractFilter(filterMatching(KEY));
         storageBus.setFilterAvailableContents(true);
         mountBridge(root, storageBus);
@@ -335,8 +332,7 @@ public class NetworkStorageFunctionalTest {
         KeyCounter available = new KeyCounter();
 
         leaf.mount(new CountingAvailableStorage(2, 3), StorageMountOptions.priority(0));
-        storageBus.setDelegateStorage(new CountingAvailableStorage(0));
-        storageBus.setLinkedNetwork(leaf);
+        storageBus.setConnectedStorage(new CountingAvailableStorage(0), leaf);
         storageBus.setExtractFilter(filterMatching(KEY));
         storageBus.setFilterAvailableContents(true);
         mountBridge(root, storageBus);
@@ -355,8 +351,7 @@ public class NetworkStorageFunctionalTest {
         KeyCounter available = new KeyCounter();
 
         leaf.mount(new MixedAvailableStorage(), StorageMountOptions.priority(0));
-        storageBus.setDelegateStorage(new CountingAvailableStorage(0));
-        storageBus.setLinkedNetwork(leaf);
+        storageBus.setConnectedStorage(new CountingAvailableStorage(0), leaf);
         storageBus.setStorageFilter(typeFilter(AEKeyType.items()));
         mountBridge(root, storageBus);
 
@@ -523,8 +518,8 @@ public class NetworkStorageFunctionalTest {
         CountingChangeListener rootListener = new CountingChangeListener();
         CountingChangeListener childListener = new CountingChangeListener();
 
-        rootToChild.setLinkedNetwork(child);
-        childToRoot.setLinkedNetwork(root);
+        rootToChild.setConnectedStorage(new CountingAvailableStorage(0), child);
+        childToRoot.setConnectedStorage(new CountingAvailableStorage(0), root);
         root.addChangeListener(rootListener);
         child.addChangeListener(childListener);
 
@@ -546,8 +541,7 @@ public class NetworkStorageFunctionalTest {
         StorageBusStorage storageBus = new StorageBusStorage();
 
         leaf.mount(new IndexedAvailableStorage(2, 3), StorageMountOptions.priority(0));
-        storageBus.setDelegateStorage(new CountingAvailableStorage(0));
-        storageBus.setLinkedNetwork(leaf);
+        storageBus.setConnectedStorage(new CountingAvailableStorage(0), leaf);
         storageBus.setExtractFilter(filterMatching(KEY));
         storageBus.setFilterAvailableContents(true);
         mountBridge(root, storageBus);
@@ -563,7 +557,7 @@ public class NetworkStorageFunctionalTest {
         KeyCounter available = new KeyCounter();
 
         root.mount(new IndexedAvailableStorage(2, 0), StorageMountOptions.priority(0));
-        storageBus.setLinkedNetwork(root);
+        storageBus.setConnectedStorage(new CountingAvailableStorage(0), root);
         mountBridge(root, storageBus);
 
         root.getAvailableStacks(available);
@@ -682,7 +676,7 @@ public class NetworkStorageFunctionalTest {
         return new NetworkStorage(new MockGrid());
     }
 
-    private static void mountBridge(NetworkStorage network, AmountIndexedStorage storage) {
+    private static void mountBridge(NetworkStorage network, ObservableStorage storage) {
         if (!(storage instanceof NetworkBridge bridge)) {
             throw new IllegalArgumentException("Storage does not implement NetworkBridge");
         }
@@ -691,8 +685,7 @@ public class NetworkStorageFunctionalTest {
 
     private static StorageBusStorage filteredStorageBus(NetworkStorage linkedNetwork, KeyFilter filter) {
         StorageBusStorage storageBus = new StorageBusStorage();
-        storageBus.setDelegateStorage(new CountingAvailableStorage(0));
-        storageBus.setLinkedNetwork(linkedNetwork);
+        storageBus.setConnectedStorage(new CountingAvailableStorage(0), linkedNetwork);
         storageBus.setExtractFilter(filter);
         storageBus.setFilterAvailableContents(true);
         return storageBus;
@@ -754,13 +747,14 @@ public class NetworkStorageFunctionalTest {
         security.updatePermissions(new MENetworkSecurityChange());
     }
 
-    private static final class ReplacingStorage implements AmountIndexedStorage {
+    private static final class ReplacingStorage implements ObservableStorage {
 
         private final NetworkStorage network;
-        private final AmountIndexedStorage replacement;
+        private final ObservableStorage replacement;
         private boolean replaced;
+        private @Nullable StorageChangeSink sink;
 
-        private ReplacingStorage(NetworkStorage network, AmountIndexedStorage replacement) {
+        private ReplacingStorage(NetworkStorage network, ObservableStorage replacement) {
             this.network = network;
             this.replacement = replacement;
         }
@@ -781,18 +775,24 @@ public class NetworkStorageFunctionalTest {
         }
 
         @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
+        }
+
+        @Override
         public IChatComponent getDescription() {
             return new ChatComponentText("Replacing Storage");
         }
     }
 
-    private static final class ReplacingOnScanStorage implements AmountIndexedStorage {
+    private static final class ReplacingOnScanStorage implements ObservableStorage {
 
         private final NetworkStorage network;
-        private final AmountIndexedStorage replacement;
+        private final ObservableStorage replacement;
         private boolean replaced;
+        private @Nullable StorageChangeSink sink;
 
-        private ReplacingOnScanStorage(NetworkStorage network, AmountIndexedStorage replacement) {
+        private ReplacingOnScanStorage(NetworkStorage network, ObservableStorage replacement) {
             this.network = network;
             this.replacement = replacement;
         }
@@ -813,14 +813,20 @@ public class NetworkStorageFunctionalTest {
         }
 
         @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
+        }
+
+        @Override
         public IChatComponent getDescription() {
             return new ChatComponentText("Replacing On Scan Storage");
         }
     }
 
-    private static final class FixedStorage implements AmountIndexedStorage {
+    private static final class FixedStorage implements ObservableStorage {
 
         private long amount;
+        private @Nullable StorageChangeSink sink;
 
         private FixedStorage(long amount) {
             this.amount = amount;
@@ -831,6 +837,9 @@ public class NetworkStorageFunctionalTest {
             long extracted = Math.min(this.amount, amount);
             if (mode == Actionable.MODULATE) {
                 this.amount -= extracted;
+                if (this.sink != null) {
+                    this.sink.recordExactDelta(what, -extracted);
+                }
             }
             return extracted;
         }
@@ -848,15 +857,21 @@ public class NetworkStorageFunctionalTest {
         }
 
         @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
+        }
+
+        @Override
         public IChatComponent getDescription() {
             return new ChatComponentText("Fixed Storage");
         }
     }
 
-    private static final class CountingAvailableStorage implements AmountIndexedStorage {
+    private static final class CountingAvailableStorage implements ObservableStorage {
 
         private final KeyCounter stacks = new KeyCounter();
         private int scans;
+        private @Nullable StorageChangeSink sink;
 
         private CountingAvailableStorage(long keyAmount) {
             this(keyAmount, 0);
@@ -883,16 +898,22 @@ public class NetworkStorageFunctionalTest {
         }
 
         @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
+        }
+
+        @Override
         public IChatComponent getDescription() {
             return new ChatComponentText("Counting Available Storage");
         }
     }
 
-    private static final class IndexedAvailableStorage implements AmountIndexedStorage {
+    private static final class IndexedAvailableStorage implements ObservableStorage {
 
         private final long keyAmount;
         private final long otherKeyAmount;
         private int scans;
+        private @Nullable StorageChangeSink sink;
 
         private IndexedAvailableStorage(long keyAmount, long otherKeyAmount) {
             this.keyAmount = keyAmount;
@@ -925,9 +946,16 @@ public class NetworkStorageFunctionalTest {
         public IChatComponent getDescription() {
             return new ChatComponentText("Indexed Available Storage");
         }
+
+        @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
+        }
     }
 
-    private static final class MixedAvailableStorage implements AmountIndexedStorage {
+    private static final class MixedAvailableStorage implements ObservableStorage {
+
+        private @Nullable StorageChangeSink sink;
 
         @Override
         public void getAvailableStacks(KeyCounter out) {
@@ -950,12 +978,18 @@ public class NetworkStorageFunctionalTest {
         public IChatComponent getDescription() {
             return new ChatComponentText("Mixed Available Storage");
         }
+
+        @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
+        }
     }
 
-    private static final class TestNetworkBridgeStorage implements AmountIndexedStorage, NetworkBridge {
+    private static final class TestNetworkBridgeStorage implements ObservableStorage, NetworkBridge {
 
         private final NetworkStorage externalNetwork;
         private final Optional<Predicate<AEKey>> availableFilter;
+        private @Nullable StorageChangeSink sink;
 
         private TestNetworkBridgeStorage(NetworkStorage externalNetwork) {
             this(externalNetwork, Optional.empty());
@@ -997,6 +1031,11 @@ public class NetworkStorageFunctionalTest {
             return new ChatComponentText("Test Network Bridge Storage");
         }
 
+        @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
+        }
+
         private Optional<Predicate<AEKey>> combine(Optional<Predicate<AEKey>> inheritedFilter) {
             if (!this.availableFilter.isPresent()) {
                 return inheritedFilter;
@@ -1007,9 +1046,10 @@ public class NetworkStorageFunctionalTest {
         }
     }
 
-    private static final class NullLinkedNetworkBridgeStorage implements AmountIndexedStorage, NetworkBridge {
+    private static final class NullLinkedNetworkBridgeStorage implements ObservableStorage, NetworkBridge {
 
         private final long amount;
+        private @Nullable StorageChangeSink sink;
 
         private NullLinkedNetworkBridgeStorage(long amount) {
             this.amount = amount;
@@ -1034,13 +1074,19 @@ public class NetworkStorageFunctionalTest {
         public IChatComponent getDescription() {
             return new ChatComponentText("Null Linked Network Bridge Storage");
         }
+
+        @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
+        }
     }
 
-    private static final class InsertingStorage implements AmountIndexedStorage {
+    private static final class InsertingStorage implements ObservableStorage {
 
         private final long capacity;
         private final boolean preferred;
         private long inserted;
+        private @Nullable StorageChangeSink sink;
 
         private InsertingStorage(long capacity, boolean preferred) {
             this.capacity = capacity;
@@ -1057,6 +1103,9 @@ public class NetworkStorageFunctionalTest {
             long accepted = Math.min(this.capacity - this.inserted, amount);
             if (mode == Actionable.MODULATE) {
                 this.inserted += accepted;
+                if (this.sink != null) {
+                    this.sink.recordExactDelta(what, accepted);
+                }
             }
             return accepted;
         }
@@ -1069,6 +1118,11 @@ public class NetworkStorageFunctionalTest {
         @Override
         public IChatComponent getDescription() {
             return new ChatComponentText("Inserting Storage");
+        }
+
+        @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
         }
     }
 

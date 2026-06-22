@@ -13,15 +13,18 @@ package appeng.me.storage;
 import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.IChatComponent;
 
+import org.jspecify.annotations.Nullable;
+
 import appeng.api.config.Actionable;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.StorageChangeSink;
 import appeng.tile.misc.TileCondenser;
 
-public class VoidItemStorage implements MEStorage, AmountIndexedStorage {
+public class VoidItemStorage implements MEStorage, ObservableStorage {
 
     private final TileCondenser target;
 
@@ -46,6 +49,9 @@ public class VoidItemStorage implements MEStorage, AmountIndexedStorage {
     public long getStoredAmount(AEKey key) {
         return 0;
     }
+
+    @Override
+    public void setChangeSink(@Nullable StorageChangeSink sink) {}
 
     @Override
     public IChatComponent getDescription() {

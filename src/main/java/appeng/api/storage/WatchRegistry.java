@@ -140,6 +140,19 @@ final class WatchRegistry {
         }
     }
 
+    void evaluateExactAmountWatchers(AEKey key, AmountIndex amountIndex) {
+        if (this.amountWatchers.isEmpty()) {
+            return;
+        }
+
+        for (AmountWatcher watcher : new java.util.ArrayList<>(this.amountWatchers)) {
+            AmountQuery query = watcher.amountQuery;
+            if (query != null && key.equals(query.exactKey())) {
+                watcher.evaluateAmount(amountIndex);
+            }
+        }
+    }
+
     private void addInterest(AEKey key, StackWatcher watcher) {
         this.interests.computeIfAbsent(key, ignored -> new SubscriberList()).add(watcher);
     }

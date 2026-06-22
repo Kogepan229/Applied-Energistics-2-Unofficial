@@ -20,6 +20,7 @@ import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.IChatComponent;
 
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import com.glodblock.github.util.Util;
 
@@ -29,17 +30,17 @@ import appeng.api.implementations.items.IStorageCell;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.CellState;
 import appeng.api.storage.ICellInventory;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.items.contents.CellConfig;
 import appeng.tile.inventory.IAEStackInventory;
 
-public class CreativeCellInventory implements ICellInventory, AmountIndexedStorage {
+public class CreativeCellInventory implements ICellInventory {
 
     private final KeyCounter listCache = new KeyCounter();
     private final ItemStack cellItem;
@@ -109,6 +110,9 @@ public class CreativeCellInventory implements ICellInventory, AmountIndexedStora
 
     @Override
     public void persist() {}
+
+    @Override
+    public void setChangeSink(@Nullable StorageChangeSink sink) {}
 
     private boolean canStore(AEKey what) {
         return this.getStackType().getId().equals(what.getType().getId());

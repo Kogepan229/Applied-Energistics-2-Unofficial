@@ -344,7 +344,8 @@ public class ContainerMEMonitorableFunctionalTest {
         }
     }
 
-    private static final class IndexedCountingStorage extends CountingStorage {}
+    private static final class IndexedCountingStorage extends CountingStorage {
+    }
 
     private static final class FakeStorageGrid implements IStorageGrid {
 

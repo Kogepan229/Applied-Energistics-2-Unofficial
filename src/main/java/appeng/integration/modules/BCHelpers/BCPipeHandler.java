@@ -18,8 +18,8 @@ import net.minecraftforge.common.util.ForgeDirection;
 
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKeyType;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.IExternalStorageHandler;
+import appeng.api.storage.ObservableStorage;
 import appeng.integration.IntegrationRegistry;
 import appeng.integration.IntegrationType;
 import appeng.integration.abstraction.IBuildCraftTransport;
@@ -41,7 +41,7 @@ public class BCPipeHandler implements IExternalStorageHandler {
     }
 
     @Override
-    public AmountIndexedStorage getStorage(final TileEntity te, final ForgeDirection d, final AEKeyType keyType,
+    public ObservableStorage getStorage(final TileEntity te, final ForgeDirection d, final AEKeyType keyType,
             final BaseActionSource src) {
         if (keyType == AEKeyType.items()) {
             return new IMEInventoryStorageAdapter(

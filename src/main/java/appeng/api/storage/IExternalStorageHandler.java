@@ -43,5 +43,5 @@ public interface IExternalStorageHandler {
      * @param src     source
      * @return The Handler for the inventory
      */
-    AmountIndexedStorage getStorage(TileEntity te, ForgeDirection d, AEKeyType keyType, BaseActionSource src);
+    ObservableStorage getStorage(TileEntity te, ForgeDirection d, AEKeyType keyType, BaseActionSource src);
 }

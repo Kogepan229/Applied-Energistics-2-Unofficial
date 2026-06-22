@@ -12,6 +12,7 @@ import net.minecraft.world.World;
 
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import appeng.api.AEApi;
 import appeng.api.config.Actionable;
@@ -23,6 +24,8 @@ import appeng.api.stacks.AEKeyType;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.StorageMountOptions;
 import appeng.api.storage.StorageMounts;
 import appeng.api.storage.data.IAEItemStack;
@@ -164,9 +167,10 @@ public class MockAESystem implements IStorageProvider {
     }
 
     @NullMarked
-    private static class InfiniteItemStorage implements MEStorage {
+    private static class InfiniteItemStorage implements ObservableStorage {
 
         private final KeyCounter stored = new KeyCounter();
+        private @Nullable StorageChangeSink changeSink;
 
         public void add(IAEItemStack input) {
             AEKey key = input.getKey();
@@ -184,6 +188,7 @@ public class MockAESystem implements IStorageProvider {
 
             if (mode == Actionable.MODULATE) {
                 this.stored.add(what, amount);
+                recordExactDelta(what, amount);
             }
             return amount;
         }
@@ -204,8 +209,14 @@ public class MockAESystem implements IStorageProvider {
             if (mode == Actionable.MODULATE) {
                 this.stored.remove(what, extracted);
                 this.stored.removeZeros();
+                recordExactDelta(what, -extracted);
             }
             return extracted;
+        }
+
+        @Override
+        public long getStoredAmount(AEKey key) {
+            return this.stored.get(key);
         }
 
         @Override
@@ -215,8 +226,20 @@ public class MockAESystem implements IStorageProvider {
         }
 
         @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.changeSink = sink;
+        }
+
+        @Override
         public IChatComponent getDescription() {
             return new ChatComponentText("Mock ME Storage");
+        }
+
+        private void recordExactDelta(AEKey key, long delta) {
+            StorageChangeSink sink = this.changeSink;
+            if (sink != null && delta != 0) {
+                sink.recordExactDelta(key, delta);
+            }
         }
     }
 }

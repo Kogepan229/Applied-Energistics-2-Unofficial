@@ -46,12 +46,20 @@ final class DirtyAccumulator {
         return drained;
     }
 
+    long removeExactDelta(AEKey key) {
+        return this.exactDeltas.removeLong(key);
+    }
+
     void finishDrainedExactDeltas(Object2LongMap<AEKey> drained) {
         drained.clear();
     }
 
     Set<AEKey> dirtyKeys() {
         return this.dirtyKeys;
+    }
+
+    boolean removeDirtyKey(AEKey key) {
+        return this.dirtyKeys.remove(key);
     }
 
     boolean hasDirtyKeys() {

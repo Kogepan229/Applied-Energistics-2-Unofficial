@@ -16,8 +16,8 @@ import net.minecraftforge.common.util.ForgeDirection;
 
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKeyType;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.IExternalStorageHandler;
+import appeng.api.storage.ObservableStorage;
 import appeng.me.storage.ExternalItemStorage;
 import appeng.util.InventoryAdaptor;
 
@@ -30,7 +30,7 @@ public class ExternalIInv implements IExternalStorageHandler {
     }
 
     @Override
-    public AmountIndexedStorage getStorage(final TileEntity te, final ForgeDirection d, final AEKeyType keyType,
+    public ObservableStorage getStorage(final TileEntity te, final ForgeDirection d, final AEKeyType keyType,
             final BaseActionSource src) {
         final InventoryAdaptor ad = InventoryAdaptor.getAdaptor(te, d);
 

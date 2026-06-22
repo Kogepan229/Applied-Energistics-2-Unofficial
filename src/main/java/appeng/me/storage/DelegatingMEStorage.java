@@ -12,12 +12,12 @@ import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.AmountIndexedStorage;
-import appeng.api.storage.ExactDeltaStorage;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.ObservableStorage;
 import appeng.api.storage.StorageChangeSink;
 
 @NullMarked
-public class DelegatingMEStorage implements MEStorage, AmountIndexedStorage, ExactDeltaStorage {
+public class DelegatingMEStorage implements MEStorage, ObservableStorage {
 
     private AmountIndexedStorage delegate;
     private @Nullable StorageChangeSink changeSink;
@@ -31,12 +31,12 @@ public class DelegatingMEStorage implements MEStorage, AmountIndexedStorage, Exa
     }
 
     protected void setDelegate(AmountIndexedStorage delegate) {
-        if (this.delegate instanceof ExactDeltaStorage exactDeltaStorage) {
-            exactDeltaStorage.setChangeSink(null);
+        if (this.delegate instanceof ObservableStorage observableStorage) {
+            observableStorage.setChangeSink(null);
         }
         this.delegate = Objects.requireNonNull(delegate, "delegate");
-        if (this.delegate instanceof ExactDeltaStorage exactDeltaStorage) {
-            exactDeltaStorage.setChangeSink(decorateDelegateChangeSink(this.changeSink));
+        if (this.delegate instanceof ObservableStorage observableStorage) {
+            observableStorage.setChangeSink(decorateDelegateChangeSink(this.changeSink));
         }
     }
 
@@ -58,8 +58,8 @@ public class DelegatingMEStorage implements MEStorage, AmountIndexedStorage, Exa
     public void setChangeSink(@Nullable StorageChangeSink sink) {
         this.changeSink = sink;
         MEStorage storage = this.delegate;
-        if (storage instanceof ExactDeltaStorage exactDeltaStorage) {
-            exactDeltaStorage.setChangeSink(decorateDelegateChangeSink(sink));
+        if (storage instanceof ObservableStorage observableStorage) {
+            observableStorage.setChangeSink(decorateDelegateChangeSink(sink));
         }
     }
 

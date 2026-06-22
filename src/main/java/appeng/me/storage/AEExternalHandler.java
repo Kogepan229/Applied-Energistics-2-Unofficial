@@ -16,9 +16,9 @@ import net.minecraftforge.common.util.ForgeDirection;
 import appeng.api.implementations.tiles.ITileStorageMonitorable;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKeyType;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.IExternalStorageHandler;
 import appeng.api.storage.IStorageMonitorable;
+import appeng.api.storage.ObservableStorage;
 import appeng.tile.misc.TileCondenser;
 
 public class AEExternalHandler implements IExternalStorageHandler {
@@ -31,7 +31,7 @@ public class AEExternalHandler implements IExternalStorageHandler {
     }
 
     @Override
-    public AmountIndexedStorage getStorage(TileEntity te, ForgeDirection d, AEKeyType keyType, BaseActionSource src) {
+    public ObservableStorage getStorage(TileEntity te, ForgeDirection d, AEKeyType keyType, BaseActionSource src) {
         if (!this.isSupportedKeyType(keyType)) {
             return null;
         }
@@ -44,8 +44,8 @@ public class AEExternalHandler implements IExternalStorageHandler {
             }
         } else if (te instanceof ITileStorageMonitorable iface) {
             IStorageMonitorable monitorable = iface.getMonitorable(d, src);
-            if (monitorable != null) {
-                return monitorable.getInventory();
+            if (monitorable != null && monitorable.getInventory() instanceof ObservableStorage storage) {
+                return storage;
             }
         }
 

@@ -55,23 +55,16 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
         return this.debugSource;
     }
 
-    public void setDelegateStorage(@Nullable AmountIndexedStorage delegate) {
-        AmountIndexedStorage normalizedDelegate = delegate == null ? NullMEStorage.INSTANCE : delegate;
-        if (this.getDelegate() == normalizedDelegate) {
-            return;
-        }
-        setDelegate(normalizedDelegate);
-        reportSettingsChanged("delegateStorage");
-    }
-
-    public void setLinkedNetwork(@Nullable NetworkStorage linkedNetwork) {
-        if (this.linkedNetwork == linkedNetwork) {
+    public void setConnectedStorage(AmountIndexedStorage delegate, @Nullable NetworkStorage linkedNetwork) {
+        AmountIndexedStorage normalizedDelegate = Objects.requireNonNull(delegate, "delegate");
+        if (this.getDelegate() == normalizedDelegate && this.linkedNetwork == linkedNetwork) {
             return;
         }
         detachLinkedNetworkListener();
+        setDelegate(normalizedDelegate);
         this.linkedNetwork = linkedNetwork;
         attachLinkedNetworkListener();
-        reportSettingsChanged("linkedNetwork");
+        reportSettingsChanged("connectedStorage");
     }
 
     void setParentNetwork(@Nullable NetworkStorage parentNetwork) {
@@ -133,7 +126,8 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
     }
 
     public void setExtractFilter(@Nullable KeyFilter extractFilter) {
-        setExtractFilter(extractFilter == null ? DefaultPriorityList.INSTANCE : new KeyFilterPartitionList(extractFilter));
+        setExtractFilter(
+                extractFilter == null ? DefaultPriorityList.INSTANCE : new KeyFilterPartitionList(extractFilter));
     }
 
     public void setFilterAvailableContents(boolean filterAvailableContents) {
@@ -442,7 +436,8 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
 
         @Override
         public void onFullChange() {
-            reportFullDirty(StorageFullChangeReason.STORAGE_BUS_LINKED_NETWORK_FULL_DIRTY,
+            reportFullDirty(
+                    StorageFullChangeReason.STORAGE_BUS_LINKED_NETWORK_FULL_DIRTY,
                     StorageBusStorage.this.debugSource);
         }
 
@@ -477,7 +472,8 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
 
         @Override
         public void recordFullDirty() {
-            recordFullDirty(StorageFullChangeReason.STORAGE_BUS_DELEGATE_FULL_DIRTY,
+            recordFullDirty(
+                    StorageFullChangeReason.STORAGE_BUS_DELEGATE_FULL_DIRTY,
                     StorageBusStorage.this.debugSource);
         }
 

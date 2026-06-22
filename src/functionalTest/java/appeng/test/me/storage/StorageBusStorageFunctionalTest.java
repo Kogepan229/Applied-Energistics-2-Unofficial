@@ -22,9 +22,7 @@ import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.AmountIndexedStorage;
-import appeng.api.storage.ExactDeltaStorage;
-import appeng.api.storage.MEStorage;
+import appeng.api.storage.ObservableStorage;
 import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.StorageFullChangeReason;
 import appeng.me.storage.DebugPolledExternalStorage;
@@ -93,10 +91,10 @@ public class StorageBusStorageFunctionalTest {
     @Test
     public void unchangedSettingsDoNotReportFullDirty() {
         StorageBusStorage storage = new StorageBusStorage();
-        AmountIndexedStorage backingStorage = new StoredKeyStorage();
+        ObservableStorage backingStorage = new StoredKeyStorage();
         KeyFilter filter = filterMatching(KEY);
         CountingChangeSink sink = new CountingChangeSink();
-        storage.setDelegateStorage(backingStorage);
+        storage.setConnectedStorage(backingStorage, null);
         storage.setChangeSink(sink);
 
         storage.setAccessRestriction(AccessRestriction.WRITE);
@@ -110,7 +108,7 @@ public class StorageBusStorageFunctionalTest {
         assertEquals(7, sink.fullDirty);
         assertEquals(StorageFullChangeReason.STORAGE_BUS_SETTINGS_CHANGED, sink.lastFullDirtyReason);
 
-        storage.setDelegateStorage(backingStorage);
+        storage.setConnectedStorage(backingStorage, null);
         storage.setAccessRestriction(AccessRestriction.WRITE);
         storage.setPartitionMode(IncludeExclude.BLACKLIST);
         storage.setStorageFilter(filter);
@@ -127,7 +125,7 @@ public class StorageBusStorageFunctionalTest {
         StorageBusStorage storage = new StorageBusStorage();
         StoredKeyStorage backingStorage = new StoredKeyStorage();
         CountingChangeSink sink = new CountingChangeSink();
-        storage.setDelegateStorage(backingStorage);
+        storage.setConnectedStorage(backingStorage, null);
         storage.setChangeSink(sink);
 
         assertTrue(storage.validatePolledExternalStorageSnapshot(backingStorage));
@@ -139,7 +137,7 @@ public class StorageBusStorageFunctionalTest {
         StorageBusStorage storage = new StorageBusStorage();
         MismatchedDebugStorage backingStorage = new MismatchedDebugStorage();
         CountingChangeSink sink = new CountingChangeSink();
-        storage.setDelegateStorage(backingStorage);
+        storage.setConnectedStorage(backingStorage, null);
         storage.setChangeSink(sink);
 
         assertFalse(storage.validatePolledExternalStorageSnapshot(backingStorage));
@@ -151,7 +149,7 @@ public class StorageBusStorageFunctionalTest {
         StorageBusStorage storage = new StorageBusStorage();
         ReportingStorage backingStorage = new ReportingStorage();
         CountingChangeSink sink = new CountingChangeSink();
-        storage.setDelegateStorage(backingStorage);
+        storage.setConnectedStorage(backingStorage, null);
         storage.setStorageFilter(filterMatching(KEY));
         storage.setChangeSink(sink);
 
@@ -166,7 +164,7 @@ public class StorageBusStorageFunctionalTest {
         StorageBusStorage storage = new StorageBusStorage();
         ReportingStorage backingStorage = new ReportingStorage();
         CountingChangeSink sink = new CountingChangeSink();
-        storage.setDelegateStorage(backingStorage);
+        storage.setConnectedStorage(backingStorage, null);
         storage.setStorageFilter(filterMatching(OTHER_KEY));
         storage.setChangeSink(sink);
 
@@ -182,7 +180,7 @@ public class StorageBusStorageFunctionalTest {
         StorageBusStorage storage = new StorageBusStorage();
         ReportingStorage backingStorage = new ReportingStorage();
         CountingChangeSink sink = new CountingChangeSink();
-        storage.setDelegateStorage(backingStorage);
+        storage.setConnectedStorage(backingStorage, null);
         storage.setAccessRestriction(AccessRestriction.WRITE);
         storage.setChangeSink(sink);
 
@@ -197,10 +195,10 @@ public class StorageBusStorageFunctionalTest {
         ReportingStorage first = new ReportingStorage();
         ReportingStorage second = new ReportingStorage();
         CountingChangeSink sink = new CountingChangeSink();
-        storage.setDelegateStorage(first);
+        storage.setConnectedStorage(first, null);
         storage.setChangeSink(sink);
 
-        storage.setDelegateStorage(second);
+        storage.setConnectedStorage(second, null);
         first.reportExact(KEY, 1);
         second.reportExact(KEY, 2);
 
@@ -210,7 +208,7 @@ public class StorageBusStorageFunctionalTest {
     @Test
     public void amountIndexedAccessIsFilteredForDirectStorageBusQueries() {
         StorageBusStorage storage = new StorageBusStorage();
-        storage.setDelegateStorage(new ReportingStorage());
+        storage.setConnectedStorage(new ReportingStorage(), null);
         storage.setStorageFilter(filterMatching(OTHER_KEY));
 
         assertEquals(0, storage.getStoredAmount(KEY));
@@ -218,7 +216,7 @@ public class StorageBusStorageFunctionalTest {
 
     private static StorageBusStorage storageWithStoredKey() {
         StorageBusStorage storage = new StorageBusStorage();
-        storage.setDelegateStorage(new StoredKeyStorage());
+        storage.setConnectedStorage(new StoredKeyStorage(), null);
         return storage;
     }
 
@@ -242,7 +240,7 @@ public class StorageBusStorageFunctionalTest {
         };
     }
 
-    private static final class StoredKeyStorage implements AmountIndexedStorage, DebugPolledExternalStorage {
+    private static final class StoredKeyStorage implements ObservableStorage, DebugPolledExternalStorage {
 
         @Override
         public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
@@ -265,6 +263,9 @@ public class StorageBusStorageFunctionalTest {
         }
 
         @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {}
+
+        @Override
         public void debugCollectFreshAvailableStacks(KeyCounter out) {
             out.add(KEY, 1);
         }
@@ -275,7 +276,7 @@ public class StorageBusStorageFunctionalTest {
         }
     }
 
-    private static final class MismatchedDebugStorage implements AmountIndexedStorage, DebugPolledExternalStorage {
+    private static final class MismatchedDebugStorage implements ObservableStorage, DebugPolledExternalStorage {
 
         @Override
         public void getAvailableStacks(KeyCounter out) {
@@ -288,6 +289,9 @@ public class StorageBusStorageFunctionalTest {
         }
 
         @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {}
+
+        @Override
         public void debugCollectFreshAvailableStacks(KeyCounter out) {
             out.add(KEY, 2);
         }
@@ -298,8 +302,7 @@ public class StorageBusStorageFunctionalTest {
         }
     }
 
-    private static final class ReportingStorage
-            implements MEStorage, AmountIndexedStorage, ExactDeltaStorage, DebugPolledExternalStorage {
+    private static final class ReportingStorage implements ObservableStorage, DebugPolledExternalStorage {
 
         private @Nullable StorageChangeSink sink;
 

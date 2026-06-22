@@ -46,6 +46,8 @@ import net.minecraft.world.World;
 import net.minecraftforge.common.util.Constants.NBT;
 import net.minecraftforge.common.util.ForgeDirection;
 
+import org.jspecify.annotations.Nullable;
+
 import com.glodblock.github.common.parts.PartFluidInterface;
 import com.glodblock.github.common.parts.PartFluidP2PInterface;
 import com.glodblock.github.common.tile.TileFluidInterface;
@@ -93,6 +95,8 @@ import appeng.api.storage.IMEStorageAccess;
 import appeng.api.storage.IStorageMonitorable;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.NetworkStorageAccess;
+import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.data.IAEFluidStack;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
@@ -155,7 +159,7 @@ public class DualityInterface
     private final AppEngInternalInventory patterns = new AppEngInternalInventory(this, NUMBER_OF_PATTERN_SLOTS * 4);
     private WrapperInvSlot slotInv = new WrapperInvSlot(this.storage);
     private final MutableMEStorage networkInventory = new MutableMEStorage(NullMEStorage.INSTANCE);
-    private final AmountIndexedStorage interfaceInventory = new InterfaceMEStorage();
+    private final ObservableStorage interfaceInventory = new InterfaceMEStorage();
     private final MEStorage craftingLockStorage = new CraftingLockStorage();
     private final UpgradeInventory upgrades;
     private boolean hasConfig = false;
@@ -968,10 +972,12 @@ public class DualityInterface
     }
 
     @Override
-    public AmountIndexedStorage getStorage(final BaseActionSource source) {
+    public ObservableStorage getStorage(final BaseActionSource source) {
         IStorageMonitorable monitorable = this.getMonitorable(ForgeDirection.UNKNOWN, source);
         AmountIndexedStorage storage = monitorable.getInventory();
-        return storage == this.networkInventory ? null : storage;
+        return storage instanceof ObservableStorage observableStorage && storage != this.networkInventory
+                ? observableStorage
+                : null;
     }
 
     @Override
@@ -1752,7 +1758,9 @@ public class DualityInterface
         }
     }
 
-    private class InterfaceMEStorage implements MEStorage, AmountIndexedStorage {
+    private class InterfaceMEStorage implements MEStorage, ObservableStorage {
+
+        private @Nullable StorageChangeSink changeSink;
 
         @Override
         public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
@@ -1764,7 +1772,11 @@ public class DualityInterface
             ItemStack input = itemKey.toStack(amount);
             ItemStack leftover = mode == Actionable.SIMULATE ? new AdaptorIInventory(storage).simulateAdd(input)
                     : new AdaptorIInventory(storage).addItems(input);
-            return leftover == null ? input.stackSize : input.stackSize - leftover.stackSize;
+            long inserted = leftover == null ? input.stackSize : input.stackSize - leftover.stackSize;
+            if (inserted > 0 && mode == Actionable.MODULATE) {
+                recordDirtyKey(what);
+            }
+            return inserted;
         }
 
         @Override
@@ -1778,7 +1790,11 @@ public class DualityInterface
             ItemStack extracted = mode == Actionable.SIMULATE
                     ? new AdaptorIInventory(storage).simulateRemove(requested, itemKey.toStack(requested), null)
                     : new AdaptorIInventory(storage).removeItems(requested, itemKey.toStack(requested), null);
-            return extracted == null ? 0 : extracted.stackSize;
+            long extractedAmount = extracted == null ? 0 : extracted.stackSize;
+            if (extractedAmount > 0 && mode == Actionable.MODULATE) {
+                recordDirtyKey(what);
+            }
+            return extractedAmount;
         }
 
         @Override
@@ -1812,8 +1828,20 @@ public class DualityInterface
         }
 
         @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.changeSink = sink;
+        }
+
+        @Override
         public IChatComponent getDescription() {
             return new ChatComponentText("Interface Storage");
+        }
+
+        private void recordDirtyKey(AEKey key) {
+            StorageChangeSink sink = this.changeSink;
+            if (sink != null) {
+                sink.recordDirtyKey(key);
+            }
         }
     }
 

@@ -17,6 +17,8 @@ import appeng.api.networking.storage.IStorageAmountWatcherHost;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.core.AELog;
+import appeng.me.storage.NetworkStorage;
+import appeng.me.storage.StorageAmountQueryContext;
 import appeng.util.AEStackTypeFilter;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
@@ -27,6 +29,7 @@ public class StorageMonitor implements MEStorage, StorageChangeListener {
     private final AmountIndexedStorage storage;
     private final AmountIndex amountIndex = new AmountIndex();
     private final DirtyAccumulator dirty = new DirtyAccumulator();
+    private final StorageAmountQueryContext amountQueryContext = new StorageAmountQueryContext();
     private final WatchRegistry watchRegistry = new WatchRegistry(
             this.amountIndex,
             this::markWatchedKeyDirty,
@@ -68,7 +71,7 @@ public class StorageMonitor implements MEStorage, StorageChangeListener {
     }
 
     public long getStoredAmount(AEKey key) {
-        flushPendingChanges(true);
+        flushPendingKeyChanges(key);
         return this.amountIndex.getAmount(key);
     }
 
@@ -162,7 +165,7 @@ public class StorageMonitor implements MEStorage, StorageChangeListener {
         for (int i = 0; i < copiedKeyCount; i++) {
             AEKey key = this.watchedKeyBuffer[i];
             long oldAmount = this.amountIndex.getAmount(key);
-            long newAmount = this.amountIndex.updateAmount(key, this.storage.getStoredAmount(key));
+            long newAmount = this.amountIndex.updateAmount(key, resolveStoredAmount(key));
             if (oldAmount != newAmount) {
                 this.stats.recordDirtyKeyChanged();
                 this.amountWatchersDirty = true;
@@ -185,7 +188,7 @@ public class StorageMonitor implements MEStorage, StorageChangeListener {
         this.stats.startDirtyKeyFlush(this.dirty.dirtyKeys().size());
         for (AEKey key : this.dirty.dirtyKeys()) {
             long oldAmount = this.amountIndex.getAmount(key);
-            long newAmount = this.amountIndex.updateAmount(key, this.storage.getStoredAmount(key));
+            long newAmount = this.amountIndex.updateAmount(key, resolveStoredAmount(key));
             if (oldAmount != newAmount) {
                 this.stats.recordDirtyKeyChanged();
                 this.amountWatchersDirty = true;
@@ -216,6 +219,67 @@ public class StorageMonitor implements MEStorage, StorageChangeListener {
             this.dirty.finishDrainedExactDeltas(exactDeltas);
         }
         this.stats.recordExactFlush(pendingKeyCount, changedKeyCount);
+    }
+
+    private void flushPendingKeyChanges(AEKey key) {
+        if (this.flushingPendingChanges || this.deliveringWatcherUpdates || this.evaluatingAmountWatchers) {
+            return;
+        }
+
+        boolean keyChanged = false;
+        this.flushingPendingChanges = true;
+        try {
+            if (this.dirty.isFullDirty()) {
+                keyChanged |= updateKeyFromStorage(key);
+            } else if (this.dirty.removeDirtyKey(key)) {
+                keyChanged |= updateKeyFromStorage(key);
+            }
+
+            long delta = this.dirty.removeExactDelta(key);
+            if (delta != 0) {
+                long oldAmount = this.amountIndex.getAmount(key);
+                long newAmount = this.amountIndex.updateAmount(key, oldAmount + delta);
+                if (oldAmount != newAmount) {
+                    keyChanged = true;
+                    postWatcherUpdate(key, newAmount);
+                }
+            }
+        } finally {
+            this.flushingPendingChanges = false;
+        }
+
+        deliverWatcherUpdates();
+        if (keyChanged && this.watchRegistry.hasAmountWatchers()) {
+            if (this.dirty.isFullDirty() && this.watchRegistry.requiresCompleteIndex()) {
+                this.evaluatingAmountWatchers = true;
+                try {
+                    this.watchRegistry.evaluateExactAmountWatchers(key, this.amountIndex);
+                } finally {
+                    this.evaluatingAmountWatchers = false;
+                }
+            } else {
+                this.amountWatchersDirty = true;
+                evaluateAmountWatchers();
+            }
+        }
+    }
+
+    private boolean updateKeyFromStorage(AEKey key) {
+        long oldAmount = this.amountIndex.getAmount(key);
+        long newAmount = this.amountIndex.updateAmount(key, resolveStoredAmount(key));
+        if (oldAmount == newAmount) {
+            return false;
+        }
+        postWatcherUpdate(key, newAmount);
+        return true;
+    }
+
+    private long resolveStoredAmount(AEKey key) {
+        if (this.storage instanceof NetworkStorage networkStorage) {
+            this.amountQueryContext.reset();
+            return networkStorage.getStoredAmount(key, this.amountQueryContext);
+        }
+        return this.storage.getStoredAmount(key);
     }
 
     private void postWatcherUpdate(AEKey what, long newAmount) {

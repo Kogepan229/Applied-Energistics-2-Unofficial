@@ -16,9 +16,12 @@ import org.junit.jupiter.api.Test;
 import appeng.api.networking.events.MENetworkEventSubscribe;
 import appeng.api.networking.events.MENetworkPowerStatusChange;
 import appeng.api.networking.storage.IStorageGrid;
+import appeng.api.stacks.AEKey;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.IStorageScanProvider;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.StorageMounts;
 import appeng.api.storage.StorageScanTargets;
 import appeng.api.storage.data.IAEStackType;
@@ -114,7 +117,7 @@ public class GridStorageCacheFunctionalTest {
 
     private static class TestStorageProvider extends MockGridMachine implements IStorageProvider {
 
-        private final MEStorage storage;
+        private final ObservableStorage storage;
         private int mounts;
 
         private TestStorageProvider(String name) {
@@ -163,13 +166,21 @@ public class GridStorageCacheFunctionalTest {
         }
     }
 
-    private static final class NamedStorage implements MEStorage {
+    private static final class NamedStorage implements ObservableStorage {
 
         private final String name;
 
         private NamedStorage(String name) {
             this.name = name;
         }
+
+        @Override
+        public long getStoredAmount(AEKey key) {
+            return 0;
+        }
+
+        @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {}
 
         @Override
         public IChatComponent getDescription() {

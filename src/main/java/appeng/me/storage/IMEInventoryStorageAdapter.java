@@ -10,19 +10,21 @@ import appeng.api.config.Actionable;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.IMEInventory;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.storage.data.IItemList;
 import appeng.util.IterationCounter;
 
-public final class IMEInventoryStorageAdapter implements MEStorage, AmountIndexedStorage {
+public final class IMEInventoryStorageAdapter implements MEStorage, ObservableStorage {
 
     private final IMEInventory inventory;
     private final IAEStackType<?> type;
     private final IChatComponent description;
+    private @Nullable StorageChangeSink changeSink;
 
     public IMEInventoryStorageAdapter(IMEInventory inventory, IAEStackType<?> type, IChatComponent description) {
         this.inventory = Objects.requireNonNull(inventory, "inventory");
@@ -38,7 +40,11 @@ public final class IMEInventoryStorageAdapter implements MEStorage, AmountIndexe
             return 0;
         }
         IAEStack<?> leftover = this.inventory.injectItems(stack, mode, source);
-        return leftover == null ? amount : amount - leftover.getStackSize();
+        long inserted = leftover == null ? amount : amount - leftover.getStackSize();
+        if (inserted > 0 && mode == Actionable.MODULATE) {
+            recordDirtyKey(what);
+        }
+        return inserted;
     }
 
     @Override
@@ -49,7 +55,11 @@ public final class IMEInventoryStorageAdapter implements MEStorage, AmountIndexe
             return 0;
         }
         IAEStack<?> extracted = this.inventory.extractItems(stack, mode, source);
-        return extracted == null ? 0 : extracted.getStackSize();
+        long extractedAmount = extracted == null ? 0 : extracted.getStackSize();
+        if (extractedAmount > 0 && mode == Actionable.MODULATE) {
+            recordDirtyKey(what);
+        }
+        return extractedAmount;
     }
 
     @Override
@@ -78,8 +88,20 @@ public final class IMEInventoryStorageAdapter implements MEStorage, AmountIndexe
     }
 
     @Override
+    public void setChangeSink(@Nullable StorageChangeSink sink) {
+        this.changeSink = sink;
+    }
+
+    @Override
     public IChatComponent getDescription() {
         return this.description;
+    }
+
+    private void recordDirtyKey(AEKey key) {
+        StorageChangeSink sink = this.changeSink;
+        if (sink != null) {
+            sink.recordDirtyKey(key);
+        }
     }
 
     @Nullable

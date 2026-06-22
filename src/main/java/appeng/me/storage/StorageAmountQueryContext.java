@@ -11,6 +11,10 @@ public final class StorageAmountQueryContext {
 
     private final Set<NetworkStorage> visitedNetworks = Collections.newSetFromMap(new IdentityHashMap<>());
 
+    public void reset() {
+        this.visitedNetworks.clear();
+    }
+
     boolean enter(NetworkStorage network) {
         return this.visitedNetworks.add(network);
     }

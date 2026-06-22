@@ -23,8 +23,8 @@ import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.stacks.AEFluidKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.ObservableStorage;
 import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.data.IAEFluidStack;
 import appeng.api.storage.data.IItemList;
@@ -33,9 +33,8 @@ import appeng.util.item.AEFluidStack;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 @NullMarked
-public final class ExternalFluidStorage
-        implements MEStorage, AmountIndexedStorage, TickingMEStorage, ExternalStorageChangeNotifier,
-        DebugPolledExternalStorage {
+public final class ExternalFluidStorage implements MEStorage, ObservableStorage, TickingMEStorage,
+        ExternalStorageChangeNotifier, DebugPolledExternalStorage {
 
     private static boolean wrongFluidRemovedWarnIssued;
 
@@ -44,6 +43,7 @@ public final class ExternalFluidStorage
     private IItemList<IAEFluidStack> cache = AEApi.instance().storage().createFluidList();
     private StorageFilter mode = StorageFilter.EXTRACTABLE_ONLY;
     private @Nullable Runnable changeListener;
+    private @Nullable StorageChangeSink changeSink;
     private boolean initialized;
     private boolean cacheDirty;
 
@@ -71,6 +71,7 @@ public final class ExternalFluidStorage
         int filled = this.handler.fill(this.side, fluidKey.toStack(amount), mode == Actionable.MODULATE);
         if (filled > 0 && mode == Actionable.MODULATE) {
             markCacheDirty();
+            recordDirtyKey(what);
         }
         return filled;
     }
@@ -118,6 +119,7 @@ public final class ExternalFluidStorage
 
         if (mode == Actionable.MODULATE) {
             markCacheDirty();
+            recordDirtyKey(what);
         }
         return removed.amount;
     }
@@ -149,6 +151,11 @@ public final class ExternalFluidStorage
     @Override
     public IChatComponent getDescription() {
         return new ChatComponentText("External Fluid Storage");
+    }
+
+    @Override
+    public void setChangeSink(@Nullable StorageChangeSink sink) {
+        this.changeSink = sink;
     }
 
     @Override
@@ -220,6 +227,13 @@ public final class ExternalFluidStorage
         Runnable listener = this.changeListener;
         if (listener != null) {
             listener.run();
+        }
+    }
+
+    private void recordDirtyKey(AEKey key) {
+        StorageChangeSink sink = this.changeSink;
+        if (sink != null) {
+            sink.recordDirtyKey(key);
         }
     }
 

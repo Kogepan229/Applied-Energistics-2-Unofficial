@@ -65,6 +65,7 @@ import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.IStorageScanProvider;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.NetworkStorageAccess;
+import appeng.api.storage.ObservableStorage;
 import appeng.api.storage.StorageMountOptions;
 import appeng.api.storage.StorageMounts;
 import appeng.api.storage.StorageName;
@@ -458,8 +459,7 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
 
         pollConnectedStorage();
 
-        if (wasConnected != this.hasConnectedStorage()
-                || this.hasConnectedStorage() != this.storageMounted
+        if (wasConnected != this.hasConnectedStorage() || this.hasConnectedStorage() != this.storageMounted
                 || previousLinkedNetwork != this.mountedStorage.getLinkedNetwork()
                 || this.mountedPriority != this.priority
                 || this.mountedSticky != this.isSticky()) {
@@ -612,8 +612,8 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
 
         final IExternalStorageHandler esh = AEApi.instance().registries().externalStorage()
                 .getHandler(target, side, keyType, this.mySrc);
-        AmountIndexedStorage storage = esh == null ? null : esh.getStorage(target, side, keyType, this.mySrc);
-        return storage == null ? null : new ConnectedStorage(storage, null);
+        ObservableStorage storage = esh == null ? null : esh.getStorage(target, side, keyType, this.mySrc);
+        return storage == null ? null : ConnectedStorage.local(storage);
     }
 
     private @Nullable ConnectedStorage getCapabilityStorage(TileEntity target, ForgeDirection side) {
@@ -621,15 +621,15 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
         if (networkAccess != null) {
             NetworkStorageAccess storage = networkAccess.getNetworkStorage(this.mySrc);
             if (storage != null) {
-                return new ConnectedStorage(storage.storage(), storage.networkStorage());
+                return ConnectedStorage.linked(storage.storage(), storage.networkStorage());
             }
         }
 
         IMEStorageAccess storageAccess = Capabilities.getCapability(target, IMEStorageAccess.class, side);
         if (storageAccess != null) {
-            AmountIndexedStorage storage = storageAccess.getStorage(this.mySrc);
+            ObservableStorage storage = storageAccess.getStorage(this.mySrc);
             if (storage != null) {
-                return new ConnectedStorage(storage, null);
+                return ConnectedStorage.local(storage);
             }
         }
 
@@ -667,8 +667,8 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
 
         storageMounts.mount(
                 this.mountedStorage,
-                StorageMountOptions.builder().priority(this.priority)
-                        .sticky(this.isSticky()).bridge(this.mountedStorage).build());
+                StorageMountOptions.builder().priority(this.priority).sticky(this.isSticky())
+                        .bridge(this.mountedStorage).build());
         this.storageMounted = true;
         this.mountedPriority = this.priority;
         this.mountedSticky = this.isSticky();
@@ -688,8 +688,7 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
 
     private void applyStorageSettings() {
         this.mountedStorage.setDebugSource(this.getDebugSource());
-        this.mountedStorage.setDelegateStorage(this.connectedStorage);
-        this.mountedStorage.setLinkedNetwork(this.linkedNetwork);
+        this.mountedStorage.setConnectedStorage(this.connectedStorage, this.linkedNetwork);
 
         final AccessRestriction currentAccess = (AccessRestriction) this.getConfigManager().getSetting(Settings.ACCESS);
         final IncludeExclude partitionMode = this.getInstalledUpgrades(Upgrades.INVERTER) > 0 ? IncludeExclude.BLACKLIST
@@ -781,6 +780,14 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
 
         private final AmountIndexedStorage storage;
         private final @Nullable NetworkStorage linkedNetwork;
+
+        private static ConnectedStorage local(ObservableStorage storage) {
+            return new ConnectedStorage(storage, null);
+        }
+
+        private static ConnectedStorage linked(AmountIndexedStorage storage, NetworkStorage linkedNetwork) {
+            return new ConnectedStorage(storage, linkedNetwork);
+        }
 
         private ConnectedStorage(AmountIndexedStorage storage, @Nullable NetworkStorage linkedNetwork) {
             this.storage = storage;

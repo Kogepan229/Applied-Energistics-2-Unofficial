@@ -95,7 +95,7 @@ Level Maintainer は exact key を最大 5 件見るだけなので、次のい�
 - storage amount は full `KeyCounter` ではなく、`IStorageGrid.getStoredAmount(AEKey)` で対象 key だけ読む。
 
 ThE はこの profile では matching frame が 0 だったため、今回の優先度は低い。
-ただし Essentia storage も管理下 addon として、`ExactDeltaStorage` / `AmountIndexedStorage` / dirty-key 契約へ
+ただし Essentia storage も管理下 addon として、`ObservableStorage` / `AmountIndexedStorage` / dirty-key 契約へ
 同時移行する必要がある。
 
 Crafting CPU は AE2 内で最大の AE2 負荷で、`CraftingCPUCluster.executeCrafting` が 1200 ms、
@@ -279,7 +279,7 @@ watcher や level emitter が key 単位で必要とする full amount は、sto
 外部 storage の性能特性を表すため、追加 interface を用意する。
 
 ```java
-public interface ExactDeltaStorage extends MEStorage {
+public interface ObservableStorage extends AmountIndexedStorage {
     void setChangeSink(StorageChangeSink sink);
 }
 
@@ -304,7 +304,7 @@ public interface LegacyPolledStorage extends MEStorage {
 
 扱いは次の優先順にする。
 
-1. `ExactDeltaStorage`: storage から exact delta を受け取る。
+1. `ObservableStorage`: mounted storage から exact delta / dirty key / full dirty を受け取る。
 2. `VersionedEnumerableStorage`: revision と changed key を使って部分更新する。
 3. `LegacyPolledStorage`: 管理外 storage 用に server end の poll / full scan で差分を取る。
 4. 何も実装しない storage: 管理外 fallback として構造変更時または低頻度 poll だけで full scan する。
@@ -312,6 +312,13 @@ public interface LegacyPolledStorage extends MEStorage {
 AE2 本体、ae2fc、ThE など管理下の addon storage は 1 または 2 へ移行する。
 `LegacyPolledStorage` は vanilla inventory や管理外 mod 用の隔離 fallback であり、
 AE2 addon が dirty hint を出せない前提にはしない。
+
+`ObservableStorage` は mounted storage の契約である。
+`Actionable.MODULATE` の insert / extract で visible amount が変わる場合、storage は method return 前に
+`StorageChangeSink` へ exact delta、dirty key、または full dirty を報告しなければならない。
+void cell、formation plane、creative cell のように visible amount が変わらない storage は no-op sink でよい。
+`NetworkStorage` は observable storage に対して before / after `getStoredAmount` fallback を行わない。
+通知漏れは管理下 addon の bug として扱い、debug validation で検出する。
 
 ## NetworkStorage
 
@@ -328,12 +335,14 @@ insert は全量一覧を作らず、mount list と filter だけで実行する
 2. sticky / preferred storage を見る。
 3. priority group ごとに preferred pass を見る。
 4. 同じ priority group の fallback pass を見る。
-5. `Actionable.MODULATE` で実際に入った visible amount だけ dirty delta に記録する。
+5. `Actionable.MODULATE` で visible amount が変わった storage は、接続済み `StorageChangeSink` へ変更を報告する。
 
 重要なのは、insert の最後で watcher に直接通知しないこと。
-canonical `AEKey` を使って `dirty.add(what, insertedDelta)` だけを行い、flush に任せる。
+canonical `AEKey` を使った exact delta / dirty key / full dirty を network の dirty accumulator に記録し、flush に任せる。
 
-extract は低 priority 側から取り出す。取り出せた visible amount を `dirty.add(what, -extracted)` として記録する。
+extract は低 priority 側から取り出す。
+取り出しで visible amount が変わった storage は insert と同じく `StorageChangeSink` へ変更を報告する。
+`NetworkStorage` は変更量を推測するために mounted storage の前後 amount を読まない。
 
 `Actionable.SIMULATE` は revision を進めない。dirty にも記録しない。
 
@@ -724,7 +733,7 @@ hot path では次を禁止する。
 ### Phase 3: dirty accumulator 導入
 
 - 移行中は既存 `StorageMonitor` に dirty accumulator を追加して挙動を切り替える。
-- insert / extract から exact delta を記録する。
+- managed mounted storage は `ObservableStorage` として insert / extract 中に exact delta / dirty key / full dirty を報告する。
 - watcher 通知は flush に寄せる。
 - まだ full scan fallback は残す。
 - dirty は canonical `AEKey` ベースで coalesce し、flush 後も map capacity を保持する。
@@ -799,8 +808,8 @@ Phase 9 では、Phase 1-7 の成果を壊さず、最終設計の責務分解�
   例: `ContainerMEMonitorable.getAvailableStack`、targeted container/tool probe、capability total、export bus availability。
 - I/O Port など明示的に全内容列挙が必要な経路は complete-list read として残すが、priority traversal 内の
   per-loop `HashSet` / temporary `KeyCounter` を reusable scratch へ置き換える。
-- managed addon storage 向けに `ExactDeltaStorage` / dirty-key 契約の未移行箇所を洗い出し、
-  AE2 core だけが exact delta へ対応している中途半端な状態を解消する。
+- managed addon storage 向けに `ObservableStorage` / dirty-key 契約の未移行箇所を洗い出し、
+  AE2 core だけが change sink 通知へ対応している中途半端な状態を解消する。
 - allocation profile で、idle terminal、keyed watcher tick、single-key insert/extract、Storage Bus subnet projection の
   object allocation が changed key 数または明示的 complete-list read にだけ比例することを確認する。
 
@@ -814,7 +823,7 @@ Phase 9 では、Phase 1-7 の成果を壊さず、最終設計の責務分解�
 | terminal open | container が backing storage を直接 full scan | cached inventory から full `TerminalInventoryEntry` を送る |
 | terminal 検索・ソート・ページング | client `ItemRepo` で処理 | client `ItemRepo` で処理 |
 | storage bus subnet | 再帰 tree build + final collapse | revision 差分 propagation |
-| 管理下 addon storage | addon 側実装次第で同期 scan | exact delta または revision dirty |
+| 管理下 addon storage | addon 側実装次第で同期 scan | `ObservableStorage` の exact delta / dirty key / full dirty |
 | 管理外 external inventory | scan が大きいと tick spike | server end poll / full scan |
 | watcher 多数 | mutation ごとに watcher set copy / notify | changed key ごとに subscriber array を直接走査 |
 

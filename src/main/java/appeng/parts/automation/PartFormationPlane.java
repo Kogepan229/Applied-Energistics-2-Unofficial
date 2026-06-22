@@ -49,9 +49,10 @@ import appeng.api.config.Upgrades;
 import appeng.api.config.YesNo;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKey;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.StorageMountOptions;
 import appeng.api.storage.StorageMounts;
 import appeng.api.storage.data.IAEItemStack;
@@ -65,7 +66,7 @@ import appeng.util.prioritylist.IPartitionList;
 
 public class PartFormationPlane extends PartBaseFormationPlane implements IStorageProvider {
 
-    private final AmountIndexedStorage storage = new InWorldStorage();
+    private final ObservableStorage storage = new InWorldStorage();
     private IncludeExclude partitionMode = IncludeExclude.WHITELIST;
     private IPartitionList partitionList = DefaultPriorityList.INSTANCE;
     private EntityPlayer owner = null;
@@ -361,7 +362,7 @@ public class PartFormationPlane extends PartBaseFormationPlane implements IStora
     }
 
     @NullMarked
-    private class InWorldStorage implements AmountIndexedStorage {
+    private class InWorldStorage implements ObservableStorage {
 
         @Override
         public boolean isPreferredStorageFor(AEKey what, BaseActionSource source) {
@@ -394,6 +395,9 @@ public class PartFormationPlane extends PartBaseFormationPlane implements IStora
         public IChatComponent getDescription() {
             return new ChatComponentText(PartFormationPlane.this.getItemStack().getDisplayName());
         }
+
+        @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {}
 
         private @Nullable IAEItemStack toItemStack(AEKey what, long amount) {
             final IAEStack<?> stack = what.toAEStack(amount);

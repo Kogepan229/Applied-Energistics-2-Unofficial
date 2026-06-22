@@ -28,8 +28,8 @@ import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.AmountIndexedStorage;
-import appeng.api.storage.ExactDeltaStorage;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.ObservableStorage;
 import appeng.api.storage.StorageCell;
 import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.StorageFullChangeReason;
@@ -44,6 +44,7 @@ import appeng.me.storage.CreativeCellInventory;
 import appeng.me.storage.DelegatingMEStorage;
 import appeng.me.storage.NetworkBridge;
 import appeng.me.storage.NetworkStorage;
+import appeng.me.storage.NullMEStorage;
 import appeng.me.storage.StorageBusStorage;
 import appeng.me.storage.VoidCellInventory;
 import appeng.test.mockme.MockGrid;
@@ -240,6 +241,17 @@ public class StorageMonitorFunctionalTest {
         assertEquals(0, host.notifications);
         assertEquals(1, monitor.getFullRebuildCount());
         assertEquals(1, monitor.getLastFullRebuildKeyCount());
+    }
+
+    @Test
+    public void fullDirtyExactAmountDemandReadResolvesOnlyRequestedKey() {
+        MutableStorage backingStorage = new MutableStorage(10);
+        StorageMonitor monitor = new StorageMonitor(backingStorage);
+
+        assertEquals(10, monitor.getStoredAmount(KEY));
+
+        assertEquals(0, backingStorage.scans);
+        assertEquals(0, monitor.getFullRebuildCount());
     }
 
     @Test
@@ -633,7 +645,7 @@ public class StorageMonitorFunctionalTest {
         MutableStorage childStorage = new MutableStorage(7);
         NetworkStorage child = networkWith(childStorage);
         StorageBusStorage storageBus = new StorageBusStorage();
-        storageBus.setLinkedNetwork(child);
+        storageBus.setConnectedStorage(NullMEStorage.INSTANCE, child);
         NetworkStorage root = networkWith(rootStorage);
         root.mount(storageBus, StorageMountOptions.builder().bridge(storageBus).build());
         StorageMonitor monitor = monitorFor(root);
@@ -665,7 +677,7 @@ public class StorageMonitorFunctionalTest {
         NetworkStorage oldChild = networkWith(oldChildStorage);
         NetworkStorage newChild = networkWith(newChildStorage);
         StorageBusStorage storageBus = new StorageBusStorage();
-        storageBus.setLinkedNetwork(oldChild);
+        storageBus.setConnectedStorage(NullMEStorage.INSTANCE, oldChild);
         NetworkStorage root = networkWith(rootStorage);
         root.mount(storageBus, StorageMountOptions.builder().bridge(storageBus).build());
         StorageMonitor monitor = monitorFor(root);
@@ -677,7 +689,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(0, newChildStorage.scans);
         host.resetNotifications();
 
-        storageBus.setLinkedNetwork(newChild);
+        storageBus.setConnectedStorage(NullMEStorage.INSTANCE, newChild);
         monitor.onTick();
 
         assertEquals(21, host.lastAmount);
@@ -745,6 +757,28 @@ public class StorageMonitorFunctionalTest {
         assertEquals(1, monitor.getExactFlushCount());
         assertEquals(1, monitor.getLastExactFlushPendingKeyCount());
         assertEquals(1, monitor.getLastExactFlushChangedKeyCount());
+    }
+
+    @Test
+    public void mountedStorageCanReportDifferentChangedKeyDuringNetworkMutation() {
+        MultiKeyReportingStorage reportingStorage = new MultiKeyReportingStorage(10, 20);
+        NetworkStorage network = networkWith(reportingStorage);
+        StorageMonitor monitor = monitorFor(network);
+        RecordingWatcherHost keyHost = watchKey(monitor, KEY);
+        RecordingWatcherHost otherHost = watchKey(monitor, OTHER_KEY);
+
+        assertEquals(10, monitor.getCachedStacks().get(KEY));
+        assertEquals(20, monitor.getCachedStacks().get(OTHER_KEY));
+        keyHost.resetNotifications();
+        otherHost.resetNotifications();
+
+        assertEquals(5, network.insert(KEY, 5, Actionable.MODULATE, SOURCE));
+        monitor.onTick();
+
+        assertEquals(15, keyHost.lastAmount);
+        assertEquals(23, otherHost.lastAmount);
+        assertEquals(1, keyHost.notifications);
+        assertEquals(1, otherHost.notifications);
     }
 
     @Test
@@ -1253,11 +1287,11 @@ public class StorageMonitorFunctionalTest {
         assertEquals(1, host.notifications);
     }
 
-    private static NetworkStorage networkWith(AmountIndexedStorage storage) {
+    private static NetworkStorage networkWith(ObservableStorage storage) {
         return networkWith(storage, StorageMountOptions.priority(0));
     }
 
-    private static NetworkStorage networkWith(AmountIndexedStorage storage, StorageMountOptions options) {
+    private static NetworkStorage networkWith(ObservableStorage storage, StorageMountOptions options) {
         NetworkStorage network = new NetworkStorage(new MockGrid());
         network.mount(storage, options);
         return network;
@@ -1283,10 +1317,11 @@ public class StorageMonitorFunctionalTest {
         return host;
     }
 
-    private static final class MutableStorage implements MEStorage, AmountIndexedStorage {
+    private static final class MutableStorage implements MEStorage, ObservableStorage {
 
         private long amount;
         private int scans;
+        private @Nullable StorageChangeSink sink;
 
         private MutableStorage(long amount) {
             this.amount = amount;
@@ -1298,12 +1333,20 @@ public class StorageMonitorFunctionalTest {
         }
 
         @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
+        }
+
+        @Override
         public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
             if (!KEY.equals(what)) {
                 return 0;
             }
             if (mode == Actionable.MODULATE) {
                 this.amount += amount;
+                if (this.sink != null) {
+                    this.sink.recordExactDelta(what, amount);
+                }
             }
             return amount;
         }
@@ -1316,6 +1359,9 @@ public class StorageMonitorFunctionalTest {
             long extracted = Math.min(this.amount, amount);
             if (mode == Actionable.MODULATE) {
                 this.amount -= extracted;
+                if (this.sink != null) {
+                    this.sink.recordExactDelta(what, -extracted);
+                }
             }
             return extracted;
         }
@@ -1334,12 +1380,13 @@ public class StorageMonitorFunctionalTest {
         }
     }
 
-    private static final class CapacityStorage implements MEStorage, AmountIndexedStorage {
+    private static final class CapacityStorage implements MEStorage, ObservableStorage {
 
         private long amount;
         private final long capacity;
         private final boolean preferred;
         private int scans;
+        private @Nullable StorageChangeSink sink;
 
         private CapacityStorage(long amount, long capacity, boolean preferred) {
             this.amount = amount;
@@ -1358,6 +1405,11 @@ public class StorageMonitorFunctionalTest {
         }
 
         @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
+        }
+
+        @Override
         public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
             if (!KEY.equals(what)) {
                 return 0;
@@ -1365,6 +1417,9 @@ public class StorageMonitorFunctionalTest {
             long inserted = Math.min(amount, this.capacity - this.amount);
             if (mode == Actionable.MODULATE) {
                 this.amount += inserted;
+                if (this.sink != null) {
+                    this.sink.recordExactDelta(what, inserted);
+                }
             }
             return inserted;
         }
@@ -1377,6 +1432,9 @@ public class StorageMonitorFunctionalTest {
             long extracted = Math.min(this.amount, amount);
             if (mode == Actionable.MODULATE) {
                 this.amount -= extracted;
+                if (this.sink != null) {
+                    this.sink.recordExactDelta(what, -extracted);
+                }
             }
             return extracted;
         }
@@ -1395,10 +1453,11 @@ public class StorageMonitorFunctionalTest {
         }
     }
 
-    private static final class NonIndexedMutableStorage implements AmountIndexedStorage {
+    private static final class NonIndexedMutableStorage implements ObservableStorage {
 
         private long amount;
         private int scans;
+        private @Nullable StorageChangeSink sink;
 
         private NonIndexedMutableStorage(long amount) {
             this.amount = amount;
@@ -1411,8 +1470,16 @@ public class StorageMonitorFunctionalTest {
             }
             if (mode == Actionable.MODULATE) {
                 this.amount += amount;
+                if (this.sink != null) {
+                    this.sink.recordDirtyKey(what);
+                }
             }
             return amount;
+        }
+
+        @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
         }
 
         @Override
@@ -1434,7 +1501,7 @@ public class StorageMonitorFunctionalTest {
         }
     }
 
-    private static final class ReportingStorage implements MEStorage, AmountIndexedStorage, ExactDeltaStorage {
+    private static final class ReportingStorage implements MEStorage, ObservableStorage {
 
         private long amount;
         private final boolean reportExactDeltaDuringMutation;
@@ -1497,6 +1564,65 @@ public class StorageMonitorFunctionalTest {
         }
     }
 
+    private static final class MultiKeyReportingStorage implements MEStorage, ObservableStorage {
+
+        private long keyAmount;
+        private long otherAmount;
+        private @Nullable StorageChangeSink sink;
+
+        private MultiKeyReportingStorage(long keyAmount, long otherAmount) {
+            this.keyAmount = keyAmount;
+            this.otherAmount = otherAmount;
+        }
+
+        @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
+        }
+
+        @Override
+        public long getStoredAmount(AEKey key) {
+            if (KEY.equals(key)) {
+                return this.keyAmount;
+            }
+            if (OTHER_KEY.equals(key)) {
+                return this.otherAmount;
+            }
+            return 0;
+        }
+
+        @Override
+        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+            if (!KEY.equals(what)) {
+                return 0;
+            }
+            if (mode == Actionable.MODULATE) {
+                this.keyAmount += amount;
+                this.otherAmount += 3;
+                if (this.sink != null) {
+                    this.sink.recordExactDelta(KEY, amount);
+                    this.sink.recordExactDelta(OTHER_KEY, 3);
+                }
+            }
+            return amount;
+        }
+
+        @Override
+        public void getAvailableStacks(KeyCounter out) {
+            if (this.keyAmount > 0) {
+                out.add(KEY, this.keyAmount);
+            }
+            if (this.otherAmount > 0) {
+                out.add(OTHER_KEY, this.otherAmount);
+            }
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Multi Key Reporting Storage");
+        }
+    }
+
     private static final class TestDelegatingStorage extends DelegatingMEStorage {
 
         private TestDelegatingStorage(AmountIndexedStorage delegate) {
@@ -1508,9 +1634,10 @@ public class StorageMonitorFunctionalTest {
         }
     }
 
-    private static final class VoidLikeStorage implements MEStorage, AmountIndexedStorage {
+    private static final class VoidLikeStorage implements MEStorage, ObservableStorage {
 
         private int scans;
+        private @Nullable StorageChangeSink sink;
 
         @Override
         public long getStoredAmount(AEKey key) {
@@ -1518,8 +1645,17 @@ public class StorageMonitorFunctionalTest {
         }
 
         @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
+        }
+
+        @Override
         public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-            return KEY.equals(what) ? amount : 0;
+            long inserted = KEY.equals(what) ? amount : 0;
+            if (mode == Actionable.MODULATE && inserted > 0 && this.sink != null) {
+                this.sink.recordDirtyKey(what);
+            }
+            return inserted;
         }
 
         @Override
@@ -1533,9 +1669,10 @@ public class StorageMonitorFunctionalTest {
         }
     }
 
-    private static final class LinkedNetworkBridgeStorage implements AmountIndexedStorage, NetworkBridge {
+    private static final class LinkedNetworkBridgeStorage implements ObservableStorage, NetworkBridge {
 
         private final NetworkStorage linkedNetwork;
+        private @Nullable StorageChangeSink sink;
 
         private LinkedNetworkBridgeStorage(NetworkStorage linkedNetwork) {
             this.linkedNetwork = linkedNetwork;
@@ -1549,6 +1686,11 @@ public class StorageMonitorFunctionalTest {
         @Override
         public long getStoredAmount(AEKey key) {
             return this.linkedNetwork.getStoredAmount(key);
+        }
+
+        @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
         }
 
         @Override
