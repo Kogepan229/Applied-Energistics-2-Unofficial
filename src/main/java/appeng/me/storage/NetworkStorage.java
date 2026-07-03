@@ -167,37 +167,42 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
 
     @Override
     public long getStoredAmount(AEKey key) {
-        return getStoredAmount(key, new StorageAmountQueryContext());
+        return getStoredAmount(key, StorageAmountQueryContext.activeOrNew());
     }
 
     public long getStoredAmount(AEKey key, StorageAmountQueryContext context) {
-        if (!context.enter(this)) {
-            return 0;
-        }
+        StorageAmountQueryContext previousContext = StorageAmountQueryContext.activate(context);
+        try {
+            if (!context.enter(this)) {
+                return 0;
+            }
 
-        long amount = 0;
-        for (List<MountedStorage> priorityGroup : this.priorityInventory.values()) {
-            for (MountedStorage mount : priorityGroup) {
-                if (isQueuedForRemoval(mount.storage)) {
-                    continue;
-                }
-                NetworkBridge bridge = mount.bridge;
-                if (bridge != null) {
-                    NetworkStorage linkedNetwork = mount.linkedNetwork();
-                    if (linkedNetwork != null) {
-                        if (linkedNetwork != this) {
-                            amount += bridge.getStoredAmount(key, context);
-                        }
+            long amount = 0;
+            for (List<MountedStorage> priorityGroup : this.priorityInventory.values()) {
+                for (MountedStorage mount : priorityGroup) {
+                    if (isQueuedForRemoval(mount.storage)) {
                         continue;
                     }
+                    NetworkBridge bridge = mount.bridge;
+                    if (bridge != null) {
+                        NetworkStorage linkedNetwork = mount.linkedNetwork();
+                        if (linkedNetwork != null) {
+                            if (linkedNetwork != this) {
+                                amount += bridge.getStoredAmount(key, context);
+                            }
+                            continue;
+                        }
+                    }
+                    if (mount.isSelfNetworkLink()) {
+                        continue;
+                    }
+                    amount += mount.storage.getStoredAmount(key);
                 }
-                if (mount.isSelfNetworkLink()) {
-                    continue;
-                }
-                amount += mount.storage.getStoredAmount(key);
             }
+            return amount;
+        } finally {
+            StorageAmountQueryContext.restore(previousContext);
         }
-        return amount;
     }
 
     @Override
@@ -418,6 +423,10 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
 
     @Override
     public void getAvailableStacks(KeyCounter out) {
+        if (StorageGraphProjection.projectAvailableStacksInCurrentBranch(this, out)) {
+            return;
+        }
+
         if (!hasExternalNetworkLinks()) {
             this.getAvailableStacksDirect(out);
             return;

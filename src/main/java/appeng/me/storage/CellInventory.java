@@ -18,10 +18,10 @@ import javax.annotation.Nonnull;
 import net.minecraft.inventory.IInventory;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
-import net.minecraft.nbt.NBTBase;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.IChatComponent;
+import net.minecraftforge.common.util.Constants.NBT;
 
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -45,7 +45,6 @@ import appeng.api.storage.ISaveProvider;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageCell;
 import appeng.api.storage.StorageChangeSink;
-import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.tile.inventory.IAEStackInventory;
 import appeng.util.prioritylist.DefaultPriorityList;
@@ -204,22 +203,10 @@ public abstract class CellInventory implements ICellInventory {
         int x = 0;
 
         for (final Object2LongMap.Entry<AEKey> entry : this.cellStacks) {
-            final IAEStack<?> v = this.toCellStack(entry.getKey(), entry.getLongValue());
-            if (v == null) {
-                continue;
-            }
+            final AEKey key = entry.getKey();
             itemCount += entry.getLongValue();
 
-            final NBTBase c = this.tagCompound.getTag(STACK_SLOT + x);
-
-            if (c instanceof NBTTagCompound nbt) {
-                v.writeToNBT(nbt);
-            } else {
-                final NBTTagCompound g = new NBTTagCompound();
-                v.writeToNBT(g);
-                this.tagCompound.setTag(STACK_SLOT + x, g);
-            }
-
+            this.tagCompound.setTag(STACK_SLOT + x, key.toNBT());
             this.tagCompound.setLong(STACK_SLOT_COUNT + x, entry.getLongValue());
 
             x++;
@@ -258,18 +245,12 @@ public abstract class CellInventory implements ICellInventory {
         final int types = (int) this.getStoredItemTypes();
 
         for (int x = 0; x < types; x++) {
-            final IAEStack<?> ias = readStack(this.tagCompound.getCompoundTag(STACK_SLOT + x));
-            if (ias != null) {
-                ias.setStackSize(this.tagCompound.getLong(STACK_SLOT_COUNT + x));
-                final AEKey key = ias.getKey();
-                if (ias.getStackSize() > 0) {
-                    this.cellStacks.add(key, ias.getStackSize());
-                } else {
-                    // Dirty Compact for EC2
-                    ias.setStackSize(this.tagCompound.getCompoundTag(STACK_SLOT + x).getLong("Cnt"));
-                    if (ias.getStackSize() > 0) {
-                        this.cellStacks.add(key, ias.getStackSize());
-                    }
+            final NBTTagCompound stackTag = this.tagCompound.getCompoundTag(STACK_SLOT + x);
+            final AEKey key = this.readKey(stackTag);
+            if (key != null && this.canStore(key)) {
+                final long amount = this.tagCompound.getLong(STACK_SLOT_COUNT + x);
+                if (amount > 0) {
+                    this.cellStacks.add(key, amount);
                 }
             }
         }
@@ -280,7 +261,15 @@ public abstract class CellInventory implements ICellInventory {
         }
     }
 
-    protected abstract IAEStack<?> readStack(NBTTagCompound tag);
+    private @Nullable AEKey readKey(final NBTTagCompound tag) {
+        if (tag.hasKey(AEKey.TYPE_FIELD, NBT.TAG_STRING)) {
+            return AEKey.fromNBT(tag);
+        }
+
+        final NBTTagCompound typedTag = (NBTTagCompound) tag.copy();
+        typedTag.setString(AEKey.TYPE_FIELD, this.getStackType().getId());
+        return AEKey.fromNBT(typedTag);
+    }
 
     @Override
     @NullMarked
@@ -427,14 +416,6 @@ public abstract class CellInventory implements ICellInventory {
 
     private boolean canStore(AEKey what) {
         return this.getStackType().getId().equals(what.getType().getId());
-    }
-
-    private IAEStack<?> toCellStack(AEKey what, long amount) {
-        final IAEStack<?> stack = what.toAEStack(amount);
-        if (stack.getStackType() != this.getStackType()) {
-            return null;
-        }
-        return stack;
     }
 
     @Override

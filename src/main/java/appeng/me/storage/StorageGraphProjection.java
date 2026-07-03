@@ -28,6 +28,7 @@ public final class StorageGraphProjection {
     private final IdentityHashMap<NetworkStorage, SeenKeys> emittedKeys = new IdentityHashMap<>();
     private final IdentityHashMap<NetworkStorage, Map<Integer, SeenKeys>> emittedPriorityKeys = new IdentityHashMap<>();
     private final List<PriorityEntry> priorityEntries = new ArrayList<>();
+    private static final ThreadLocal<ProjectionContext> ACTIVE_CONTEXT = new ThreadLocal<>();
 
     private StorageGraphProjection(KeyCounter out) {
         this.out = out;
@@ -45,6 +46,21 @@ public final class StorageGraphProjection {
         new StorageGraphProjection(out).projectAvailableStacks(root, Branch.empty(), java.util.Optional.empty());
     }
 
+    static void projectAvailableStacks(NetworkStorage root, KeyCounter out,
+            java.util.Optional<Predicate<AEKey>> filter) {
+        new StorageGraphProjection(out).projectAvailableStacks(root, Branch.empty(), filter);
+    }
+
+    static boolean projectAvailableStacksInCurrentBranch(NetworkStorage network, KeyCounter out) {
+        ProjectionContext context = ACTIVE_CONTEXT.get();
+        if (context == null) {
+            return false;
+        }
+
+        new StorageGraphProjection(out).projectAvailableStacks(network, context.branch(), java.util.Optional.empty());
+        return true;
+    }
+
     public static void forEachAvailableStacksByPriority(NetworkStorage root, boolean ascendingPriority,
             EntryConsumer consumer) {
         StorageGraphProjection projection = new StorageGraphProjection(ascendingPriority, consumer);
@@ -60,6 +76,8 @@ public final class StorageGraphProjection {
         }
 
         boolean wasInUse = network.enterMountedStorageUse();
+        ProjectionContext previousContext = ACTIVE_CONTEXT.get();
+        ACTIVE_CONTEXT.set(new ProjectionContext(entered));
         try {
             for (NetworkStorage.StorageProjectionPlan.PriorityGroup group : network.getProjectionPlan()
                     .priorityGroups()) {
@@ -78,6 +96,11 @@ public final class StorageGraphProjection {
             }
             emitLocalStacks(network, getCompleteLocalStacks(network), filter.orElse(null));
         } finally {
+            if (previousContext == null) {
+                ACTIVE_CONTEXT.remove();
+            } else {
+                ACTIVE_CONTEXT.set(previousContext);
+            }
             network.exitMountedStorageUse(wasInUse);
         }
     }
@@ -122,6 +145,8 @@ public final class StorageGraphProjection {
         }
 
         boolean wasInUse = network.enterMountedStorageUse();
+        ProjectionContext previousContext = ACTIVE_CONTEXT.get();
+        ACTIVE_CONTEXT.set(new ProjectionContext(entered));
         try {
             for (NetworkStorage.StorageProjectionPlan.PriorityGroup group : network.getProjectionPlan()
                     .priorityGroups(this.ascendingPriority)) {
@@ -154,6 +179,11 @@ public final class StorageGraphProjection {
                         group);
             }
         } finally {
+            if (previousContext == null) {
+                ACTIVE_CONTEXT.remove();
+            } else {
+                ACTIVE_CONTEXT.set(previousContext);
+            }
             network.exitMountedStorageUse(wasInUse);
         }
     }
@@ -307,6 +337,19 @@ public final class StorageGraphProjection {
             this.key = key;
             this.amount = amount;
             this.priorityPath = priorityPath;
+        }
+    }
+
+    private static final class ProjectionContext {
+
+        private final Branch branch;
+
+        private ProjectionContext(Branch branch) {
+            this.branch = branch;
+        }
+
+        private Branch branch() {
+            return this.branch;
         }
     }
 }

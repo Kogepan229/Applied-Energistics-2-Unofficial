@@ -1,7 +1,6 @@
 package appeng.me.storage;
 
 import net.minecraft.item.ItemStack;
-import net.minecraft.nbt.NBTTagCompound;
 
 import com.glodblock.github.util.Util;
 
@@ -19,11 +18,6 @@ public class FluidCellInventory extends CellInventory {
 
     public FluidCellInventory(ItemStack o, ISaveProvider container2) throws AppEngException {
         super(o, container2);
-    }
-
-    @Override
-    protected IAEStack<?> readStack(NBTTagCompound tag) {
-        return AEFluidStack.loadFluidStackFromNBT(tag);
     }
 
     @Override

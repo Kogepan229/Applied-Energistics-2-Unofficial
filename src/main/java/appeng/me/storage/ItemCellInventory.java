@@ -1,7 +1,6 @@
 package appeng.me.storage;
 
 import net.minecraft.item.ItemStack;
-import net.minecraft.nbt.NBTTagCompound;
 
 import appeng.api.config.FuzzyMode;
 import appeng.api.exceptions.AppEngException;
@@ -9,7 +8,6 @@ import appeng.api.storage.ISaveProvider;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.tile.inventory.IAEStackInventory;
-import appeng.util.item.AEItemStack;
 import appeng.util.prioritylist.IPartitionList;
 import appeng.util.prioritylist.OreKeyFilter;
 
@@ -17,11 +15,6 @@ public class ItemCellInventory extends CellInventory {
 
     public ItemCellInventory(ItemStack o, ISaveProvider container2) throws AppEngException {
         super(o, container2);
-    }
-
-    @Override
-    protected IAEStack<?> readStack(NBTTagCompound tag) {
-        return AEItemStack.loadItemStackFromNBT(tag);
     }
 
     @Override

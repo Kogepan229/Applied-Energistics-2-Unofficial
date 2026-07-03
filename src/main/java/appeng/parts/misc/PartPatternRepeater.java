@@ -31,10 +31,13 @@ import net.minecraft.util.IIcon;
 import net.minecraft.util.Vec3;
 import net.minecraftforge.common.util.ForgeDirection;
 
+import org.jspecify.annotations.Nullable;
+
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 
 import appeng.api.config.Actionable;
+import appeng.api.networking.IGrid;
 import appeng.api.networking.IGridNode;
 import appeng.api.networking.crafting.ICraftingGrid;
 import appeng.api.networking.crafting.ICraftingMedium;
@@ -263,34 +266,45 @@ public class PartPatternRepeater extends PartBasicState
 
             if (this.provider) {
                 if (ppr.provider) return;
-                final IGridNode gn = tcb.getGridNode(ForgeDirection.UNKNOWN);
-                if (gn == null) return;
+                final CraftingGridCache targetGrid = this.getCraftingGrid(tcb.getGridNode(ForgeDirection.UNKNOWN));
+                if (targetGrid == null) return;
 
                 this.duringFletchPatterns = true;
 
-                // drop patterns from this
-                this.triggerPatternUpdate();
+                try {
+                    // drop patterns from this
+                    this.triggerPatternUpdate();
 
-                this.targetCraftingGrid = gn.getGrid().getCache(ICraftingGrid.class);
+                    this.targetCraftingGrid = targetGrid;
 
-                final ImmutableSet<Entry<IAEStack<?>, ImmutableList<ICraftingPatternDetails>>> tempPatterns = this.targetCraftingGrid
-                        .getCraftingMultiPatterns().entrySet();
+                    final ImmutableSet<Entry<IAEStack<?>, ImmutableList<ICraftingPatternDetails>>> tempPatterns = this.targetCraftingGrid
+                            .getCraftingMultiPatterns().entrySet();
 
-                tempPatterns.forEach((entry) -> this.craftingList.addAll(entry.getValue()));
+                    tempPatterns.forEach((entry) -> this.craftingList.addAll(entry.getValue()));
 
-                this.triggerPatternUpdate();
+                    this.triggerPatternUpdate();
 
-                this.addInterception();
-
-                this.duringFletchPatterns = false;
+                    this.addInterception();
+                } finally {
+                    this.duringFletchPatterns = false;
+                }
             } else {
-                final IGridNode gn = this.getGridNode(ForgeDirection.UNKNOWN);
-                if (gn == null) return;
+                final CraftingGridCache currentGrid = this.getCraftingGrid(this.getGridNode(ForgeDirection.UNKNOWN));
+                if (currentGrid == null) return;
 
-                this.currentCraftingGrid = gn.getGrid().getCache(ICraftingGrid.class);
+                this.currentCraftingGrid = currentGrid;
                 this.currentCraftingGrid.addPostPatternChangeListeners(this);
             }
         }
+    }
+
+    private @Nullable CraftingGridCache getCraftingGrid(@Nullable final IGridNode node) {
+        if (node == null) return null;
+
+        final IGrid grid = node.getGrid();
+        if (grid == null) return null;
+
+        return grid.getCache(ICraftingGrid.class);
     }
 
     private void triggerPatternUpdate() {

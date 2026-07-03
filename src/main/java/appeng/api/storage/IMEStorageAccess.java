@@ -4,6 +4,7 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
 import appeng.api.networking.security.BaseActionSource;
+import appeng.api.stacks.AEKeyType;
 
 /**
  * Capability for exposing local ME storage. Implementations must not return a network passthrough here.
@@ -12,5 +13,5 @@ import appeng.api.networking.security.BaseActionSource;
 public interface IMEStorageAccess {
 
     @Nullable
-    ObservableStorage getStorage(BaseActionSource source);
+    ObservableStorage getStorage(AEKeyType keyType, BaseActionSource source);
 }

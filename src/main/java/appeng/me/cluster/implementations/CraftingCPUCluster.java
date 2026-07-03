@@ -432,7 +432,7 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
 
                 if (is.getStackSize() >= what.getStackSize()) {
                     is.decStackSize(what.getStackSize());
-                    if (ism != null) ism.decStackSize(what.getStackSize());
+                    this.decreaseWaitingForMissing(ism, what.getStackSize());
 
                     this.updateElapsedTime(what);
                     this.markDirty();
@@ -475,7 +475,7 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
                 what.decStackSize(is.getStackSize());
 
                 is.setStackSize(0);
-                if (ism != null) ism.setStackSize(0);
+                this.decreaseWaitingForMissing(ism, insert.getStackSize());
 
                 if (this.finalOutput.isFinalOutput(insert)) {
                     final IAEStack<?> outputToSend = this.finalOutput.splitOutputToIngredient(insert, type);
@@ -516,6 +516,14 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
         }
 
         return input;
+    }
+
+    private void decreaseWaitingForMissing(final IAEStack<?> stack, final long amount) {
+        if (stack == null || amount <= 0) {
+            return;
+        }
+
+        stack.setStackSize(Math.max(0, stack.getStackSize() - amount));
     }
 
     private void postChange(final IAEStack<?> diff, final BaseActionSource src) {
@@ -1115,7 +1123,7 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
                         sourcePlayer = ps.player.getCommandSenderName();
                     }
                     for (IAEStack<?> fte : ci.getExtractFailedList()) {
-                        this.waitingForMissing.add(fte);
+                        this.addWaitingForMissing(fte);
                     }
                     for (IAEStack<?> wfm : this.waitingForMissing) {
                         this.waitingFor.add(wfm);
@@ -1417,7 +1425,13 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
     }
 
     public void addEmitable(final IAEStack<?> i) {
-        this.waitingForMissing.add(i);
+        this.addWaitingForMissing(i);
+    }
+
+    private void addWaitingForMissing(final IAEStack<?> stack) {
+        if (stack != null && stack.getStackSize() > 0) {
+            this.waitingForMissing.add(stack);
+        }
     }
 
     public void addCrafting(final ICraftingPatternDetails details, final long crafts) {
@@ -1863,7 +1877,14 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
         if (this.waitingForMissing.isEmpty()) return;
         if (countToTryExtractItems > 1200) {
             countToTryExtractItems = 0;
-            for (IAEStack<?> waitingForItem : this.waitingForMissing) {
+            final Iterator<IAEStack<?>> missingIterator = this.waitingForMissing.iterator();
+            while (missingIterator.hasNext()) {
+                final IAEStack<?> waitingForItem = missingIterator.next();
+                if (waitingForItem.getStackSize() <= 0) {
+                    missingIterator.remove();
+                    continue;
+                }
+
                 final IGrid grid = this.getGrid();
                 if (grid != null) {
                     final IStorageGrid pg = grid.getCache(IStorageGrid.class);

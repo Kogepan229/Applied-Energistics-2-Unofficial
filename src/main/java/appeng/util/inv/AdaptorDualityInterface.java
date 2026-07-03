@@ -74,8 +74,11 @@ public class AdaptorDualityInterface extends AdaptorIInventory {
         final DualityInterface dual = interfaceHost.getInterfaceDuality();
         if (dual.getInstalledUpgrades(Upgrades.ADVANCED_BLOCKING) > 0) {
             final MEStorage storage = dual.getInventory();
-            final KeyCounter available = new KeyCounter();
-            storage.getAvailableStacks(available);
+            KeyCounter available = dual.getCachedNetworkInventory();
+            if (available == null) {
+                available = new KeyCounter();
+                storage.getAvailableStacks(available);
+            }
             for (Object2LongMap.Entry<AEKey> entry : available) {
                 if (entry.getLongValue() <= 0) {
                     continue;

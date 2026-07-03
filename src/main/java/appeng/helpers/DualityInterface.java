@@ -88,6 +88,7 @@ import appeng.api.networking.ticking.TickingRequest;
 import appeng.api.parts.IPart;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
+import appeng.api.stacks.AEKeyType;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.IMENetworkStorageAccess;
@@ -914,6 +915,20 @@ public class DualityInterface
         return this.networkInventory;
     }
 
+    public @Nullable KeyCounter getCachedNetworkInventory() {
+        if (this.hasConfig() || !this.gridProxy.isActive()) {
+            return null;
+        }
+
+        try {
+            if (this.gridProxy.getStorage() instanceof GridStorageCache storageGrid) {
+                return storageGrid.getCachedInventory();
+            }
+        } catch (final GridAccessException ignored) {}
+
+        return null;
+    }
+
     public boolean hasConfig() {
         return this.hasConfig;
     }
@@ -972,7 +987,10 @@ public class DualityInterface
     }
 
     @Override
-    public ObservableStorage getStorage(final BaseActionSource source) {
+    public ObservableStorage getStorage(final AEKeyType keyType, final BaseActionSource source) {
+        if (keyType != AEKeyType.items()) {
+            return null;
+        }
         IStorageMonitorable monitorable = this.getMonitorable(ForgeDirection.UNKNOWN, source);
         AmountIndexedStorage storage = monitorable.getInventory();
         return storage instanceof ObservableStorage observableStorage && storage != this.networkInventory

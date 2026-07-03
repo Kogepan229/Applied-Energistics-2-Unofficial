@@ -605,7 +605,7 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
     }
 
     private ConnectedStorage resolveConnectedStorage(TileEntity target, ForgeDirection side, AEKeyType keyType) {
-        ConnectedStorage capabilityStorage = this.getCapabilityStorage(target, side);
+        ConnectedStorage capabilityStorage = this.getCapabilityStorage(target, side, keyType);
         if (capabilityStorage != null) {
             return capabilityStorage;
         }
@@ -616,7 +616,7 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
         return storage == null ? null : ConnectedStorage.local(storage);
     }
 
-    private @Nullable ConnectedStorage getCapabilityStorage(TileEntity target, ForgeDirection side) {
+    private @Nullable ConnectedStorage getCapabilityStorage(TileEntity target, ForgeDirection side, AEKeyType keyType) {
         IMENetworkStorageAccess networkAccess = Capabilities.getCapability(target, IMENetworkStorageAccess.class, side);
         if (networkAccess != null) {
             NetworkStorageAccess storage = networkAccess.getNetworkStorage(this.mySrc);
@@ -627,7 +627,7 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
 
         IMEStorageAccess storageAccess = Capabilities.getCapability(target, IMEStorageAccess.class, side);
         if (storageAccess != null) {
-            ObservableStorage storage = storageAccess.getStorage(this.mySrc);
+            ObservableStorage storage = storageAccess.getStorage(keyType, this.mySrc);
             if (storage != null) {
                 return ConnectedStorage.local(storage);
             }

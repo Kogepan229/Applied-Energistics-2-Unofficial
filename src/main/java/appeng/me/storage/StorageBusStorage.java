@@ -39,6 +39,7 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
     private @Nullable NetworkStorage linkedNetwork;
     private @Nullable NetworkStorage parentNetwork;
     private @Nullable StorageChangeSink changeSink;
+    private boolean networkLinkDelegate;
     private final StorageChangeListener linkedNetworkChangeListener = new LinkedNetworkChangeListener();
     private final StorageChangeSink delegateChangeSink = new FilteredDelegateChangeSink();
     private final StorageChangeSink pollChangeSink = new FilteredPollChangeSink();
@@ -63,6 +64,7 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
         detachLinkedNetworkListener();
         setDelegate(normalizedDelegate);
         this.linkedNetwork = linkedNetwork;
+        this.networkLinkDelegate = linkedNetwork != null;
         attachLinkedNetworkListener();
         reportSettingsChanged("connectedStorage");
     }
@@ -237,7 +239,7 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
     @Override
     public long getStoredAmount(AEKey key) {
         NetworkStorage externalNetwork = this.linkedNetwork;
-        if (externalNetwork == null) {
+        if (externalNetwork == null && !this.networkLinkDelegate) {
             if (!this.canListAvailableContents() || !this.passesAvailableContentsFilter(key)) {
                 return 0;
             }
@@ -246,19 +248,19 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
         if (!this.canListAvailableContents() || !this.passesAvailableContentsFilter(key)) {
             return 0;
         }
-        return externalNetwork.getStoredAmount(key);
+        return externalNetwork == null ? 0 : externalNetwork.getStoredAmount(key);
     }
 
     @Override
     public long getStoredAmount(AEKey key, StorageAmountQueryContext context) {
         NetworkStorage externalNetwork = this.linkedNetwork;
-        if (externalNetwork == null) {
+        if (externalNetwork == null && !this.networkLinkDelegate) {
             return this.getStoredAmount(key);
         }
         if (!this.canListAvailableContents() || !this.passesAvailableContentsFilter(key)) {
             return 0;
         }
-        return externalNetwork.getStoredAmount(key, context);
+        return externalNetwork == null ? 0 : externalNetwork.getStoredAmount(key, context);
     }
 
     @Override
@@ -267,6 +269,9 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
         Objects.requireNonNull(source, "source");
         if (!passesStorageFilter(what) || !this.access.hasPermission(AccessRestriction.WRITE)
                 || !passesInsertFilter(what)) {
+            return false;
+        }
+        if (this.networkLinkDelegate && this.linkedNetwork == null) {
             return false;
         }
         if (this.partitionMode == IncludeExclude.WHITELIST && !this.insertFilter.isEmpty()
@@ -283,6 +288,9 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
                 || !passesInsertFilter(what)) {
             return 0;
         }
+        if (this.networkLinkDelegate && this.linkedNetwork == null) {
+            return 0;
+        }
 
         long inserted = super.insert(what, amount, mode, source);
         return this.voidOverflow ? amount : inserted;
@@ -295,6 +303,9 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
                 || !passesExtractFilter(what)) {
             return 0;
         }
+        if (this.networkLinkDelegate && this.linkedNetwork == null) {
+            return 0;
+        }
 
         return super.extract(what, amount, mode, source);
     }
@@ -302,6 +313,14 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
     @Override
     public void getAvailableStacks(KeyCounter out) {
         if (!this.access.hasPermission(AccessRestriction.READ) && !this.visibleWithoutReadAccess) {
+            return;
+        }
+
+        NetworkStorage externalNetwork = this.linkedNetwork;
+        if (this.networkLinkDelegate) {
+            if (externalNetwork != null) {
+                StorageGraphProjection.projectAvailableStacks(externalNetwork, out, this.availableContentsFilter());
+            }
             return;
         }
 
@@ -317,6 +336,11 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
                 out.add(entry.getKey(), entry.getLongValue());
             }
         }
+    }
+
+    private Optional<Predicate<AEKey>> availableContentsFilter() {
+        return this.shouldApplyAvailableContentsFilter() ? Optional.of(this::passesAvailableContentsFilter)
+                : Optional.empty();
     }
 
     protected AccessRestriction getAccessRestriction() {
