@@ -1021,8 +1021,8 @@ public class NetworkStorageFunctionalTest {
         }
 
         @Override
-        public void projectAvailableStacksByPriority(StorageGraphProjection projection, NetworkStorage parentNetwork,
-                StorageGraphProjection.Branch branch, int parentPriority, Optional<Predicate<AEKey>> filter) {
+        public void projectAvailableStacksByPriority(StorageGraphProjection projection,
+                StorageGraphProjection.Branch branch, Optional<Predicate<AEKey>> filter) {
             projection.projectAvailableStacksByPriority(this.externalNetwork, branch, combine(filter));
         }
 

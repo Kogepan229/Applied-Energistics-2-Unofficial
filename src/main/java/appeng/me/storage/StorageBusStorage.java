@@ -212,8 +212,8 @@ public class StorageBusStorage extends DelegatingMEStorage implements NetworkBri
     }
 
     @Override
-    public void projectAvailableStacksByPriority(StorageGraphProjection projection, NetworkStorage parentNetwork,
-            StorageGraphProjection.Branch branch, int parentPriority, Optional<Predicate<AEKey>> filter) {
+    public void projectAvailableStacksByPriority(StorageGraphProjection projection,
+            StorageGraphProjection.Branch branch, Optional<Predicate<AEKey>> filter) {
         NetworkStorage externalNetwork = this.linkedNetwork;
         if (externalNetwork != null && this.canListAvailableContents()) {
             projection.projectAvailableStacksByPriority(

@@ -604,15 +604,6 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         }
     }
 
-    void forEachPriorityGroup(boolean ascendingPriority, PriorityGroupConsumer consumer) {
-        NavigableMap<Integer, List<MountedStorage>> priorityGroups = ascendingPriority
-                ? this.priorityInventory.descendingMap()
-                : this.priorityInventory;
-        for (Map.Entry<Integer, List<MountedStorage>> priorityGroup : priorityGroups.entrySet()) {
-            consumer.accept(priorityGroup.getKey(), priorityGroup.getValue());
-        }
-    }
-
     private void flushQueuedOperations() {
         Preconditions.checkState(!this.mountsInUse);
         if (this.queuedOperations.isEmpty()) {
@@ -933,12 +924,6 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
     }
 
     private interface QueuedOperation {
-    }
-
-    @FunctionalInterface
-    interface PriorityGroupConsumer {
-
-        void accept(int priority, List<MountedStorage> mounts);
     }
 
     private static final class MountOperation implements QueuedOperation {

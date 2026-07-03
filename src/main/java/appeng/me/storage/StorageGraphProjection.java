@@ -2,10 +2,9 @@ package appeng.me.storage;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -14,8 +13,9 @@ import org.jspecify.annotations.Nullable;
 
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
-import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 
 @NullMarked
 public final class StorageGraphProjection {
@@ -24,11 +24,11 @@ public final class StorageGraphProjection {
     private final @Nullable EntryConsumer priorityConsumer;
     private final boolean ascendingPriority;
     private final IdentityHashMap<NetworkStorage, KeyCounter> completeLocalStacks = new IdentityHashMap<>();
-    private final IdentityHashMap<NetworkStorage, Map<Integer, KeyCounter>> priorityLocalStacks = new IdentityHashMap<>();
-    private final IdentityHashMap<NetworkStorage, SeenKeys> emittedKeys = new IdentityHashMap<>();
-    private final IdentityHashMap<NetworkStorage, Map<Integer, SeenKeys>> emittedPriorityKeys = new IdentityHashMap<>();
+    private final IdentityHashMap<NetworkStorage, Int2ObjectOpenHashMap<KeyCounter>> priorityLocalStacks = new IdentityHashMap<>();
+    private final IdentityHashMap<NetworkStorage, ObjectOpenHashSet<AEKey>> emittedKeys = new IdentityHashMap<>();
+    private final IdentityHashMap<NetworkStorage, Int2ObjectOpenHashMap<ObjectOpenHashSet<AEKey>>> emittedPriorityKeys = new IdentityHashMap<>();
     private final List<PriorityEntry> priorityEntries = new ArrayList<>();
-    private static final ThreadLocal<ProjectionContext> ACTIVE_CONTEXT = new ThreadLocal<>();
+    private static final ThreadLocal<@Nullable Branch> ACTIVE_BRANCH = new ThreadLocal<>();
 
     private StorageGraphProjection(KeyCounter out) {
         this.out = out;
@@ -43,41 +43,39 @@ public final class StorageGraphProjection {
     }
 
     public static void projectAvailableStacks(NetworkStorage root, KeyCounter out) {
-        new StorageGraphProjection(out).projectAvailableStacks(root, Branch.empty(), java.util.Optional.empty());
+        new StorageGraphProjection(out).projectAvailableStacks(root, Branch.empty(), Optional.empty());
     }
 
-    static void projectAvailableStacks(NetworkStorage root, KeyCounter out,
-            java.util.Optional<Predicate<AEKey>> filter) {
+    static void projectAvailableStacks(NetworkStorage root, KeyCounter out, Optional<Predicate<AEKey>> filter) {
         new StorageGraphProjection(out).projectAvailableStacks(root, Branch.empty(), filter);
     }
 
     static boolean projectAvailableStacksInCurrentBranch(NetworkStorage network, KeyCounter out) {
-        ProjectionContext context = ACTIVE_CONTEXT.get();
-        if (context == null) {
+        Branch branch = ACTIVE_BRANCH.get();
+        if (branch == null) {
             return false;
         }
 
-        new StorageGraphProjection(out).projectAvailableStacks(network, context.branch(), java.util.Optional.empty());
+        new StorageGraphProjection(out).projectAvailableStacks(network, branch, Optional.empty());
         return true;
     }
 
     public static void forEachAvailableStacksByPriority(NetworkStorage root, boolean ascendingPriority,
             EntryConsumer consumer) {
         StorageGraphProjection projection = new StorageGraphProjection(ascendingPriority, consumer);
-        projection.projectAvailableStacksByPriority(root, Branch.empty(), java.util.Optional.empty());
+        projection.projectAvailableStacksByPriority(root, Branch.empty(), Optional.empty());
         projection.emitPriorityEntries();
     }
 
-    public void projectAvailableStacks(NetworkStorage network, Branch branch,
-            java.util.Optional<Predicate<AEKey>> filter) {
+    public void projectAvailableStacks(NetworkStorage network, Branch branch, Optional<Predicate<AEKey>> filter) {
         Branch entered = branch.enter(network);
         if (entered == null) {
             return;
         }
 
         boolean wasInUse = network.enterMountedStorageUse();
-        ProjectionContext previousContext = ACTIVE_CONTEXT.get();
-        ACTIVE_CONTEXT.set(new ProjectionContext(entered));
+        Branch previousBranch = ACTIVE_BRANCH.get();
+        ACTIVE_BRANCH.set(entered);
         try {
             for (NetworkStorage.StorageProjectionPlan.PriorityGroup group : network.getProjectionPlan()
                     .priorityGroups()) {
@@ -96,10 +94,10 @@ public final class StorageGraphProjection {
             }
             emitLocalStacks(network, getCompleteLocalStacks(network), filter.orElse(null));
         } finally {
-            if (previousContext == null) {
-                ACTIVE_CONTEXT.remove();
+            if (previousBranch == null) {
+                ACTIVE_BRANCH.remove();
             } else {
-                ACTIVE_CONTEXT.set(previousContext);
+                ACTIVE_BRANCH.set(previousBranch);
             }
             network.exitMountedStorageUse(wasInUse);
         }
@@ -138,15 +136,15 @@ public final class StorageGraphProjection {
     }
 
     public void projectAvailableStacksByPriority(NetworkStorage network, Branch branch,
-            java.util.Optional<Predicate<AEKey>> filter) {
+            Optional<Predicate<AEKey>> filter) {
         Branch entered = branch.enter(network);
         if (entered == null) {
             return;
         }
 
         boolean wasInUse = network.enterMountedStorageUse();
-        ProjectionContext previousContext = ACTIVE_CONTEXT.get();
-        ACTIVE_CONTEXT.set(new ProjectionContext(entered));
+        Branch previousBranch = ACTIVE_BRANCH.get();
+        ACTIVE_BRANCH.set(entered);
         try {
             for (NetworkStorage.StorageProjectionPlan.PriorityGroup group : network.getProjectionPlan()
                     .priorityGroups(this.ascendingPriority)) {
@@ -163,9 +161,7 @@ public final class StorageGraphProjection {
                         if (linkedNetwork != null && linkedNetwork != network) {
                             bridge.projectAvailableStacksByPriority(
                                     this,
-                                    network,
-                                    entered.withPriority(network, priority, group.mountOrder(i)),
-                                    priority,
+                                    entered.withPriority(priority, group.mountOrder(i)),
                                     filter);
                         }
                     }
@@ -175,14 +171,13 @@ public final class StorageGraphProjection {
                         priority,
                         getPriorityLocalStacks(network, priority, mounts),
                         filter.orElse(null),
-                        entered,
-                        group);
+                        entered);
             }
         } finally {
-            if (previousContext == null) {
-                ACTIVE_CONTEXT.remove();
+            if (previousBranch == null) {
+                ACTIVE_BRANCH.remove();
             } else {
-                ACTIVE_CONTEXT.set(previousContext);
+                ACTIVE_BRANCH.set(previousBranch);
             }
             network.exitMountedStorageUse(wasInUse);
         }
@@ -190,8 +185,8 @@ public final class StorageGraphProjection {
 
     private KeyCounter getPriorityLocalStacks(NetworkStorage network, int priority,
             NetworkStorage.MountedStorage[] mounts) {
-        Map<Integer, KeyCounter> stacksByPriority = this.priorityLocalStacks
-                .computeIfAbsent(network, ignored -> new HashMap<>());
+        Int2ObjectOpenHashMap<KeyCounter> stacksByPriority = this.priorityLocalStacks
+                .computeIfAbsent(network, ignored -> new Int2ObjectOpenHashMap<>());
         KeyCounter cached = stacksByPriority.get(priority);
         if (cached != null) {
             return cached;
@@ -209,25 +204,26 @@ public final class StorageGraphProjection {
             throw new IllegalStateException("Projection was not created for complete-list output");
         }
 
-        SeenKeys emittedForNetwork = this.emittedKeys.computeIfAbsent(network, ignored -> new SeenKeys());
+        ObjectOpenHashSet<AEKey> emittedForNetwork = this.emittedKeys
+                .computeIfAbsent(network, ignored -> new ObjectOpenHashSet<>());
         stacks.forEachEntry((key, amount) -> {
-            if ((filter == null || filter.test(key)) && emittedForNetwork.mark(key)) {
+            if ((filter == null || filter.test(key)) && emittedForNetwork.add(key)) {
                 out.add(key, amount);
             }
         });
     }
 
     private void emitPriorityLocalStacks(NetworkStorage network, int priority, KeyCounter stacks,
-            @Nullable Predicate<AEKey> filter, Branch branch,
-            NetworkStorage.StorageProjectionPlan.PriorityGroup group) {
-        Map<Integer, SeenKeys> emittedForNetwork = this.emittedPriorityKeys
-                .computeIfAbsent(network, ignored -> new HashMap<>());
-        SeenKeys emittedForPriority = emittedForNetwork.computeIfAbsent(priority, ignored -> new SeenKeys());
+            @Nullable Predicate<AEKey> filter, Branch branch) {
+        Int2ObjectOpenHashMap<ObjectOpenHashSet<AEKey>> emittedForNetwork = this.emittedPriorityKeys
+                .computeIfAbsent(network, ignored -> new Int2ObjectOpenHashMap<>());
+        ObjectOpenHashSet<AEKey> emittedForPriority = emittedForNetwork
+                .computeIfAbsent(priority, ignored -> new ObjectOpenHashSet<>());
+        int[] priorityPath = branch.priorityPathWith(priority, 0);
         for (Object2LongMap.Entry<AEKey> entry : stacks) {
             AEKey key = entry.getKey();
-            if ((filter == null || filter.test(key)) && emittedForPriority.mark(key)) {
-                Branch localBranch = branch.withPriority(network, priority, 0);
-                this.priorityEntries.add(new PriorityEntry(key, entry.getLongValue(), localBranch.priorityPath()));
+            if ((filter == null || filter.test(key)) && emittedForPriority.add(key)) {
+                this.priorityEntries.add(new PriorityEntry(key, entry.getLongValue(), priorityPath));
             }
         }
     }
@@ -249,24 +245,6 @@ public final class StorageGraphProjection {
     public interface EntryConsumer {
 
         void add(AEKey key, long amount);
-    }
-
-    private static final class SeenKeys {
-
-        private final Object2IntOpenHashMap<AEKey> seenEpochs = new Object2IntOpenHashMap<>();
-        private int epoch = 1;
-
-        private SeenKeys() {
-            this.seenEpochs.defaultReturnValue(0);
-        }
-
-        private boolean mark(AEKey key) {
-            if (this.seenEpochs.getInt(key) == this.epoch) {
-                return false;
-            }
-            this.seenEpochs.put(key, this.epoch);
-            return true;
-        }
     }
 
     private static int comparePriorityPaths(int[] left, int[] right, boolean ascendingPriority) {
@@ -308,22 +286,18 @@ public final class StorageGraphProjection {
             return new Branch(visitedCopy, this.priorityPath);
         }
 
-        public Branch withPriority(NetworkStorage network, int priority) {
-            return withPriority(network, priority, 0);
-        }
-
-        public Branch withPriority(NetworkStorage network, int priority, int mountOrder) {
+        private Branch withPriority(int priority, int mountOrder) {
             Set<NetworkStorage> visitedCopy = Collections.newSetFromMap(new IdentityHashMap<>());
             visitedCopy.addAll(this.visitedNetworks);
+            return new Branch(visitedCopy, priorityPathWith(priority, mountOrder));
+        }
+
+        private int[] priorityPathWith(int priority, int mountOrder) {
             int[] priorityPath = new int[this.priorityPath.length + 2];
             System.arraycopy(this.priorityPath, 0, priorityPath, 0, this.priorityPath.length);
             priorityPath[this.priorityPath.length] = priority;
             priorityPath[this.priorityPath.length + 1] = mountOrder;
-            return new Branch(visitedCopy, priorityPath);
-        }
-
-        private int[] priorityPath() {
-            return this.priorityPath;
+            return priorityPath;
         }
     }
 
@@ -340,16 +314,4 @@ public final class StorageGraphProjection {
         }
     }
 
-    private static final class ProjectionContext {
-
-        private final Branch branch;
-
-        private ProjectionContext(Branch branch) {
-            this.branch = branch;
-        }
-
-        private Branch branch() {
-            return this.branch;
-        }
-    }
 }

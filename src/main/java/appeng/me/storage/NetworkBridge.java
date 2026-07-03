@@ -26,8 +26,8 @@ public interface NetworkBridge {
         }
     }
 
-    default void projectAvailableStacksByPriority(StorageGraphProjection projection, NetworkStorage parentNetwork,
-            StorageGraphProjection.Branch branch, int parentPriority, Optional<Predicate<AEKey>> filter) {
+    default void projectAvailableStacksByPriority(StorageGraphProjection projection,
+            StorageGraphProjection.Branch branch, Optional<Predicate<AEKey>> filter) {
         NetworkStorage linkedNetwork = getLinkedNetwork();
         if (linkedNetwork != null) {
             projection.projectAvailableStacksByPriority(linkedNetwork, branch, filter);
