@@ -4,11 +4,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -45,22 +42,28 @@ import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.StorageFullChangeReason;
 import appeng.api.storage.StorageMountOptions;
 import appeng.api.storage.data.IAEStackType;
+import appeng.me.storage.StorageGraphProjection.Branch;
+import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 
 @NullMarked
 public class NetworkStorage implements MEStorage, AmountIndexedStorage {
 
     private static final Comparator<Integer> PRIORITY_SORTER = (left, right) -> Integer.compare(right, left);
-    private static final ThreadLocal<NotificationDispatcher> NOTIFICATION_DISPATCHER = ThreadLocal
-            .withInitial(NotificationDispatcher::new);
+    private static final NotificationDispatcher NOTIFICATION_DISPATCHER = new NotificationDispatcher();
 
     private final NavigableMap<Integer, List<MountedStorage>> priorityInventory = new TreeMap<>(PRIORITY_SORTER);
     private final List<QueuedOperation> queuedOperations = new ArrayList<>();
-    private final List<MEStorage> craftingOutputInterceptors = new ArrayList<>();
+    private final ReferenceLinkedOpenHashSet<MEStorage> craftingOutputInterceptors = new ReferenceLinkedOpenHashSet<>();
+    private final ReferenceLinkedOpenHashSet<MEStorage> craftingOutputInterceptorAddQueue = new ReferenceLinkedOpenHashSet<>();
+    private final ReferenceOpenHashSet<MEStorage> craftingOutputInterceptorRemoveQueue = new ReferenceOpenHashSet<>();
     // Reused during insert to avoid allocating a temporary list per priority group.
     private final List<MountedStorage> secondPassStorages = new ArrayList<>();
-    private final Set<AEKeyType> reshuffleLockedTypes = Collections.newSetFromMap(new IdentityHashMap<>());
-    private final Set<MEStorage> craftingOutputInterceptorIdentities = java.util.Collections
-            .newSetFromMap(new IdentityHashMap<>());
+    private final ReferenceOpenHashSet<AEKeyType> reshuffleLockedTypes = new ReferenceOpenHashSet<>();
     private final IGrid grid;
     private boolean mountsInUse;
     private int projectionPlanRevision;
@@ -68,7 +71,8 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
     private StorageProjectionPlan projectionPlan;
     @Nullable
     private MEStorage craftingOutputInterceptor;
-    private final ListenerList<Runnable> legacyChangeListeners = new ListenerList<>();
+    @Nullable
+    private Branch activeProjectionBranch;
     private final ListenerList<StorageChangeListener> changeListeners = new ListenerList<>();
     private final PendingStorageChange currentMutationChange = new PendingStorageChange();
     private int mountedStorageMutationDepth;
@@ -79,14 +83,6 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
 
     public IGrid getGrid() {
         return this.grid;
-    }
-
-    public void addChangeListener(Runnable listener) {
-        this.legacyChangeListeners.add(listener);
-    }
-
-    public void removeChangeListener(Runnable listener) {
-        this.legacyChangeListeners.remove(listener);
     }
 
     public void addChangeListener(StorageChangeListener listener) {
@@ -107,15 +103,24 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
 
     public void addCraftingOutputInterceptor(MEStorage craftingOutputInterceptor) {
         Objects.requireNonNull(craftingOutputInterceptor, "craftingOutputInterceptor");
-        if (this.craftingOutputInterceptorIdentities.add(craftingOutputInterceptor)) {
-            this.craftingOutputInterceptors.add(0, craftingOutputInterceptor);
+        if (this.mountsInUse) {
+            if (!this.craftingOutputInterceptorRemoveQueue.remove(craftingOutputInterceptor)) {
+                this.craftingOutputInterceptorAddQueue.add(craftingOutputInterceptor);
+            }
+        } else {
+            this.craftingOutputInterceptors.add(craftingOutputInterceptor);
         }
     }
 
     public void removeCraftingOutputInterceptor(MEStorage craftingOutputInterceptor) {
         Objects.requireNonNull(craftingOutputInterceptor, "craftingOutputInterceptor");
-        if (this.craftingOutputInterceptorIdentities.remove(craftingOutputInterceptor)) {
-            this.craftingOutputInterceptors.removeIf(interceptor -> interceptor == craftingOutputInterceptor);
+        if (this.mountsInUse) {
+            if (!this.craftingOutputInterceptorAddQueue.remove(craftingOutputInterceptor)
+                    && this.craftingOutputInterceptors.contains(craftingOutputInterceptor)) {
+                this.craftingOutputInterceptorRemoveQueue.add(craftingOutputInterceptor);
+            }
+        } else {
+            this.craftingOutputInterceptors.remove(craftingOutputInterceptor);
         }
     }
 
@@ -219,11 +224,11 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         this.currentMutationChange.clear();
         this.mountsInUse = true;
         try {
-            for (MEStorage interceptor : new ArrayList<>(this.craftingOutputInterceptors)) {
-                if (!this.craftingOutputInterceptorIdentities.contains(interceptor)) {
+            for (MEStorage interceptor : this.craftingOutputInterceptors) {
+                if (this.craftingOutputInterceptorRemoveQueue.contains(interceptor)) {
                     continue;
                 }
-                long accepted = insertIntoCraftingOutputInterceptor(interceptor, what, amount - inserted, mode, source);
+                long accepted = interceptor.insert(what, amount - inserted, mode, source);
                 inserted += accepted;
                 if (inserted >= amount) {
                     break;
@@ -232,7 +237,7 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
 
             MEStorage interceptor = this.craftingOutputInterceptor;
             if (interceptor != null && inserted < amount) {
-                long accepted = insertIntoCraftingOutputInterceptor(interceptor, what, amount - inserted, mode, source);
+                long accepted = interceptor.insert(what, amount - inserted, mode, source);
                 inserted += accepted;
             }
 
@@ -316,11 +321,6 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         }
 
         return inserted;
-    }
-
-    private long insertIntoCraftingOutputInterceptor(MEStorage storage, AEKey what, long amount, Actionable mode,
-            BaseActionSource source) {
-        return storage.insert(what, amount, mode, source);
     }
 
     private long insertIntoStorage(ObservableStorage storage, AEKey what, long amount, Actionable mode,
@@ -423,7 +423,9 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
 
     @Override
     public void getAvailableStacks(KeyCounter out) {
-        if (StorageGraphProjection.projectAvailableStacksInCurrentBranch(this, out)) {
+        Branch branch = this.activeProjectionBranch;
+        if (branch != null) {
+            StorageGraphProjection.projectAvailableStacksInBranch(this, out, branch);
             return;
         }
 
@@ -604,11 +606,25 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         }
     }
 
+    @Nullable
+    Branch setActiveProjectionBranch(Branch branch) {
+        Branch previousBranch = this.activeProjectionBranch;
+        this.activeProjectionBranch = branch;
+        return previousBranch;
+    }
+
+    void restoreActiveProjectionBranch(@Nullable Branch previousBranch) {
+        this.activeProjectionBranch = previousBranch;
+    }
+
     private void flushQueuedOperations() {
         Preconditions.checkState(!this.mountsInUse);
-        if (this.queuedOperations.isEmpty()) {
+        if (this.queuedOperations.isEmpty() && this.craftingOutputInterceptorAddQueue.isEmpty()
+                && this.craftingOutputInterceptorRemoveQueue.isEmpty()) {
             return;
         }
+
+        flushQueuedCraftingOutputInterceptorOperations();
 
         List<QueuedOperation> operations = new ArrayList<>(this.queuedOperations);
         this.queuedOperations.clear();
@@ -622,40 +638,49 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         }
     }
 
+    private void flushQueuedCraftingOutputInterceptorOperations() {
+        if (!this.craftingOutputInterceptorRemoveQueue.isEmpty()) {
+            for (MEStorage interceptor : this.craftingOutputInterceptorRemoveQueue) {
+                this.craftingOutputInterceptors.remove(interceptor);
+            }
+            this.craftingOutputInterceptorRemoveQueue.clear();
+        }
+
+        if (!this.craftingOutputInterceptorAddQueue.isEmpty()) {
+            for (MEStorage interceptor : this.craftingOutputInterceptorAddQueue) {
+                this.craftingOutputInterceptors.add(interceptor);
+            }
+            this.craftingOutputInterceptorAddQueue.clear();
+        }
+    }
+
     private static String sourceName(MEStorage storage) {
         return storage instanceof StorageBusStorage storageBusStorage ? storageBusStorage.getDebugSource()
                 : storage.getClass().getName();
     }
 
     private void notifyExactChanged(AEKey key, long delta) {
-        NOTIFICATION_DISPATCHER.get().enqueueExact(this, key, delta);
+        NOTIFICATION_DISPATCHER.enqueueExact(this, key, delta);
     }
 
     private void notifyFullChanged(StorageFullChangeReason reason, String source) {
-        NOTIFICATION_DISPATCHER.get().enqueueFull(this, reason, source);
+        NOTIFICATION_DISPATCHER.enqueueFull(this, reason, source);
     }
 
     private void notifyDirtyKeyChangedInternal(AEKey key) {
-        NOTIFICATION_DISPATCHER.get().enqueueDirtyKey(this, key);
+        NOTIFICATION_DISPATCHER.enqueueDirtyKey(this, key);
     }
 
     private void dispatchExactChanged(AEKey key, long delta) {
         this.changeListeners.notifyEach(listener -> listener.onExactChange(key, delta));
-        notifyLegacyChanged();
     }
 
     private void dispatchFullChanged(StorageFullChangeReason reason, String source) {
         this.changeListeners.notifyEach(listener -> listener.onFullChange(reason, source));
-        notifyLegacyChanged();
     }
 
     private void dispatchDirtyKeyChanged(AEKey key) {
         this.changeListeners.notifyEach(listener -> listener.onDirtyKey(key));
-        notifyLegacyChanged();
-    }
-
-    private void notifyLegacyChanged() {
-        this.legacyChangeListeners.notifyEach(Runnable::run);
     }
 
     private void notifyStorageChanged() {
@@ -666,8 +691,8 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
             return;
         }
 
-        for (Map.Entry<AEKey, Long> exactDelta : change.exactDeltas.entrySet()) {
-            notifyExactChanged(exactDelta.getKey(), exactDelta.getValue());
+        for (Object2LongMap.Entry<AEKey> exactDelta : change.exactDeltas.object2LongEntrySet()) {
+            notifyExactChanged(exactDelta.getKey(), exactDelta.getLongValue());
         }
         for (AEKey key : change.dirtyKeys) {
             notifyDirtyKeyChangedInternal(key);
@@ -783,7 +808,7 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         private final ArrayDeque<NetworkStorage> queue = new ArrayDeque<>();
         private final Map<NetworkStorage, PendingStorageChange> pending = new IdentityHashMap<>();
         private final Set<NetworkStorage> deliveredFull = Collections.newSetFromMap(new IdentityHashMap<>());
-        private final Map<NetworkStorage, Set<AEKey>> deliveredKeys = new IdentityHashMap<>();
+        private final Map<NetworkStorage, ObjectOpenHashSet<AEKey>> deliveredKeys = new IdentityHashMap<>();
         private boolean dispatching;
 
         private void enqueueExact(NetworkStorage network, AEKey key, long delta) {
@@ -827,12 +852,17 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
             if (this.deliveredFull.contains(network)) {
                 return true;
             }
-            Set<AEKey> keys = this.deliveredKeys.get(network);
+            ObjectOpenHashSet<AEKey> keys = this.deliveredKeys.get(network);
             return keys != null && keys.contains(key);
         }
 
         private void markKeyDelivered(NetworkStorage network, AEKey key) {
-            this.deliveredKeys.computeIfAbsent(network, ignored -> new HashSet<>()).add(key);
+            ObjectOpenHashSet<AEKey> keys = this.deliveredKeys.get(network);
+            if (keys == null) {
+                keys = new ObjectOpenHashSet<>();
+                this.deliveredKeys.put(network, keys);
+            }
+            keys.add(key);
         }
 
         private void dispatch() {
@@ -854,7 +884,6 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
                 this.pending.clear();
                 this.deliveredFull.clear();
                 this.deliveredKeys.clear();
-                NOTIFICATION_DISPATCHER.remove();
             }
         }
 
@@ -865,11 +894,11 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
                 return;
             }
 
-            for (Map.Entry<AEKey, Long> exactDelta : change.exactDeltas.entrySet()) {
+            for (Object2LongMap.Entry<AEKey> exactDelta : change.exactDeltas.object2LongEntrySet()) {
                 AEKey key = exactDelta.getKey();
                 if (!hasDeliveredKey(network, key)) {
                     markKeyDelivered(network, key);
-                    network.dispatchExactChanged(key, exactDelta.getValue());
+                    network.dispatchExactChanged(key, exactDelta.getLongValue());
                 }
             }
             for (AEKey key : change.dirtyKeys) {
@@ -883,8 +912,8 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
 
     private static final class PendingStorageChange {
 
-        private final Map<AEKey, Long> exactDeltas = new LinkedHashMap<>();
-        private final Set<AEKey> dirtyKeys = new LinkedHashSet<>();
+        private final Object2LongLinkedOpenHashMap<AEKey> exactDeltas = new Object2LongLinkedOpenHashMap<>();
+        private final ObjectLinkedOpenHashSet<AEKey> dirtyKeys = new ObjectLinkedOpenHashSet<>();
         private StorageFullChangeReason fullReason = StorageFullChangeReason.UNSPECIFIED;
         private String fullSource = "";
         private boolean full;
@@ -893,14 +922,14 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
             if (this.full || this.dirtyKeys.contains(key)) {
                 return;
             }
-            this.exactDeltas.merge(key, delta, Long::sum);
+            this.exactDeltas.addTo(key, delta);
         }
 
         private void recordDirtyKey(AEKey key) {
             if (this.full) {
                 return;
             }
-            this.exactDeltas.remove(key);
+            this.exactDeltas.removeLong(key);
             this.dirtyKeys.add(key);
         }
 

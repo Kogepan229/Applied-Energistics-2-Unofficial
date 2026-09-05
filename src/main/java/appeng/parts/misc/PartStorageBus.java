@@ -16,6 +16,8 @@ import static appeng.util.Platform.writeStackNBT;
 import static appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE;
 import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
 
+import java.util.Collections;
+
 import net.minecraft.client.renderer.RenderBlocks;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.item.ItemStack;
@@ -752,7 +754,7 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
 
         @Override
         public boolean matches(AEKey input) {
-            return this.keyType.contains(input);
+            return input != null && input.getType() == keyType;
         }
 
         @Override
@@ -762,7 +764,7 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
 
         @Override
         public Iterable<AEKey> getKeys() {
-            return java.util.Collections.emptyList();
+            return Collections.emptyList();
         }
 
         @Override

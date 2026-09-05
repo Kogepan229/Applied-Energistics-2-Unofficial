@@ -36,6 +36,7 @@ import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.AEKeyType;
 import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.ObservableStorage;
 import appeng.api.storage.StorageChangeListener;
 import appeng.api.storage.StorageChangeSink;
@@ -620,6 +621,32 @@ public class NetworkStorageFunctionalTest {
     }
 
     @Test
+    public void removedCraftingOutputInterceptorIsSkippedDuringCurrentInsert() {
+        NetworkStorage network = network();
+        InsertingStorage removed = new InsertingStorage(10, false);
+
+        network.addCraftingOutputInterceptor(new RemovingCraftingOutputInterceptor(network, removed));
+        network.addCraftingOutputInterceptor(removed);
+
+        assertEquals(0, network.insert(KEY, 4, Actionable.MODULATE, SOURCE));
+        assertEquals(0, removed.inserted);
+    }
+
+    @Test
+    public void addedCraftingOutputInterceptorIsAppliedAfterCurrentInsert() {
+        NetworkStorage network = network();
+        InsertingStorage added = new InsertingStorage(10, false);
+
+        network.addCraftingOutputInterceptor(new AddingCraftingOutputInterceptor(network, added));
+
+        assertEquals(0, network.insert(KEY, 4, Actionable.MODULATE, SOURCE));
+        assertEquals(0, added.inserted);
+
+        assertEquals(4, network.insert(KEY, 4, Actionable.MODULATE, SOURCE));
+        assertEquals(4, added.inserted);
+    }
+
+    @Test
     public void machineFromDifferentNetworkCannotInsertWithoutOwnerPermission() {
         MockGrid targetGrid = new MockGrid();
         NetworkStorage network = new NetworkStorage(targetGrid);
@@ -1123,6 +1150,50 @@ public class NetworkStorageFunctionalTest {
         @Override
         public void setChangeSink(@Nullable StorageChangeSink sink) {
             this.sink = sink;
+        }
+    }
+
+    private static final class RemovingCraftingOutputInterceptor implements MEStorage {
+
+        private final NetworkStorage network;
+        private final MEStorage removed;
+
+        private RemovingCraftingOutputInterceptor(NetworkStorage network, MEStorage removed) {
+            this.network = network;
+            this.removed = removed;
+        }
+
+        @Override
+        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+            this.network.removeCraftingOutputInterceptor(this.removed);
+            return 0;
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Removing Crafting Output Interceptor");
+        }
+    }
+
+    private static final class AddingCraftingOutputInterceptor implements MEStorage {
+
+        private final NetworkStorage network;
+        private final MEStorage added;
+
+        private AddingCraftingOutputInterceptor(NetworkStorage network, MEStorage added) {
+            this.network = network;
+            this.added = added;
+        }
+
+        @Override
+        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+            this.network.addCraftingOutputInterceptor(this.added);
+            return 0;
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Adding Crafting Output Interceptor");
         }
     }
 

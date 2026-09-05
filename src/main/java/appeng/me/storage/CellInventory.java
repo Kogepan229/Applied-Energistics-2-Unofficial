@@ -51,6 +51,8 @@ import appeng.util.prioritylist.DefaultPriorityList;
 import appeng.util.prioritylist.FuzzyPriorityList;
 import appeng.util.prioritylist.IPartitionList;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
+import it.unimi.dsi.fastutil.objects.Object2LongMaps;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 
 public abstract class CellInventory implements ICellInventory {
 
@@ -61,7 +63,7 @@ public abstract class CellInventory implements ICellInventory {
     private int maxTypes = 63;
     protected short storedTypes = 0;
     protected long storedCount = 0;
-    protected final KeyCounter cellStacks;
+    protected final Object2LongOpenHashMap<AEKey> cellStacks;
     private final ItemStack cellItem;
     private final IStorageCell cellType;
     private boolean cardVoidOverflow = false;
@@ -111,7 +113,7 @@ public abstract class CellInventory implements ICellInventory {
         this.restrictionTypes = this.tagCompound.getByte("cellRestrictionTypes");
         this.restrictionLong = this.tagCompound.getLong("cellRestrictionAmount");
 
-        this.cellStacks = new KeyCounter();
+        this.cellStacks = new Object2LongOpenHashMap<>();
         this.loadCellStacks();
 
         final IInventory upgrades = this.getUpgradesInventory();
@@ -202,7 +204,7 @@ public abstract class CellInventory implements ICellInventory {
         // add new pretty stuff...
         int x = 0;
 
-        for (final Object2LongMap.Entry<AEKey> entry : this.cellStacks) {
+        for (final Object2LongMap.Entry<AEKey> entry : Object2LongMaps.fastIterable(this.cellStacks)) {
             final AEKey key = entry.getKey();
             itemCount += entry.getLongValue();
 
@@ -250,7 +252,7 @@ public abstract class CellInventory implements ICellInventory {
             if (key != null && this.canStore(key)) {
                 final long amount = this.tagCompound.getLong(STACK_SLOT_COUNT + x);
                 if (amount > 0) {
-                    this.cellStacks.add(key, amount);
+                    this.cellStacks.addTo(key, amount);
                 }
             }
         }
@@ -274,7 +276,7 @@ public abstract class CellInventory implements ICellInventory {
     @Override
     @NullMarked
     public long getStoredAmount(AEKey key) {
-        return this.cellStacks.get(key);
+        return this.cellStacks.getLong(key);
     }
 
     @Override
@@ -312,11 +314,11 @@ public abstract class CellInventory implements ICellInventory {
             }
         }
 
-        final long currentAmount = this.cellStacks.get(what);
+        final long currentAmount = this.cellStacks.getLong(what);
         final long inserted = Math.min(amount, this.getRemainingInsertableAmount(currentAmount));
 
         if (inserted > 0 && mode == Actionable.MODULATE) {
-            this.cellStacks.add(what, inserted);
+            this.cellStacks.addTo(what, inserted);
             this.updateItemCount(inserted);
             this.saveChanges();
             this.reportExactDelta(what, inserted);
@@ -334,7 +336,7 @@ public abstract class CellInventory implements ICellInventory {
             return 0;
         }
 
-        final long currentAmount = this.cellStacks.get(what);
+        final long currentAmount = this.cellStacks.getLong(what);
         if (currentAmount <= 0) {
             return 0;
         }
@@ -342,9 +344,9 @@ public abstract class CellInventory implements ICellInventory {
         final long extracted = Math.min(amount, currentAmount);
         if (mode == Actionable.MODULATE) {
             if (currentAmount <= amount) {
-                this.cellStacks.remove(what);
+                this.cellStacks.removeLong(what);
             } else {
-                this.cellStacks.remove(what, amount);
+                this.cellStacks.addTo(what, -amount);
             }
             this.updateItemCount(-extracted);
             this.saveChanges();
@@ -357,7 +359,9 @@ public abstract class CellInventory implements ICellInventory {
     @Override
     @NullMarked
     public void getAvailableStacks(KeyCounter out) {
-        out.addAll(this.cellStacks);
+        for (var entry : Object2LongMaps.fastIterable(this.cellStacks)) {
+            out.add(entry.getKey(), entry.getLongValue());
+        }
     }
 
     @Override
@@ -369,7 +373,7 @@ public abstract class CellInventory implements ICellInventory {
         if (this.partitionMode == IncludeExclude.WHITELIST && this.partitionList.isListed(what)) {
             return true;
         }
-        return this.cellStacks.get(what) > 0;
+        return this.cellStacks.getLong(what) > 0;
     }
 
     @Override

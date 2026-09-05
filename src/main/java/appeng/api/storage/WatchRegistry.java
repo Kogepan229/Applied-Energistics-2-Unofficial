@@ -17,14 +17,14 @@ import appeng.api.networking.storage.IStorageAmountWatcher;
 import appeng.api.networking.storage.IStorageAmountWatcherHost;
 import appeng.api.stacks.AEKey;
 import appeng.util.AEStackTypeFilter;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 
 @NullMarked
 final class WatchRegistry {
 
     private final Map<AEKey, SubscriberList> interests = new HashMap<>();
     private final SubscriberList watchAll = new SubscriberList();
-    private final Set<AmountWatcher> amountWatchers = java.util.Collections
-            .newSetFromMap(new java.util.IdentityHashMap<>());
+    private final ReferenceOpenHashSet<AmountWatcher> amountWatchers = new ReferenceOpenHashSet<>();
     private final AmountIndex amountIndex;
     private final Consumer<AEKey> watchedKeyAdded;
     private final Runnable aggregateWatcherAdded;

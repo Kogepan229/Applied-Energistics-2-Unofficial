@@ -28,7 +28,6 @@ public final class StorageGraphProjection {
     private final IdentityHashMap<NetworkStorage, ObjectOpenHashSet<AEKey>> emittedKeys = new IdentityHashMap<>();
     private final IdentityHashMap<NetworkStorage, Int2ObjectOpenHashMap<ObjectOpenHashSet<AEKey>>> emittedPriorityKeys = new IdentityHashMap<>();
     private final List<PriorityEntry> priorityEntries = new ArrayList<>();
-    private static final ThreadLocal<@Nullable Branch> ACTIVE_BRANCH = new ThreadLocal<>();
 
     private StorageGraphProjection(KeyCounter out) {
         this.out = out;
@@ -50,14 +49,8 @@ public final class StorageGraphProjection {
         new StorageGraphProjection(out).projectAvailableStacks(root, Branch.empty(), filter);
     }
 
-    static boolean projectAvailableStacksInCurrentBranch(NetworkStorage network, KeyCounter out) {
-        Branch branch = ACTIVE_BRANCH.get();
-        if (branch == null) {
-            return false;
-        }
-
+    static void projectAvailableStacksInBranch(NetworkStorage network, KeyCounter out, Branch branch) {
         new StorageGraphProjection(out).projectAvailableStacks(network, branch, Optional.empty());
-        return true;
     }
 
     public static void forEachAvailableStacksByPriority(NetworkStorage root, boolean ascendingPriority,
@@ -74,8 +67,7 @@ public final class StorageGraphProjection {
         }
 
         boolean wasInUse = network.enterMountedStorageUse();
-        Branch previousBranch = ACTIVE_BRANCH.get();
-        ACTIVE_BRANCH.set(entered);
+        Branch previousBranch = network.setActiveProjectionBranch(entered);
         try {
             for (NetworkStorage.StorageProjectionPlan.PriorityGroup group : network.getProjectionPlan()
                     .priorityGroups()) {
@@ -94,11 +86,7 @@ public final class StorageGraphProjection {
             }
             emitLocalStacks(network, getCompleteLocalStacks(network), filter.orElse(null));
         } finally {
-            if (previousBranch == null) {
-                ACTIVE_BRANCH.remove();
-            } else {
-                ACTIVE_BRANCH.set(previousBranch);
-            }
+            network.restoreActiveProjectionBranch(previousBranch);
             network.exitMountedStorageUse(wasInUse);
         }
     }
@@ -143,8 +131,7 @@ public final class StorageGraphProjection {
         }
 
         boolean wasInUse = network.enterMountedStorageUse();
-        Branch previousBranch = ACTIVE_BRANCH.get();
-        ACTIVE_BRANCH.set(entered);
+        Branch previousBranch = network.setActiveProjectionBranch(entered);
         try {
             for (NetworkStorage.StorageProjectionPlan.PriorityGroup group : network.getProjectionPlan()
                     .priorityGroups(this.ascendingPriority)) {
@@ -174,11 +161,7 @@ public final class StorageGraphProjection {
                         entered);
             }
         } finally {
-            if (previousBranch == null) {
-                ACTIVE_BRANCH.remove();
-            } else {
-                ACTIVE_BRANCH.set(previousBranch);
-            }
+            network.restoreActiveProjectionBranch(previousBranch);
             network.exitMountedStorageUse(wasInUse);
         }
     }
