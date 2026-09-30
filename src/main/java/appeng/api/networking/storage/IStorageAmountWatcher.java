@@ -5,7 +5,7 @@ import org.jspecify.annotations.NullMarked;
 
 import appeng.api.config.FuzzyMode;
 import appeng.api.stacks.AEKey;
-import appeng.util.AEStackTypeFilter;
+import appeng.api.stacks.AEKeyTypeFilter;
 
 /**
  * DO NOT IMPLEMENT. The grid injects this into storage amount watcher hosts.
@@ -18,7 +18,7 @@ public interface IStorageAmountWatcher {
 
     void watchFuzzyAmount(AEKey key, FuzzyMode mode, long stopAfter);
 
-    void watchTypeAmount(AEStackTypeFilter types, long stopAfter);
+    void watchTypeAmount(AEKeyTypeFilter types, long stopAfter);
 
     /**
      * Restrict the current subscription to changes of {@code amount >= threshold}. Calling a watch method again

@@ -12,6 +12,8 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.Range;
 
+import appeng.api.stacks.AEKeyType;
+import appeng.api.stacks.AEKeyTypeRegistry;
 import cpw.mods.fml.relauncher.Side;
 import cpw.mods.fml.relauncher.SideOnly;
 import io.netty.buffer.ByteBuf;
@@ -20,6 +22,13 @@ import it.unimi.dsi.fastutil.objects.ObjectLongPair;
 public interface IAEStackType<T extends IAEStack> {
 
     String getId();
+
+    /** Resolve the storage key type at the legacy stack boundary, without creating a stack instance. */
+    default @NotNull AEKeyType getKeyType() {
+        AEKeyType type = AEKeyTypeRegistry.get(getId());
+        if (type == null) throw new IllegalStateException("No AE key type registered for stack type " + getId());
+        return type;
+    }
 
     String getDisplayName();
 

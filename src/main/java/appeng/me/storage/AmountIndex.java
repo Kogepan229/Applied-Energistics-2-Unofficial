@@ -7,11 +7,11 @@ import org.jspecify.annotations.NullMarked;
 
 import appeng.api.config.FuzzyMode;
 import appeng.api.stacks.AEKey;
+import appeng.api.stacks.AEKeyTypeFilter;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.AmountVisitor;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageCandidateQuery;
-import appeng.util.AEStackTypeFilter;
 import it.unimi.dsi.fastutil.objects.AbstractObject2LongMap.BasicEntry;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
@@ -51,10 +51,10 @@ final class AmountIndex {
         return amount;
     }
 
-    long getTypeAmount(AEStackTypeFilter types, long stopAfter) {
+    long getTypeAmount(AEKeyTypeFilter types, long stopAfter) {
         long amount = 0;
         for (Object2LongMap.Entry<AEKey> entry : this.cachedStacks) {
-            if (!types.isEnabled(entry.getKey().toAEStack().getStackType())) {
+            if (!types.isEnabled(entry.getKey().getType())) {
                 continue;
             }
             amount = addAmount(amount, entry.getLongValue());

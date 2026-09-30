@@ -495,10 +495,10 @@ public class ContainerMEMonitorableFunctionalTest {
         }
 
         @Override
-        public long getTypeStoredAmount(appeng.util.AEStackTypeFilter types, long stopAfter) {
+        public long getTypeStoredAmount(appeng.api.stacks.AEKeyTypeFilter types, long stopAfter) {
             long amount = 0;
             for (var entry : this.cached) {
-                if (types.isEnabled(entry.getKey().toAEStack().getStackType())) {
+                if (types.isEnabled(entry.getKey().getType())) {
                     amount += entry.getLongValue();
                     if (amount > stopAfter) {
                         break;

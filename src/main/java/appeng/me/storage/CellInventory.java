@@ -15,6 +15,7 @@ import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 import javax.annotation.Nonnull;
 
@@ -45,13 +46,15 @@ import appeng.api.storage.ICellInventory;
 import appeng.api.storage.ISaveProvider;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageCell;
+import appeng.api.storage.StorageCellRouting;
+import appeng.api.storage.Subscription;
 import appeng.api.storage.data.IAEStackType;
 import appeng.tile.inventory.IAEStackInventory;
 import appeng.util.prioritylist.DefaultPriorityList;
 import appeng.util.prioritylist.FuzzyPriorityList;
 import appeng.util.prioritylist.IPartitionList;
 
-public abstract class CellInventory extends AbstractMountableStorage implements ICellInventory {
+public abstract class CellInventory extends AbstractMountableStorage implements ICellInventory, StorageCellRouting {
 
     protected final NBTTagCompound tagCompound;
     protected final ISaveProvider container;
@@ -59,24 +62,30 @@ public abstract class CellInventory extends AbstractMountableStorage implements 
     private final StoredCellContents contents;
     private @Nullable List<PresenceListener> presenceListeners;
 
-    /** Internal routing invalidation only; listeners must not call storage or user callbacks. */
+    @Override
     @NullMarked
-    interface PresenceListener {
-
-        void presenceChanged(AEKey key, boolean present);
-    }
-
-    @NullMarked
-    final void addPresenceListener(PresenceListener listener) {
+    public final Subscription subscribePresence(PresenceListener listener) {
+        Objects.requireNonNull(listener, "listener");
         if (presenceListeners == null) presenceListeners = new ArrayList<>(1);
         presenceListeners.add(listener);
+        return new Subscription() {
+
+            private boolean closed;
+
+            @Override
+            public void close() {
+                if (closed) return;
+                closed = true;
+                if (presenceListeners == null) return;
+                presenceListeners.remove(listener);
+                if (presenceListeners.isEmpty()) presenceListeners = null;
+            }
+        };
     }
 
-    @NullMarked
-    final void removePresenceListener(PresenceListener listener) {
-        if (presenceListeners == null) return;
-        presenceListeners.remove(listener);
-        if (presenceListeners.isEmpty()) presenceListeners = null;
+    @Override
+    public boolean isPreferredOnlyWhenPresent() {
+        return !isPreformatted();
     }
 
     @NullMarked
@@ -217,7 +226,7 @@ public abstract class CellInventory extends AbstractMountableStorage implements 
 
     /** Called during construction; implementations must not depend on subclass instance initialization. */
     protected appeng.api.storage.CellContentsCodec createCellContentsCodec(NBTTagCompound tag) {
-        return new CellNbtCodec(tag, getStackType().getId(), getStackTypeTag(), getStackCountTag());
+        return new CellNbtCodec(tag, getKeyType().getId(), getStackTypeTag(), getStackCountTag());
     }
 
     @Override
@@ -397,7 +406,7 @@ public abstract class CellInventory extends AbstractMountableStorage implements 
     }
 
     private boolean canStore(AEKey what) {
-        return this.getStackType().getId().equals(what.getType().getId());
+        return this.getKeyType() == what.getType();
     }
 
     @Override

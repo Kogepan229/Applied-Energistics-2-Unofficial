@@ -2,6 +2,7 @@ package appeng.api.storage;
 
 import org.jspecify.annotations.NullMarked;
 
+import appeng.api.stacks.AEKeyType;
 import appeng.api.storage.data.IAEStackType;
 
 /**
@@ -13,6 +14,11 @@ import appeng.api.storage.data.IAEStackType;
 public interface StorageCell extends MountableStorage {
 
     IAEStackType<?> getStackType();
+
+    /** Storage routing and quantities use key types; getStackType remains the legacy cell integration boundary. */
+    default AEKeyType getKeyType() {
+        return getStackType().getKeyType();
+    }
 
     CellState getStatus();
 

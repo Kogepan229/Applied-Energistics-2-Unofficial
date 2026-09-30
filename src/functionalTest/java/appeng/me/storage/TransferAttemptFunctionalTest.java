@@ -14,6 +14,7 @@ import org.jspecify.annotations.NullMarked;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import addon.storage.ExampleRoutingCell;
 import appeng.api.AEApi;
 import appeng.api.config.AccessRestriction;
 import appeng.api.networking.security.BaseActionSource;
@@ -169,6 +170,28 @@ public class TransferAttemptFunctionalTest {
             assertEquals(capacity, accepted);
             assertEquals(0, fallback.transfers, "full sticky destination must still block fallback");
             assertEquals(simulate ? 0 : capacity, cell.readAmount(KEY));
+        }
+    }
+
+    @Test
+    void addonCellInsertionKeepsStickyRoutePreferredInSimulationAndExecution() {
+        for (boolean simulate : new boolean[] { true, false }) {
+            var root = network();
+            var first = network();
+            var later = network();
+            var bottom = network();
+            var cell = new ExampleRoutingCell(3);
+            var fallback = new CappedStorage(new Object(), 10);
+            first.mount(cell, StorageMountOptions.priority(0));
+            bottom.mount(cell, StorageMountOptions.priority(0));
+            later.mount(fallback, StorageMountOptions.priority(0));
+            link(root, first, 1, false);
+            link(root, later, 0, false);
+            link(later, bottom, 0, true);
+            link(bottom, root, 0, false);
+            assertEquals(3, simulate ? root.simulateInsert(KEY, 4, SOURCE) : root.insert(KEY, 4, SOURCE));
+            assertEquals(0, fallback.transfers);
+            assertEquals(simulate ? 0 : 3, cell.readAmount(KEY));
         }
     }
 

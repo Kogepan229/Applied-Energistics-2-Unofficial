@@ -125,7 +125,6 @@ public final class IMEInventoryStorageAdapter implements MEStorage, MountableSto
 
     @Nullable
     private IAEStack<?> toStack(AEKey what, long amount) {
-        IAEStack<?> stack = what.toAEStack(amount);
-        return stack.getStackType() == this.type ? stack : null;
+        return what.getType() == this.type.getKeyType() ? what.toAEStack(amount) : null;
     }
 }

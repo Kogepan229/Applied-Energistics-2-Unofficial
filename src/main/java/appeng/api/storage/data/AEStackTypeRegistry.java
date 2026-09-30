@@ -9,9 +9,13 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.jetbrains.annotations.ApiStatus;
+import org.jspecify.annotations.NonNull;
 
+import appeng.api.stacks.AEKeyType;
+import appeng.api.stacks.AEKeyTypeRegistry;
 import it.unimi.dsi.fastutil.bytes.Byte2ReferenceMap;
 import it.unimi.dsi.fastutil.bytes.Byte2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2ByteMap;
@@ -26,8 +30,8 @@ public class AEStackTypeRegistry {
     private static final Byte2ReferenceMap<IAEStackType<?>> networkIdToTypeMap = new Byte2ReferenceOpenHashMap<>();
 
     static {
-        register(ITEM_STACK_TYPE);
-        register(FLUID_STACK_TYPE);
+        register(AEKeyType.items(), ITEM_STACK_TYPE);
+        register(AEKeyType.fluids(), FLUID_STACK_TYPE);
     }
 
     /**
@@ -40,6 +44,23 @@ public class AEStackTypeRegistry {
      */
     public static void register(IAEStackType<?> type) {
         registry.put(type.getId(), type);
+    }
+
+    /**
+     * Registers a key type and its legacy stack adapter together during preInit. Storage-only types can register
+     * directly with AEKeyTypeRegistry. Validates both identities before changing either registry.
+     */
+    public static synchronized void register(@NonNull AEKeyType keyType, @NonNull IAEStackType<?> stackType) {
+        Objects.requireNonNull(keyType, "keyType");
+        Objects.requireNonNull(stackType, "stackType");
+        String id = keyType.getId();
+        if (!id.equals(stackType.getId())) throw new IllegalArgumentException("Key and stack type IDs must match");
+        AEKeyType existingKey = AEKeyTypeRegistry.get(id);
+        IAEStackType<?> existingStack = registry.get(id);
+        if (existingKey != null && existingKey != keyType || existingStack != null && existingStack != stackType)
+            throw new IllegalArgumentException("Duplicate key/stack type id: " + id);
+        if (existingKey == null) AEKeyTypeRegistry.register(keyType);
+        registry.put(id, stackType);
     }
 
     @ApiStatus.Internal

@@ -11,6 +11,7 @@ import net.minecraft.item.ItemStack;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import addon.storage.ExampleRoutingCell;
 import appeng.api.AEApi;
 import appeng.api.config.Actionable;
 import appeng.api.exceptions.AppEngException;
@@ -37,6 +38,43 @@ public class LocalRoutingIndexFunctionalTest {
 
     private static ItemStack stack() {
         return AEApi.instance().definitions().items().cell1k().maybeStack(1).get();
+    }
+
+    @Test
+    void addonPresenceCapabilityTracksExternalMutationsAndDetachesOnUnmount() {
+        NetworkStorage network = new NetworkStorage(new MockGrid());
+        ExampleRoutingCell fallback = new ExampleRoutingCell(100);
+        ExampleRoutingCell target = new ExampleRoutingCell(100);
+        network.mount(fallback, StorageMountOptions.priority(0));
+        network.mount(target, StorageMountOptions.priority(0));
+        try {
+            StorageUpdateCoordinator.flush();
+            assertEquals(0, network.simulateExtract(A, 1, SOURCE));
+            assertEquals(1, target.listenerCount());
+            target.set(A, 10);
+            fallback.resetCounts();
+            target.resetCounts();
+            assertEquals(5, network.insert(A, 5, SOURCE));
+            assertEquals(0, fallback.preferences + fallback.transfers);
+            assertEquals(15, target.readAmount(A));
+            assertEquals(0, target.scans);
+
+            target.set(A, 0);
+            fallback.set(A, 7);
+            fallback.resetCounts();
+            target.resetCounts();
+            assertEquals(7, network.extract(A, 20, SOURCE));
+            assertEquals(0, target.transfers + target.scans + fallback.scans);
+            network.unmount(target);
+            assertEquals(0, target.listenerCount());
+            target.set(A, 9);
+            network.mount(target, StorageMountOptions.priority(0));
+            assertEquals(9, network.simulateExtract(A, 20, SOURCE));
+        } finally {
+            network.close();
+        }
+        assertEquals(0, target.listenerCount());
+        assertEquals(0, fallback.listenerCount());
     }
 
     @Test

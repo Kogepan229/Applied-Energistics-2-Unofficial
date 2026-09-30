@@ -5,8 +5,8 @@ import org.jspecify.annotations.Nullable;
 
 import appeng.api.config.FuzzyMode;
 import appeng.api.stacks.AEKey;
+import appeng.api.stacks.AEKeyTypeFilter;
 import appeng.api.stacks.KeyCounter;
-import appeng.util.AEStackTypeFilter;
 
 /** Immutable identities for shared watcher aggregates. Thresholds belong to subscriptions, not quantities. */
 @NullMarked
@@ -48,10 +48,10 @@ interface StorageAmountQuery {
 
     final class Types implements StorageAmountQuery {
 
-        private final AEStackTypeFilter types;
+        private final AEKeyTypeFilter types;
 
-        Types(AEStackTypeFilter types) {
-            this.types = new AEStackTypeFilter(types);
+        Types(AEKeyTypeFilter types) {
+            this.types = new AEKeyTypeFilter(types);
         }
 
         @Override
@@ -66,7 +66,7 @@ interface StorageAmountQuery {
 
         @Override
         public boolean matches(AEKey key, KeyCounter singleKey) {
-            return types.isEnabled(key.toAEStack().getStackType());
+            return types.isEnabled(key.getType());
         }
     }
 }

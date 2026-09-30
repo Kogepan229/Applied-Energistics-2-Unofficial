@@ -24,6 +24,7 @@ import com.google.common.base.Preconditions;
 import appeng.api.networking.IGrid;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKey;
+import appeng.api.stacks.AEKeyType;
 import appeng.api.storage.AbstractRoutedStorage;
 import appeng.api.storage.AmountConsumer;
 import appeng.api.storage.AmountVisitor;
@@ -36,7 +37,6 @@ import appeng.api.storage.StorageFullChangeReason;
 import appeng.api.storage.StorageMountOptions;
 import appeng.api.storage.Subscription;
 import appeng.api.storage.TransferContext;
-import appeng.api.storage.data.IAEStackType;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
@@ -173,7 +173,7 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
         this.router.removeCraftingOutputInterceptor(storage);
     }
 
-    public void setReshuffleLocked(IAEStackType<?> type, boolean locked) {
+    public void setReshuffleLocked(AEKeyType type, boolean locked) {
         this.router.setReshuffleLocked(type, locked);
     }
 

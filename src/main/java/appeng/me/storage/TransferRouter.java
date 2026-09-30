@@ -16,9 +16,7 @@ import appeng.api.networking.security.PlayerSource;
 import appeng.api.networking.security.ReshuffleActionSource;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.AEKeyType;
-import appeng.api.stacks.AEKeyTypeRegistry;
 import appeng.api.storage.MEStorage;
-import appeng.api.storage.data.IAEStackType;
 import appeng.me.storage.NetworkStorage.MountedStorage;
 import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
@@ -94,12 +92,12 @@ final class TransferRouter {
         }
     }
 
-    public void setReshuffleLocked(IAEStackType<?> type, boolean locked) {
+    public void setReshuffleLocked(AEKeyType type, boolean locked) {
         Objects.requireNonNull(type, "type");
         if (locked) {
-            this.reshuffleLockedTypes.add(AEKeyTypeRegistry.get(type.getId()));
+            this.reshuffleLockedTypes.add(type);
         } else {
-            this.reshuffleLockedTypes.remove(AEKeyTypeRegistry.get(type.getId()));
+            this.reshuffleLockedTypes.remove(type);
         }
     }
 

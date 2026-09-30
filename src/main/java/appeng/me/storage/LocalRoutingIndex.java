@@ -17,6 +17,8 @@ import org.jspecify.annotations.Nullable;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.StorageCell;
+import appeng.api.storage.StorageCellRouting;
+import appeng.api.storage.Subscription;
 import appeng.me.storage.NetworkStorage.MountedStorage;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
@@ -42,7 +44,8 @@ final class LocalRoutingIndex {
         if (mount.storage() instanceof StorageCell cell) {
             State state = new State(mount);
             cells.put(mount, state);
-            if (mount.storage() instanceof CellInventory cellInventory) cellInventory.addPresenceListener(state);
+            if (cell instanceof StorageCellRouting routing)
+                state.presenceSubscription = routing.subscribePresence(state);
             else deferredCells++;
             cellMounts.computeIfAbsent(cell, ignored -> new ArrayList<>(1)).add(mount);
             enqueue(state);
@@ -54,7 +57,7 @@ final class LocalRoutingIndex {
 
     private static boolean preferenceRequiresContents(MountedStorage mount) {
         // Partitioned, special and opaque storage may prefer even a currently absent key.
-        return mount.storage() instanceof CellInventory cell && !cell.isPreformatted();
+        return mount.storage() instanceof StorageCellRouting routing && routing.isPreferredOnlyWhenPresent();
     }
 
     void unmount(MountedStorage mount) {
@@ -67,7 +70,7 @@ final class LocalRoutingIndex {
         State state = cells.remove(mount);
         if (state == null) return;
         state.active = false;
-        if (mount.storage() instanceof CellInventory cellInventory) cellInventory.removePresenceListener(state);
+        if (state.presenceSubscription != null) state.presenceSubscription.close();
         else deferredCells--;
         removePending(state);
         List<MountedStorage> mounts = cellMounts.get((StorageCell) mount.storage());
@@ -78,7 +81,7 @@ final class LocalRoutingIndex {
 
     void changed(MountedStorage mount, AEKey key) {
         State state = cells.get(mount);
-        if (state != null && !(mount.storage() instanceof CellInventory)) {
+        if (state != null && state.presenceSubscription == null) {
             if (!state.full) {
                 if (state.dirty == null) state.dirty = new ObjectOpenHashSet<>();
                 state.dirty.add(key);
@@ -89,7 +92,7 @@ final class LocalRoutingIndex {
 
     void changed(MountedStorage mount) {
         State state = cells.get(mount);
-        if (state != null && !(mount.storage() instanceof CellInventory)) {
+        if (state != null && state.presenceSubscription == null) {
             state.full = true;
             state.dirty = null;
             enqueue(state);
@@ -118,7 +121,7 @@ final class LocalRoutingIndex {
 
     void resolve() {
         if (cells.isEmpty()) return;
-        // Built-in cells synchronously maintain presence, independently of quantity publication.
+        // Opt-in cells synchronously maintain presence, independently of quantity publication.
         // Other cell implementations still use the deferred MountableStorage contract.
         if (deferredCells > 0) StorageUpdateCoordinator.flush();
         while (pendingHead != null) {
@@ -350,8 +353,9 @@ final class LocalRoutingIndex {
         };
     }
 
-    private final class State implements CellInventory.PresenceListener {
+    private final class State implements StorageCellRouting.PresenceListener {
 
+        private @Nullable Subscription presenceSubscription;
         final MountedStorage mount;
         final ObjectOpenHashSet<AEKey> keys = new ObjectOpenHashSet<>();
         @Nullable

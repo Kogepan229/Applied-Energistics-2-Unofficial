@@ -20,12 +20,12 @@ import appeng.api.config.FuzzyMode;
 import appeng.api.networking.IGridCache;
 import appeng.api.networking.IGridNode;
 import appeng.api.stacks.AEKey;
+import appeng.api.stacks.AEKeyTypeFilter;
 import appeng.api.storage.AmountVisitor;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageCandidateQuery;
 import appeng.api.storage.StoredCandidateSource;
-import appeng.util.AEStackTypeFilter;
 
 /**
  * Common base class for item / fluid storage caches.
@@ -67,7 +67,7 @@ public interface IStorageGrid extends IGridCache, StoredCandidateSource {
 
     long getFuzzyStoredAmount(AEKey key, FuzzyMode mode, long stopAfter);
 
-    long getTypeStoredAmount(AEStackTypeFilter types, long stopAfter);
+    long getTypeStoredAmount(AEKeyTypeFilter types, long stopAfter);
 
     void forEachStoredCandidate(StorageCandidateQuery query, AmountVisitor sink);
 

@@ -16,7 +16,7 @@ import appeng.api.networking.storage.IStackWatcherHost;
 import appeng.api.networking.storage.IStorageAmountWatcher;
 import appeng.api.networking.storage.IStorageAmountWatcherHost;
 import appeng.api.stacks.AEKey;
-import appeng.util.AEStackTypeFilter;
+import appeng.api.stacks.AEKeyTypeFilter;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 
 @NullMarked
@@ -301,8 +301,8 @@ final class WatchRegistry {
         }
 
         @Override
-        public void watchTypeAmount(AEStackTypeFilter types, long stopAfter) {
-            this.watchAmount(new StorageAmountQuery.Types(new AEStackTypeFilter(types)));
+        public void watchTypeAmount(AEKeyTypeFilter types, long stopAfter) {
+            this.watchAmount(new StorageAmountQuery.Types(types));
         }
 
         @Override

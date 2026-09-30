@@ -18,12 +18,42 @@ import appeng.api.networking.storage.IStorageAmountWatcher;
 import appeng.api.networking.storage.IStorageAmountWatcherHost;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
+import appeng.api.stacks.AEKeyTypeFilter;
+import appeng.test.stacks.StorageOnlyKey;
 import appeng.util.AEStackTypeFilter;
 
 public class AmountQueryFunctionalTest {
 
     private static final AEKey A = AEItemKey.of(new ItemStack(Items.stick));
     private static final AEKey B = AEItemKey.of(new ItemStack(Items.apple));
+
+    @Test
+    void typeQueriesAndWatchersNeverRequireLegacyStackConversion() {
+        AEKey key = StorageOnlyKey.INSTANCE;
+        AEKeyTypeFilter selected = new AEKeyTypeFilter();
+        selected.setOnlyEnabled(key.getType());
+        AmountIndex index = new AmountIndex();
+        index.updateAmount(key, 7);
+        index.updateAmount(A, 100);
+        assertEquals(7, index.getTypeAmount(selected, Long.MAX_VALUE));
+        WatchRegistry registry = new WatchRegistry(index.getQueryIndex(), () -> {});
+        Host host = new Host();
+        try {
+            registry.createAmountWatcher(host).watchTypeAmount(selected, Long.MAX_VALUE);
+            publish(registry);
+            assertTrue(host.amounts.isEmpty(), "Registration establishes the baseline without a change callback");
+            selected.setEnabled(key.getType(), false);
+            index.updateAmount(key, 11);
+            publish(registry);
+            index.updateAmount(A, 500);
+            publish(registry);
+            index.updateAmount(key, 0);
+            publish(registry);
+            assertEquals(java.util.Arrays.asList(11L, 0L), host.amounts);
+        } finally {
+            registry.close();
+        }
+    }
 
     @Test
     void queriesFollowRepeatedFullRebuildsAndSubsequentDeltas() throws Exception {

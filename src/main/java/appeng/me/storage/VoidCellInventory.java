@@ -101,7 +101,7 @@ public class VoidCellInventory implements ICellInventory {
     @NullMarked
     private long insertInternal(AEKey what, long amount, BaseActionSource source) {
         MEStorage.checkPreconditions(what, amount, source);
-        if (!this.getStackType().getId().equals(what.getType().getId())) {
+        if (this.getKeyType() != what.getType()) {
             return 0;
         }
         if (!this.passesPartitionFilter(what)) {

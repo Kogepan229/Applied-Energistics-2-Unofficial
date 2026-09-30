@@ -37,6 +37,8 @@ import appeng.api.networking.storage.IStorageAmountWatcher;
 import appeng.api.networking.storage.IStorageAmountWatcherHost;
 import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.stacks.AEKey;
+import appeng.api.stacks.AEKeyType;
+import appeng.api.stacks.AEKeyTypeFilter;
 import appeng.api.storage.AmountVisitor;
 import appeng.api.storage.CellState;
 import appeng.api.storage.IStorageProvider;
@@ -53,7 +55,6 @@ import appeng.me.storage.NetworkStorage;
 import appeng.me.storage.StorageMonitor;
 import appeng.tile.storage.TileChest;
 import appeng.tile.storage.TileDrive;
-import appeng.util.AEStackTypeFilter;
 
 @NullMarked
 public class GridStorageCache implements IStorageGrid {
@@ -174,8 +175,8 @@ public class GridStorageCache implements IStorageGrid {
     @Override
     public void populateGridStorage(final IGridStorage storage) {}
 
-    public void setReshuffleLocked(AEStackTypeFilter typeFilters, final boolean locked) {
-        for (final IAEStackType<?> type : typeFilters.getEnabledTypes()) {
+    public void setReshuffleLocked(AEKeyTypeFilter typeFilters, final boolean locked) {
+        for (final AEKeyType type : typeFilters.getEnabledKeyTypes()) {
             this.storage.setReshuffleLocked(type, locked);
         }
     }
@@ -209,7 +210,7 @@ public class GridStorageCache implements IStorageGrid {
     }
 
     @Override
-    public long getTypeStoredAmount(AEStackTypeFilter types, long stopAfter) {
+    public long getTypeStoredAmount(AEKeyTypeFilter types, long stopAfter) {
         return this.storageMonitor.getTypeStoredAmount(types, stopAfter);
     }
 
@@ -421,7 +422,7 @@ public class GridStorageCache implements IStorageGrid {
 
     private void updateCellsStatusFromInventory(final appeng.api.storage.ICellInventory cell,
             final ItemStack newCellStack) {
-        if (cell.getStackType() == appeng.util.item.AEItemStackType.ITEM_STACK_TYPE) {
+        if (cell.getKeyType() == AEKeyType.items()) {
             this.updateItemCellStatus(
                     cell.getTotalBytes(),
                     cell.getUsedBytes(),
@@ -429,7 +430,7 @@ public class GridStorageCache implements IStorageGrid {
                     cell.getTotalItemTypes(),
                     cell.getStoredItemTypes());
             this.putItemStackIntoMap(itemCells, newCellStack);
-        } else if (cell.getStackType() == appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE) {
+        } else if (cell.getKeyType() == AEKeyType.fluids()) {
             this.updateFluidCellStatus(
                     cell.getTotalBytes(),
                     cell.getUsedBytes(),

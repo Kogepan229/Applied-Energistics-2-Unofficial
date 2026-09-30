@@ -139,7 +139,7 @@ public class CreativeCellInventory implements ICellInventory {
     public void setChangeSink(@Nullable StorageChangeSink sink) {}
 
     private boolean canStore(AEKey what) {
-        return this.getStackType().getId().equals(what.getType().getId());
+        return this.getKeyType() == what.getType();
     }
 
     @Nonnull

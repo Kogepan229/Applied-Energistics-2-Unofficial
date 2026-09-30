@@ -17,6 +17,7 @@ import appeng.api.networking.storage.IStackWatcherHost;
 import appeng.api.networking.storage.IStorageAmountWatcher;
 import appeng.api.networking.storage.IStorageAmountWatcherHost;
 import appeng.api.stacks.AEKey;
+import appeng.api.stacks.AEKeyTypeFilter;
 import appeng.api.storage.AbstractRoutedStorage;
 import appeng.api.storage.AmountVisitor;
 import appeng.api.storage.InventorySnapshot;
@@ -26,7 +27,6 @@ import appeng.api.storage.StorageChangeListener;
 import appeng.api.storage.StorageFullChangeReason;
 import appeng.api.storage.TransferContext;
 import appeng.core.AELog;
-import appeng.util.AEStackTypeFilter;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
@@ -110,7 +110,7 @@ public class StorageMonitor extends AbstractRoutedStorage implements StorageChan
         return this.amountIndex.getFuzzyAmount(key, mode, stopAfter);
     }
 
-    public long getTypeStoredAmount(AEStackTypeFilter types, long stopAfter) {
+    public long getTypeStoredAmount(AEKeyTypeFilter types, long stopAfter) {
         flushPendingChanges(true);
         return this.amountIndex.getTypeAmount(types, stopAfter);
     }

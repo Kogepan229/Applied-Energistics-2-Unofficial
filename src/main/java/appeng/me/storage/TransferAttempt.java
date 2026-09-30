@@ -101,7 +101,7 @@ final class TransferAttempt implements appeng.api.storage.TransferContext {
                 if (otherOwners == null) otherOwners = new ReferenceOpenHashSet<>(2);
                 otherOwners.add(owner);
             }
-            if (isSimulation() && insert && storage instanceof CellInventory cell) recordInsertedCell(cell);
+            if (isSimulation() && insert && storage instanceof StorageCell cell) recordInsertedCell(cell);
         }
         return result;
     }

@@ -96,7 +96,7 @@ public class ReshuffleTask {
             final appeng.api.stacks.KeyCounter available = new appeng.api.stacks.KeyCounter();
             storage.visitAmounts(available::add);
             for (var entry : available) {
-                if (!this.typeFilters.isEnabled(entry.getKey().toAEStack(1).getStackType())) {
+                if (!this.typeFilters.isEnabled(entry.getKey().getType())) {
                     continue;
                 }
                 IAEStack<?> aes = entry.getKey().toAEStack(entry.getLongValue());
