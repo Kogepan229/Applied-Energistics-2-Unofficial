@@ -118,6 +118,7 @@ public class Grid implements IGrid {
                 this.pivot = (GridNode) n.next();
             } else {
                 this.pivot = null;
+                for (IGridCache cache : this.caches.values()) cache.onDestroy();
                 TickHandler.INSTANCE.removeNetwork(this);
                 this.myStorage.remove();
             }

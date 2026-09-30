@@ -9,15 +9,14 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraftforge.common.util.Constants.NBT;
 
-import appeng.api.config.Actionable;
 import appeng.api.config.ReshufflePhase;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKey;
 import appeng.api.storage.MEStorage;
+import appeng.api.storage.StorageConnection;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IItemList;
 import appeng.me.cache.GridStorageCache;
-import appeng.me.storage.NetworkBridge;
 import appeng.me.storage.NetworkStorage;
 import appeng.util.AEStackTypeFilter;
 import appeng.util.Platform;
@@ -95,15 +94,14 @@ public class ReshuffleTask {
         while (this.storageIterator.hasNext()) {
             final MEStorage storage = this.storageIterator.next();
             final appeng.api.stacks.KeyCounter available = new appeng.api.stacks.KeyCounter();
-            storage.getAvailableStacks(available);
+            storage.visitAmounts(available::add);
             for (var entry : available) {
                 if (!this.typeFilters.isEnabled(entry.getKey().toAEStack(1).getStackType())) {
                     continue;
                 }
                 IAEStack<?> aes = entry.getKey().toAEStack(entry.getLongValue());
                 if (extract) {
-                    final long extracted = storage
-                            .extract(entry.getKey(), entry.getLongValue(), Actionable.MODULATE, this.src);
+                    final long extracted = storage.extract(entry.getKey(), entry.getLongValue(), this.src);
 
                     if (extracted <= 0) {
                         this.cantExtract.add(aes);
@@ -133,9 +131,9 @@ public class ReshuffleTask {
     private List<MEStorage> collectStorages(NetworkStorage networkStorage, List<MEStorage> result) {
         for (NetworkStorage.MountedStorage mount : networkStorage.getMountedStorages()) {
             MEStorage storage = mount.storage();
-            NetworkBridge bridge = mount.bridge();
-            if (bridge != null) {
-                NetworkStorage externalNetwork = bridge.getLinkedNetwork();
+            StorageConnection connection = mount.connection();
+            if (connection != null) {
+                NetworkStorage externalNetwork = NetworkStorage.resolve(connection.getLinkedNetwork());
                 if (this.includeSubnets && externalNetwork != null && externalNetwork != networkStorage) {
                     this.collectStorages(externalNetwork, result);
                 } else if (externalNetwork == null) {
@@ -184,8 +182,7 @@ public class ReshuffleTask {
                     final IAEStack<?> aes = this.injectIterator.next();
                     final AEKey key = aes.getKey();
 
-                    final long inserted = this.storageGrid.getInventory()
-                            .insert(key, aes.getStackSize(), Actionable.MODULATE, this.src);
+                    final long inserted = this.storageGrid.getInventory().insert(key, aes.getStackSize(), this.src);
 
                     if (inserted < aes.getStackSize()) {
                         final IAEStack<?> remainder = aes.copy();
@@ -250,8 +247,7 @@ public class ReshuffleTask {
             final IAEStack<?> aes = i.next();
             final AEKey key = aes.getKey();
 
-            final long inserted = this.storageGrid.getInventory()
-                    .insert(key, aes.getStackSize(), Actionable.MODULATE, this.src);
+            final long inserted = this.storageGrid.getInventory().insert(key, aes.getStackSize(), this.src);
             if (inserted < aes.getStackSize()) {
                 final IAEStack<?> remainder = aes.copy();
                 remainder.setStackSize(aes.getStackSize() - inserted);

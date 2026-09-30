@@ -11,12 +11,10 @@ import appeng.api.config.Settings;
 import appeng.api.config.Upgrades;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEStack;
 import appeng.helpers.DualityInterface;
 import appeng.helpers.IInterfaceHost;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 public class AdaptorDualityInterface extends AdaptorIInventory {
 
@@ -56,7 +54,9 @@ public class AdaptorDualityInterface extends AdaptorIInventory {
             return stack;
         }
 
-        final long inserted = dual.getInventory().insert(key, stack.stackSize, act, dual.getActionSource());
+        final long inserted = ((act) == appeng.api.config.Actionable.SIMULATE
+                ? dual.getInventory().simulateInsert(key, stack.stackSize, dual.getActionSource())
+                : dual.getInventory().insert(key, stack.stackSize, dual.getActionSource()));
         return inserted >= stack.stackSize ? null : key.toStack(stack.stackSize - inserted);
     }
 
@@ -65,7 +65,9 @@ public class AdaptorDualityInterface extends AdaptorIInventory {
         if (aes == null) return null;
         final AEKey key = aes.getKey();
 
-        final long inserted = dual.getInventory().insert(key, aes.getStackSize(), act, dual.getActionSource());
+        final long inserted = ((act) == appeng.api.config.Actionable.SIMULATE
+                ? dual.getInventory().simulateInsert(key, aes.getStackSize(), dual.getActionSource())
+                : dual.getInventory().insert(key, aes.getStackSize(), dual.getActionSource()));
         return inserted >= aes.getStackSize() ? null : key.toAEStack(aes.getStackSize() - inserted);
     }
 
@@ -74,29 +76,24 @@ public class AdaptorDualityInterface extends AdaptorIInventory {
         final DualityInterface dual = interfaceHost.getInterfaceDuality();
         if (dual.getInstalledUpgrades(Upgrades.ADVANCED_BLOCKING) > 0) {
             final MEStorage storage = dual.getInventory();
-            KeyCounter available = dual.getCachedNetworkInventory();
-            if (available == null) {
-                available = new KeyCounter();
-                storage.getAvailableStacks(available);
-            }
-            for (Object2LongMap.Entry<AEKey> entry : available) {
-                if (entry.getLongValue() <= 0) {
-                    continue;
-                }
-                if (entry.getKey() instanceof AEItemKey itemKey) {
+            boolean[] contains = { false };
+            storage.visitAmounts((key, amount) -> {
+                if (key instanceof AEItemKey itemKey) {
                     if (dual.getConfigManager().getSetting(Settings.ADVANCED_BLOCKING_MODE)
                             == AdvancedBlockingMode.DEFAULT) {
                         if (!AEApi.instance().registries().blockingModeIgnoreItem()
-                                .isIgnored(itemKey.toStack(entry.getLongValue()))) {
-                            return true;
+                                .isIgnored(itemKey.toStack(amount))) {
+                            contains[0] = true;
                         }
                     } else {
-                        return true;
+                        contains[0] = true;
                     }
                 } else {
-                    return true;
+                    contains[0] = true;
                 }
-            }
+                return !contains[0];
+            });
+            if (contains[0]) return true;
         }
         return super.containsItems();
     }

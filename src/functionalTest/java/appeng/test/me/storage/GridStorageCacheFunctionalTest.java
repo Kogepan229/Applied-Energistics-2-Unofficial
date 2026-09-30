@@ -20,7 +20,7 @@ import appeng.api.stacks.AEKey;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.IStorageScanProvider;
 import appeng.api.storage.MEStorage;
-import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.MountableStorage;
 import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.StorageMounts;
 import appeng.api.storage.StorageScanTargets;
@@ -117,7 +117,7 @@ public class GridStorageCacheFunctionalTest {
 
     private static class TestStorageProvider extends MockGridMachine implements IStorageProvider {
 
-        private final ObservableStorage storage;
+        private final MountableStorage storage;
         private int mounts;
 
         private TestStorageProvider(String name) {
@@ -149,7 +149,7 @@ public class GridStorageCacheFunctionalTest {
         }
     }
 
-    private static final class EventRefreshingStorageProvider extends TestStorageProvider {
+    public static final class EventRefreshingStorageProvider extends TestStorageProvider {
 
         @Nullable
         private GridNode node;
@@ -166,7 +166,44 @@ public class GridStorageCacheFunctionalTest {
         }
     }
 
-    private static final class NamedStorage implements ObservableStorage {
+    private static final class NamedStorage implements MountableStorage {
+
+        @Override
+        public void visitAmounts(appeng.api.storage.AmountVisitor out) {}
+
+        @Override
+        public long insert(appeng.api.stacks.AEKey key, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return insertInternal(key, amount, appeng.api.config.Actionable.MODULATE, source);
+        }
+
+        @Override
+        public long simulateInsert(appeng.api.stacks.AEKey key, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return insertInternal(key, amount, appeng.api.config.Actionable.SIMULATE, source);
+        }
+
+        private long insertInternal(appeng.api.stacks.AEKey key, long amount, appeng.api.config.Actionable mode,
+                appeng.api.networking.security.BaseActionSource source) {
+            return 0;
+        }
+
+        @Override
+        public long extract(appeng.api.stacks.AEKey key, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return extractInternal(key, amount, appeng.api.config.Actionable.MODULATE, source);
+        }
+
+        @Override
+        public long simulateExtract(appeng.api.stacks.AEKey key, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return extractInternal(key, amount, appeng.api.config.Actionable.SIMULATE, source);
+        }
+
+        private long extractInternal(appeng.api.stacks.AEKey key, long amount, appeng.api.config.Actionable mode,
+                appeng.api.networking.security.BaseActionSource source) {
+            return 0;
+        }
 
         private final String name;
 
@@ -175,7 +212,7 @@ public class GridStorageCacheFunctionalTest {
         }
 
         @Override
-        public long getStoredAmount(AEKey key) {
+        public long readAmount(AEKey key) {
             return 0;
         }
 

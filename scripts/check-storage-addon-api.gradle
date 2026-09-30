@@ -1,0 +1,37 @@
+allprojects {
+    afterEvaluate {
+        def apiJar = tasks.register('storageApiBoundaryJar', Jar) {
+            dependsOn tasks.named('compileJava')
+            from(sourceSets.main.output.classesDirs) { include 'appeng/api/**' }
+            destinationDirectory = layout.buildDirectory.dir('storage-addon-api').get().asFile
+            archiveFileName = 'api-only.jar'
+        }
+        tasks.register('compileStorageAddonAgainstApi', JavaCompile) {
+            dependsOn apiJar
+            source = fileTree('src/functionalTest/java/addon/storage') { include '**/*.java' }
+            classpath = files(apiJar) + sourceSets.main.compileClasspath + tasks.named('compileJava', JavaCompile).get().options.annotationProcessorPath
+            destinationDirectory = layout.buildDirectory.dir('storage-addon-api/classes').get().asFile
+            doFirst {
+                // An accidental full AE2 dependency would make the boundary check meaningless.
+                classpath.files.each { entry ->
+                    if (entry.isDirectory()) {
+                        if (new File(entry, 'appeng/me').exists()) {
+                            throw new GradleException("AE2 implementation directory on addon API classpath: ${entry}")
+                        }
+                    } else if (entry.name.endsWith('.jar')) {
+                        new java.util.zip.ZipFile(entry).withCloseable { zip ->
+                            if (zip.entries().any { it.name.startsWith('appeng/') &&
+                                    !it.name.startsWith('appeng/api/') && it.name.endsWith('.class') }) {
+                                throw new GradleException("AE2 implementation classes on addon API classpath: ${entry}")
+                            }
+                        }
+                    }
+                }
+            }
+            sourceCompatibility = '8'
+            targetCompatibility = '8'
+            options.encoding = 'UTF-8'
+            options.compilerArgs += ['-proc:none']
+        }
+    }
+}

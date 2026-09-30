@@ -40,7 +40,6 @@ import com.google.common.base.Optional;
 import com.gtnewhorizon.gtnhlib.item.ItemStackNBT;
 
 import appeng.api.AEApi;
-import appeng.api.config.Actionable;
 import appeng.api.config.FuzzyMode;
 import appeng.api.config.Upgrades;
 import appeng.api.implementations.items.IStorageCell;
@@ -153,8 +152,7 @@ public class ToolMassCannon extends AEBasePoweredItem implements IStorageCell {
                         }
 
                         ammo.stackSize = 1;
-                        final long extracted = storage
-                                .extract(ammoKey, 1, Actionable.MODULATE, new PlayerSource(p, null));
+                        final long extracted = storage.extract(ammoKey, 1, new PlayerSource(p, null));
                         if (extracted <= 0) {
                             return item;
                         }
@@ -202,7 +200,7 @@ public class ToolMassCannon extends AEBasePoweredItem implements IStorageCell {
 
     private IAEItemStack getFirstAmmo(final StorageCell storage) {
         final KeyCounter availableStacks = new KeyCounter();
-        storage.getAvailableStacks(availableStacks);
+        storage.visitAmounts(availableStacks::add);
 
         final IItemList<IAEItemStack> itemList = AEApi.instance().storage().createSortedItemList();
         for (final Object2LongMap.Entry<AEKey> entry : availableStacks) {

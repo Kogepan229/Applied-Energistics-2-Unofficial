@@ -1,0 +1,237 @@
+package appeng.me.storage;
+
+import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.jspecify.annotations.NullMarked;
+
+import appeng.api.stacks.AEKey;
+import appeng.api.storage.AmountVisitor;
+import appeng.api.storage.StorageConnection;
+import appeng.api.storage.StorageFullChangeReason;
+
+/** Complete read view with one reachable-network set per actual edge acceptance signature. */
+@NullMarked
+final class InventoryView {
+
+    private final NetworkStorage root;
+    private final List<LocalInventory> networks = new ArrayList<>();
+    private final Map<LocalInventory, Integer> indices = new IdentityHashMap<>();
+    private final List<Edge> edges = new ArrayList<>();
+    private final Map<BitSet, Reachability> classes = new HashMap<>();
+    private final List<List<Edge>> outgoing = new ArrayList<>();
+    private BitSet unconditional = new BitSet();
+    private final Map<AEKey, Reachability> keyClasses = new HashMap<>();
+    private final ExactAmounts amounts = new ExactAmounts();
+    private long[] positions = new long[0];
+    private int conditionalEdges;
+    private boolean valid;
+    private boolean complete;
+    private final Set<AEKey> trackedKeys = new HashSet<>();
+
+    InventoryView(NetworkStorage root) {
+        this.root = root;
+    }
+
+    void close() {
+        for (LocalInventory local : networks) local.unsubscribe(this, complete, trackedKeys);
+        networks.clear();
+        indices.clear();
+        edges.clear();
+        outgoing.clear();
+        keyClasses.clear();
+        classes.clear();
+        trackedKeys.clear();
+        unconditional.clear();
+        amounts.clear();
+        valid = false;
+        complete = false;
+    }
+
+    void invalidate() {
+        invalidate(StorageFullChangeReason.EXPLICIT_INVALIDATION, "InventoryView");
+    }
+
+    void invalidate(StorageFullChangeReason reason, String source) {
+        if (valid) {
+            valid = false;
+            root.viewFullChanged(reason, source);
+        }
+    }
+
+    long amount(AEKey key) {
+        if (!complete && trackedKeys.size() >= 32 && !trackedKeys.contains(key)) requireComplete();
+        ensureReady();
+        if (!complete && !trackedKeys.contains(key)) {
+            for (LocalInventory local : networks) local.watchKey(key);
+            StorageUpdateCoordinator.flush();
+            // This is a new read demand outside batch application, with an atomic snapshot position.
+            for (int i = 0; i < networks.size(); i++) {
+                if (isReachable(key, i)) amounts.add(key, networks.get(i).amounts.exact(key));
+            }
+            trackedKeys.add(key);
+        }
+        return amounts.amount(key);
+    }
+
+    void visitAmounts(AmountVisitor sink) {
+        requireComplete();
+        ensureReady();
+        amounts.visitAmounts(sink);
+    }
+
+    private void requireComplete() {
+        if (complete) return;
+        for (LocalInventory local : networks) local.unsubscribe(this, false, trackedKeys);
+        networks.clear();
+        complete = true;
+        valid = false;
+    }
+
+    private void ensureReady() {
+        StorageUpdateCoordinator.flush();
+        if (!valid) rebuild();
+    }
+
+    private void rebuild() {
+        List<LocalInventory> previous = new ArrayList<>(networks);
+        networks.clear();
+        indices.clear();
+        edges.clear();
+        outgoing.clear();
+        unconditional.clear();
+        classes.clear();
+        keyClasses.clear();
+        amounts.clear();
+        conditionalEdges = 0;
+        add(root.localInventory());
+        for (int i = 0; i < networks.size(); i++) {
+            LocalInventory local = networks.get(i);
+            for (NetworkStorage.MountedStorage mount : local.network.getMountedStorages()) {
+                NetworkStorage target = mount.linkedNetwork();
+                StorageConnection connection = mount.connection();
+                if (target != null && connection != null && connection.canListAvailableContents()) {
+                    int to = add(target.localInventory());
+                    int condition = connection.hasVisibilityFilter() ? conditionalEdges++ : -1;
+                    Edge edge = new Edge(to, condition, connection);
+                    edges.add(edge);
+                    outgoing.get(i).add(edge);
+                }
+            }
+        }
+        // These networks are reachable for every key, even when other paths have filters.
+        unconditional = findReachable(new BitSet());
+        for (LocalInventory local : networks) {
+            if (!previous.remove(local)) local.subscribe(this, complete, trackedKeys);
+        }
+        for (LocalInventory local : previous) local.unsubscribe(this, complete, trackedKeys);
+        StorageUpdateCoordinator.flush();
+        positions = new long[networks.size()];
+        for (int i = 0; i < networks.size(); i++) {
+            int index = i;
+            LocalInventory local = networks.get(i);
+            positions[i] = local.revision();
+            // Enumerate real local entries, including previously unseen keys behind filtered edges.
+            local.amounts.forEach(
+                    (key, value) -> {
+                        if ((complete || trackedKeys.contains(key)) && isReachable(key, index)) amounts.add(key, value);
+                    });
+        }
+        valid = true;
+    }
+
+    private int add(LocalInventory network) {
+        Integer old = indices.get(network);
+        if (old != null) return old;
+        int index = networks.size();
+        networks.add(network);
+        outgoing.add(new ArrayList<>());
+        indices.put(network, index);
+        return index;
+    }
+
+    private boolean isReachable(AEKey key, int index) {
+        return unconditional.get(index) || reachable(key).get(index);
+    }
+
+    private BitSet reachable(AEKey key) {
+        Reachability existing = keyClasses.get(key);
+        if (existing != null) return existing.networks;
+        BitSet signature = new BitSet(conditionalEdges);
+        for (Edge edge : edges) {
+            if (edge.condition >= 0 && edge.connection.isVisible(key)) signature.set(edge.condition);
+        }
+        Reachability group = classes.get(signature);
+        if (group == null) {
+            group = new Reachability(signature, findReachable(signature));
+            classes.put(signature, group);
+        }
+        keyClasses.put(key, group);
+        group.keys++;
+        return group.networks;
+    }
+
+    private BitSet findReachable(BitSet signature) {
+        BitSet reached = new BitSet(networks.size());
+        reached.set(0);
+        int[] queue = new int[networks.size()];
+        int head = 0;
+        int tail = 1;
+        while (head < tail) {
+            int node = queue[head++];
+            for (Edge edge : outgoing.get(node)) {
+                if (!reached.get(edge.to) && (edge.condition < 0 || signature.get(edge.condition))) {
+                    reached.set(edge.to);
+                    queue[tail++] = edge.to;
+                }
+            }
+        }
+        return reached;
+    }
+
+    void apply(LocalInventory.Batch batch) {
+        if (!valid) return;
+        Integer index = indices.get(batch.source());
+        if (index == null || batch.to() <= positions[index]) return;
+        if (batch.from() != positions[index]) {
+            invalidate();
+            return;
+        }
+        batch.changes().forEach((key, change) -> {
+            // New classes derive reachability only; other networks may already contain later batch quantities.
+            if ((complete || trackedKeys.contains(key)) && isReachable(key, index)) {
+                long before = amounts.amount(key);
+                amounts.apply(key, change.before(), change.after());
+                if (before != amounts.amount(key)) root.viewAmountChanged(key, amounts.amount(key) - before);
+            }
+        });
+        positions[index] = batch.to();
+        for (AEKey key : batch.changes().keySet()) {
+            if (amounts.amount(key) == 0) {
+                Reachability group = keyClasses.remove(key);
+                if (group != null && --group.keys == 0) classes.remove(group.signature);
+            }
+        }
+    }
+
+    private static final class Reachability {
+
+        final BitSet signature;
+        final BitSet networks;
+        int keys;
+
+        Reachability(BitSet signature, BitSet networks) {
+            this.signature = signature;
+            this.networks = networks;
+        }
+    }
+
+    @com.github.bsideup.jabel.Desugar
+    private record Edge(int to, int condition, StorageConnection connection) {}
+}

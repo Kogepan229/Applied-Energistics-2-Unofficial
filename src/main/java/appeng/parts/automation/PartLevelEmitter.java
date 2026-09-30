@@ -121,11 +121,7 @@ public class PartLevelEmitter extends PartUpgradeable implements ILevelEmitter, 
 
     public void setReportingValue(final long v) {
         this.reportingValue = v;
-        if (this.getConfigManager().getSetting(Settings.LEVEL_TYPE) == LevelType.ENERGY_LEVEL) {
-            this.configureWatchers();
-        } else {
-            this.updateState();
-        }
+        this.configureWatchers();
     }
 
     @MENetworkEventSubscribe
@@ -169,7 +165,7 @@ public class PartLevelEmitter extends PartUpgradeable implements ILevelEmitter, 
 
         final boolean flipState = this.getConfigManager().getSetting(Settings.REDSTONE_EMITTER)
                 == RedstoneMode.LOW_SIGNAL;
-        return flipState == (this.reportingValue >= this.lastReportedValue + 1);
+        return flipState == (this.lastReportedValue < this.reportingValue);
     }
 
     @MENetworkEventSubscribe
@@ -255,6 +251,7 @@ public class PartLevelEmitter extends PartUpgradeable implements ILevelEmitter, 
             } else {
                 this.myStorageWatcher.watchExactAmount(myStack.getKey());
             }
+            this.myStorageWatcher.watchThreshold(this.reportingValue);
         }
 
         this.updateReportingValue();
@@ -274,7 +271,7 @@ public class PartLevelEmitter extends PartUpgradeable implements ILevelEmitter, 
                         .getFuzzyStoredAmount(key, fzMode, this.reportingValue);
             } else {
                 final AEKey key = myStack.getKey();
-                this.lastReportedValue = this.getProxy().getStorage().getStoredAmount(key);
+                this.lastReportedValue = this.getProxy().getStorage().readAmount(key);
             }
         } catch (final GridAccessException e) {
             // >.>

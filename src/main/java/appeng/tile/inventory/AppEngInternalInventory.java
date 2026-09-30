@@ -35,6 +35,7 @@ public class AppEngInternalInventory implements IInventory, Iterable<ItemStack> 
     private IAEAppEngInventory te;
     private int maxStack;
     private boolean ignoreStackLimit = false;
+    private java.util.@Nullable List<StorageRegistration> storageListeners;
 
     public AppEngInternalInventory(final IAEAppEngInventory inventory, final int size) {
         this(inventory, size, 64);
@@ -155,6 +156,7 @@ public class AppEngInternalInventory implements IInventory, Iterable<ItemStack> 
 
     @Override
     public void markDirty() {
+        notifyStorageListeners();
         if (this.getTileEntity() != null && this.eventsEnabled()) {
             this.getTileEntity().onChangeInventory(this, -1, InvOperation.markDirty, null, null);
         }
@@ -182,6 +184,7 @@ public class AppEngInternalInventory implements IInventory, Iterable<ItemStack> 
 
     // for guis...
     public void markDirty(final int slotIndex) {
+        notifyStorageListeners();
         if (this.getTileEntity() != null && this.eventsEnabled()) {
             this.getTileEntity().onChangeInventory(this, slotIndex, InvOperation.markDirty, null, null);
         }
@@ -235,6 +238,42 @@ public class AppEngInternalInventory implements IInventory, Iterable<ItemStack> 
                 }
             } catch (final Exception e) {
                 AELog.debug(e);
+            }
+        }
+        notifyStorageListeners();
+    }
+
+    public appeng.api.storage.Subscription subscribeStorageChanges(Runnable listener) {
+        if (this.storageListeners == null) this.storageListeners = new java.util.ArrayList<>();
+        StorageRegistration registration = new StorageRegistration(listener);
+        this.storageListeners.add(registration);
+        return registration;
+    }
+
+    private void notifyStorageListeners() {
+        if (this.storageListeners != null) {
+            for (StorageRegistration registration : new java.util.ArrayList<>(this.storageListeners)) {
+                if (registration.active) registration.listener.run();
+            }
+        }
+    }
+
+    private final class StorageRegistration implements appeng.api.storage.Subscription {
+
+        final Runnable listener;
+        boolean active = true;
+
+        StorageRegistration(Runnable listener) {
+            this.listener = listener;
+        }
+
+        @Override
+        public void close() {
+            if (!active) return;
+            active = false;
+            if (storageListeners != null) {
+                storageListeners.remove(this);
+                if (storageListeners.isEmpty()) storageListeners = null;
             }
         }
     }

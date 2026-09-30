@@ -20,6 +20,9 @@ package appeng.api.networking;
  */
 public interface IGridCache {
 
+    /** Release subscriptions and cached state when the last node leaves this grid. */
+    default void onDestroy() {}
+
     /**
      * Called each tick for the network, allows you to have active network wide behaviors.
      */

@@ -34,7 +34,6 @@ import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEStack;
@@ -48,38 +47,38 @@ public class ContainerMEMonitorableFunctionalTest {
     private static final AEItemKey DIAMOND = AEItemKey.of(new ItemStack(Items.diamond));
 
     @Test
-    public void terminalIndexUsesCachedStorageForIdleNetworkPolls() {
+    public void terminalSessionUsesCachedStorageForIdleNetworkPolls() {
         CountingStorage backing = new CountingStorage();
         FakeStorageGrid storageGrid = new FakeStorageGrid(backing);
         storageGrid.setCached(STICK, 4);
 
-        TerminalIndex index = new TerminalIndex(backing, key -> true);
+        TerminalSession index = new TerminalSession(backing, key -> true);
         index.attachToStorageGrid(storageGrid);
 
-        TerminalIndex.Update fullUpdate = index.poll(Collections.emptySet());
+        TerminalSession.Update fullUpdate = index.poll(Collections.emptySet());
         assertNotNull(fullUpdate);
         assertTrue(fullUpdate.fullUpdate());
         assertEquals(1, fullUpdate.entries().size());
         assertEquals(0, backing.availableStackScans);
 
-        TerminalIndex.Update idleUpdate = index.poll(Collections.emptySet());
+        TerminalSession.Update idleUpdate = index.poll(Collections.emptySet());
         assertNull(idleUpdate);
         assertEquals(0, backing.availableStackScans);
     }
 
     @Test
-    public void terminalIndexEmitsNetworkDirtyKeyUpdatesFromCachedStorage() {
+    public void terminalSessionEmitsNetworkDirtyKeyUpdatesFromCachedStorage() {
         CountingStorage backing = new CountingStorage();
         FakeStorageGrid storageGrid = new FakeStorageGrid(backing);
         storageGrid.setCached(STICK, 4);
 
-        TerminalIndex index = new TerminalIndex(backing, key -> true);
+        TerminalSession index = new TerminalSession(backing, key -> true);
         index.attachToStorageGrid(storageGrid);
         index.poll(Collections.emptySet());
 
         storageGrid.changeCached(STICK, 7);
 
-        TerminalIndex.Update update = index.poll(Collections.emptySet());
+        TerminalSession.Update update = index.poll(Collections.emptySet());
         assertNotNull(update);
         assertFalse(update.fullUpdate());
         assertEquals(0, backing.availableStackScans);
@@ -92,15 +91,55 @@ public class ContainerMEMonitorableFunctionalTest {
     }
 
     @Test
-    public void terminalIndexEmitsCraftableOnlyChanges() {
+    public void terminalDeltaCapturesOnlyChangedKeysBeforeSinkMutatesStorage() {
+        CountingStorage backing = new CountingStorage();
+        FakeStorageGrid storageGrid = new FakeStorageGrid(backing);
+        storageGrid.setCached(STICK, 4);
+        storageGrid.setCached(DIAMOND, 20);
+        TerminalSession session = new TerminalSession(backing, key -> true);
+        session.attachToStorageGrid(storageGrid);
+        session.poll(Collections.emptySet());
+        assertEquals(1, storageGrid.snapshotCopies);
+
+        storageGrid.changeCached(STICK, 7);
+        List<TerminalInventoryEntry> entries = new java.util.ArrayList<>();
+        assertTrue(session.emitUpdate(Collections.emptySet(), new TerminalSession.EntrySink() {
+
+            @Override
+            public void begin(boolean full) {
+                assertFalse(full);
+                storageGrid.changeCached(STICK, 9);
+            }
+
+            @Override
+            public void accept(TerminalInventoryEntry entry) {
+                entries.add(entry);
+            }
+
+            @Override
+            public void finish() {}
+        }));
+        assertEquals(1, entries.size());
+        assertEquals(7, entries.get(0).storedAmount());
+        assertEquals(1, storageGrid.snapshotCopies, "Delta packets must not copy the complete inventory");
+        assertEquals(0, backing.availableStackScans);
+
+        TerminalSession.Update next = session.poll(Collections.emptySet());
+        assertNotNull(next);
+        assertEquals(9, next.entries().get(0).storedAmount());
+        assertEquals(1, storageGrid.snapshotCopies);
+    }
+
+    @Test
+    public void terminalSessionEmitsCraftableOnlyChanges() {
         CountingStorage backing = new CountingStorage();
         FakeStorageGrid storageGrid = new FakeStorageGrid(backing);
 
-        TerminalIndex index = new TerminalIndex(backing, key -> true);
+        TerminalSession index = new TerminalSession(backing, key -> true);
         index.attachToStorageGrid(storageGrid);
         index.poll(Collections.emptySet());
 
-        TerminalIndex.Update craftableUpdate = index.poll(Collections.singleton(STICK));
+        TerminalSession.Update craftableUpdate = index.poll(Collections.singleton(STICK));
         assertNotNull(craftableUpdate);
         assertFalse(craftableUpdate.fullUpdate());
         assertEquals(1, craftableUpdate.entries().size());
@@ -109,7 +148,7 @@ public class ContainerMEMonitorableFunctionalTest {
         assertEquals(0, craftableEntry.storedAmount());
         assertTrue(craftableEntry.craftable());
 
-        TerminalIndex.Update removalUpdate = index.poll(Collections.emptySet());
+        TerminalSession.Update removalUpdate = index.poll(Collections.emptySet());
         assertNotNull(removalUpdate);
         assertFalse(removalUpdate.fullUpdate());
         assertEquals(1, removalUpdate.entries().size());
@@ -120,24 +159,24 @@ public class ContainerMEMonitorableFunctionalTest {
     }
 
     @Test
-    public void terminalIndexFallbackKeepsSnapshotDiffBehavior() {
+    public void terminalSessionFallbackKeepsSnapshotDiffBehavior() {
         CountingStorage backing = new CountingStorage();
         backing.setStored(STICK, 2);
 
-        TerminalIndex index = new TerminalIndex(backing, key -> true);
+        TerminalSession index = new TerminalSession(backing, key -> true);
 
-        TerminalIndex.Update fullUpdate = index.poll(Collections.emptySet());
+        TerminalSession.Update fullUpdate = index.poll(Collections.emptySet());
         assertNotNull(fullUpdate);
         assertTrue(fullUpdate.fullUpdate());
         assertEquals(1, backing.availableStackScans);
 
-        TerminalIndex.Update idleUpdate = index.poll(Collections.emptySet());
+        TerminalSession.Update idleUpdate = index.poll(Collections.emptySet());
         assertNull(idleUpdate);
         assertEquals(2, backing.availableStackScans);
 
         backing.setStored(STICK, 5);
 
-        TerminalIndex.Update update = index.poll(Collections.emptySet());
+        TerminalSession.Update update = index.poll(Collections.emptySet());
         assertNotNull(update);
         assertFalse(update.fullUpdate());
         assertEquals(3, backing.availableStackScans);
@@ -146,14 +185,14 @@ public class ContainerMEMonitorableFunctionalTest {
     }
 
     @Test
-    public void terminalIndexReattachesToChangedStorageGrid() {
+    public void terminalSessionReattachesToChangedStorageGrid() {
         CountingStorage backing = new CountingStorage();
         FakeStorageGrid firstGrid = new FakeStorageGrid(backing);
         FakeStorageGrid secondGrid = new FakeStorageGrid(backing);
         firstGrid.setCached(STICK, 2);
         secondGrid.setCached(DIAMOND, 3);
 
-        TerminalIndex index = new TerminalIndex(backing, key -> true);
+        TerminalSession index = new TerminalSession(backing, key -> true);
         index.attachToStorageGrid(firstGrid);
         index.poll(Collections.emptySet());
 
@@ -163,7 +202,7 @@ public class ContainerMEMonitorableFunctionalTest {
         assertNull(firstGrid.watcher);
         assertNotNull(secondGrid.watcher);
 
-        TerminalIndex.Update update = index.poll(Collections.emptySet());
+        TerminalSession.Update update = index.poll(Collections.emptySet());
         assertNotNull(update);
         assertTrue(update.fullUpdate());
         assertEquals(1, update.entries().size());
@@ -174,12 +213,12 @@ public class ContainerMEMonitorableFunctionalTest {
     }
 
     @Test
-    public void terminalIndexEmitUpdateDoesNotStartSinkForIncrementalNoop() {
+    public void terminalSessionEmitUpdateDoesNotStartSinkForIncrementalNoop() {
         CountingStorage backing = new CountingStorage();
         FakeStorageGrid storageGrid = new FakeStorageGrid(backing);
         storageGrid.setCached(STICK, 1);
 
-        TerminalIndex index = new TerminalIndex(backing, key -> true);
+        TerminalSession index = new TerminalSession(backing, key -> true);
         index.attachToStorageGrid(storageGrid);
         index.poll(Collections.emptySet());
 
@@ -281,7 +320,7 @@ public class ContainerMEMonitorableFunctionalTest {
         assertFalse(onlyNonplayerCpu.reset);
     }
 
-    private static final class RecordingSink implements TerminalIndex.EntrySink {
+    private static final class RecordingSink implements TerminalSession.EntrySink {
 
         private int beginCount;
         private int finishCount;
@@ -314,7 +353,44 @@ public class ContainerMEMonitorableFunctionalTest {
         }
     }
 
-    private static class CountingStorage implements AmountIndexedStorage {
+    private static class CountingStorage implements appeng.api.storage.MountableStorage {
+
+        @Override
+        public void setChangeSink(appeng.api.storage.@org.jspecify.annotations.Nullable StorageChangeSink sink) {}
+
+        @Override
+        public long insert(appeng.api.stacks.AEKey key, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return insertInternal(key, amount, appeng.api.config.Actionable.MODULATE, source);
+        }
+
+        @Override
+        public long simulateInsert(appeng.api.stacks.AEKey key, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return insertInternal(key, amount, appeng.api.config.Actionable.SIMULATE, source);
+        }
+
+        private long insertInternal(appeng.api.stacks.AEKey key, long amount, appeng.api.config.Actionable mode,
+                appeng.api.networking.security.BaseActionSource source) {
+            return 0;
+        }
+
+        @Override
+        public long extract(appeng.api.stacks.AEKey key, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return extractInternal(key, amount, appeng.api.config.Actionable.MODULATE, source);
+        }
+
+        @Override
+        public long simulateExtract(appeng.api.stacks.AEKey key, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return extractInternal(key, amount, appeng.api.config.Actionable.SIMULATE, source);
+        }
+
+        private long extractInternal(appeng.api.stacks.AEKey key, long amount, appeng.api.config.Actionable mode,
+                appeng.api.networking.security.BaseActionSource source) {
+            return 0;
+        }
 
         protected final KeyCounter stored = new KeyCounter();
         protected int availableStackScans;
@@ -328,13 +404,15 @@ public class ContainerMEMonitorableFunctionalTest {
         }
 
         @Override
-        public void getAvailableStacks(KeyCounter out) {
+        public void visitAmounts(appeng.api.storage.AmountVisitor out) {
             this.availableStackScans++;
-            out.addAll(this.stored);
+            for (var entry : this.stored) {
+                if (!out.visit(entry.getKey(), entry.getLongValue())) return;
+            }
         }
 
         @Override
-        public long getStoredAmount(AEKey key) {
+        public long readAmount(AEKey key) {
             return this.stored.get(key);
         }
 
@@ -349,11 +427,20 @@ public class ContainerMEMonitorableFunctionalTest {
 
     private static final class FakeStorageGrid implements IStorageGrid {
 
-        private final AmountIndexedStorage backing;
+        @Override
+        public appeng.api.storage.StorageConnection getStorageAccess() {
+            throw new UnsupportedOperationException("This terminal fixture does not expose a network");
+        }
+
+        @Override
+        public void refresh() {}
+
+        private final MEStorage backing;
         private final KeyCounter cached = new KeyCounter();
         private FakeWatcher watcher;
+        private int snapshotCopies;
 
-        private FakeStorageGrid(AmountIndexedStorage backing) {
+        private FakeStorageGrid(MEStorage backing) {
             this.backing = backing;
         }
 
@@ -373,17 +460,25 @@ public class ContainerMEMonitorableFunctionalTest {
         }
 
         @Override
-        public AmountIndexedStorage getInventory() {
+        public MEStorage getInventory() {
             return this.backing;
         }
 
         @Override
-        public KeyCounter getCachedInventory() {
-            return this.cached;
+        public void visitAmounts(appeng.api.storage.AmountVisitor consumer) {
+            for (var entry : this.cached) {
+                if (!consumer.visit(entry.getKey(), entry.getLongValue())) return;
+            }
         }
 
         @Override
-        public long getStoredAmount(AEKey key) {
+        public appeng.api.storage.InventorySnapshot copySnapshot() {
+            snapshotCopies++;
+            return new appeng.api.storage.InventorySnapshot(this.cached);
+        }
+
+        @Override
+        public long readAmount(AEKey key) {
             return this.cached.get(key);
         }
 
@@ -415,13 +510,13 @@ public class ContainerMEMonitorableFunctionalTest {
 
         @Override
         public void forEachStoredCandidate(appeng.api.storage.StorageCandidateQuery query,
-                appeng.api.storage.StoredCandidateSink sink) {
+                appeng.api.storage.AmountVisitor sink) {
             AEKey fuzzyKey = query.fuzzyKey();
             appeng.api.config.FuzzyMode fuzzyMode = query.fuzzyMode();
             Iterable<it.unimi.dsi.fastutil.objects.Object2LongMap.Entry<AEKey>> entries = fuzzyKey != null
                     && fuzzyMode != null ? this.cached.findFuzzy(fuzzyKey, fuzzyMode) : this.cached;
             for (var entry : entries) {
-                if (query.matches(entry.getKey()) && !sink.accept(entry.getKey(), entry.getLongValue())) {
+                if (query.matches(entry.getKey()) && !sink.visit(entry.getKey(), entry.getLongValue())) {
                     break;
                 }
             }
@@ -450,11 +545,6 @@ public class ContainerMEMonitorableFunctionalTest {
         @Override
         public void destroyAmountWatcher(IStorageAmountWatcher watcher) {
             watcher.clear();
-        }
-
-        @Override
-        public boolean hasActiveStoragePollConsumers() {
-            return this.watcher != null && this.watcher.watchAll;
         }
 
         @Override

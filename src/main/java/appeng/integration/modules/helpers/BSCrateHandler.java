@@ -20,7 +20,7 @@ import net.minecraftforge.common.util.ForgeDirection;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKeyType;
 import appeng.api.storage.IExternalStorageHandler;
-import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.MountableStorage;
 import appeng.me.storage.IMEInventoryStorageAdapter;
 
 public class BSCrateHandler implements IExternalStorageHandler {
@@ -32,7 +32,7 @@ public class BSCrateHandler implements IExternalStorageHandler {
     }
 
     @Override
-    public ObservableStorage getStorage(final TileEntity te, final ForgeDirection d, final AEKeyType keyType,
+    public MountableStorage getStorage(final TileEntity te, final ForgeDirection d, final AEKeyType keyType,
             final BaseActionSource src) {
         if (keyType == AEKeyType.items()) {
             return new IMEInventoryStorageAdapter(new BSCrate(te), ITEM_STACK_TYPE, new ChatComponentText("BS Crate"));

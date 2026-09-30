@@ -7,6 +7,7 @@ import java.util.Set;
 import javax.annotation.Nullable;
 
 import appeng.api.stacks.AEKey;
+import appeng.api.storage.KeyFilter;
 
 public class PreciseKeyFilter implements KeyFilter {
 

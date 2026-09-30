@@ -21,6 +21,7 @@ import org.apache.commons.lang3.StringUtils;
 
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
+import appeng.api.storage.KeyFilter;
 import appeng.core.AELog;
 import codechicken.nei.FormattedTextField.TextFormatter;
 import cpw.mods.fml.common.Optional;

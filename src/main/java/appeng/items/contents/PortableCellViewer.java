@@ -23,7 +23,7 @@ import appeng.api.config.SortOrder;
 import appeng.api.config.ViewItems;
 import appeng.api.implementations.guiobjects.IPortableCell;
 import appeng.api.implementations.items.IAEItemPowerStorage;
-import appeng.api.storage.AmountIndexedStorage;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.util.IConfigManager;
@@ -36,10 +36,10 @@ public class PortableCellViewer<StackType extends IAEStack<?>> implements IPorta
     private final ItemStack target;
     private final IAEItemPowerStorage ips;
     private final int inventorySlot;
-    private final AmountIndexedStorage inventory;
+    private final MEStorage inventory;
 
     public PortableCellViewer(final ItemStack is, final int slot, IAEStackType<?> type) {
-        AmountIndexedStorage cell = CellInventory.getCell(is, null, type);
+        MEStorage cell = CellInventory.getCell(is, null, type);
         this.inventory = cell == null ? NullMEStorage.INSTANCE : cell;
         this.ips = (IAEItemPowerStorage) is.getItem();
         this.target = is;
@@ -68,7 +68,7 @@ public class PortableCellViewer<StackType extends IAEStack<?>> implements IPorta
     }
 
     @Override
-    public AmountIndexedStorage getInventory() {
+    public MEStorage getInventory() {
         return this.inventory;
     }
 

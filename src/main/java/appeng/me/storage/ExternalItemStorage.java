@@ -15,8 +15,8 @@ import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.MEStorage;
-import appeng.api.storage.ObservableStorage;
 import appeng.api.storage.StorageChangeSink;
+import appeng.api.storage.TickingMEStorage;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.util.InventoryAdaptor;
 import appeng.util.Platform;
@@ -28,15 +28,14 @@ import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
-public final class ExternalItemStorage implements MEStorage, ObservableStorage, TickingMEStorage,
-        ExternalStorageChangeNotifier, DebugPolledExternalStorage {
+public final class ExternalItemStorage extends AbstractMountableStorage
+        implements TickingMEStorage, DebugPolledExternalStorage {
 
     private final InventoryAdaptor adaptor;
     private final Int2ObjectMap<CachedItemStack> memory = new Int2ObjectOpenHashMap<>();
     private final IntSet observedSlots = new IntOpenHashSet();
     private StorageFilter mode = StorageFilter.EXTRACTABLE_ONLY;
-    private @Nullable Runnable changeListener;
-    private @Nullable StorageChangeSink changeSink;
+    private final it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<AEKey> observedAmounts = new it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<>();
     private boolean initialized;
     private boolean cacheDirty;
 
@@ -49,12 +48,22 @@ public final class ExternalItemStorage implements MEStorage, ObservableStorage, 
     }
 
     @Override
-    public void setChangeListener(@Nullable Runnable listener) {
-        this.changeListener = listener;
+    public boolean canExtract(AEKey key, BaseActionSource source) {
+        return extractExternal(key, 1, Actionable.SIMULATE, source) > 0;
     }
 
     @Override
-    public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+    public long insert(AEKey what, long amount, BaseActionSource source) {
+        return insertExternal(what, amount, Actionable.MODULATE, source);
+    }
+
+    @Override
+    public long simulateInsert(AEKey what, long amount, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, source);
+        return insertExternal(what, amount, Actionable.SIMULATE, source);
+    }
+
+    private long insertExternal(AEKey what, long amount, Actionable mode, BaseActionSource source) {
         MEStorage.checkPreconditions(what, amount, mode, source);
         if (!(what instanceof AEItemKey itemKey)) {
             return 0;
@@ -72,7 +81,17 @@ public final class ExternalItemStorage implements MEStorage, ObservableStorage, 
     }
 
     @Override
-    public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+    public long extract(AEKey what, long amount, BaseActionSource source) {
+        return extractExternal(what, amount, Actionable.MODULATE, source);
+    }
+
+    @Override
+    public long simulateExtract(AEKey what, long amount, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, source);
+        return extractExternal(what, amount, Actionable.SIMULATE, source);
+    }
+
+    private long extractExternal(AEKey what, long amount, Actionable mode, BaseActionSource source) {
         MEStorage.checkPreconditions(what, amount, mode, source);
         if (!(what instanceof AEItemKey itemKey)) {
             return 0;
@@ -90,39 +109,27 @@ public final class ExternalItemStorage implements MEStorage, ObservableStorage, 
     }
 
     @Override
-    public void getAvailableStacks(KeyCounter out) {
-        if (!this.initialized || this.cacheDirty) {
-            this.refresh(null);
-        }
-        for (CachedItemStack stack : this.memory.values()) {
-            if (stack.aeStack != null && stack.aeStack.getStackSize() > 0) {
-                out.add(stack.aeStack.getKey(), stack.aeStack.getStackSize());
-            }
+    protected void prepareObserved() {
+        if (!this.initialized || this.cacheDirty) this.refresh(null);
+    }
+
+    @Override
+    protected void visitObserved(appeng.api.storage.AmountVisitor out) {
+        var entries = observedAmounts.object2LongEntrySet().fastIterator();
+        while (entries.hasNext()) {
+            var entry = entries.next();
+            if (!out.visit(entry.getKey(), entry.getLongValue())) return;
         }
     }
 
     @Override
-    public long getStoredAmount(AEKey key) {
-        if (!this.initialized || this.cacheDirty) {
-            this.refresh(null);
-        }
-        long amount = 0;
-        for (CachedItemStack stack : this.memory.values()) {
-            if (stack.aeStack != null && key.equals(stack.aeStack.getKey())) {
-                amount += stack.aeStack.getStackSize();
-            }
-        }
-        return amount;
+    protected long observedAmount(AEKey key) {
+        return observedAmounts.getLong(key);
     }
 
     @Override
     public IChatComponent getDescription() {
         return new ChatComponentText("External Item Storage");
-    }
-
-    @Override
-    public void setChangeSink(@Nullable StorageChangeSink sink) {
-        this.changeSink = sink;
     }
 
     @Override
@@ -144,7 +151,7 @@ public final class ExternalItemStorage implements MEStorage, ObservableStorage, 
 
     private TickRateModulation refresh(@Nullable StorageChangeSink changes) {
         this.observedSlots.clear();
-        KeyCounter deltas = changes == null ? null : new KeyCounter();
+        KeyCounter deltas = new KeyCounter();
         for (ItemSlot slot : this.adaptor) {
             int slotId = slot.getSlot();
             this.observedSlots.add(slotId);
@@ -186,7 +193,7 @@ public final class ExternalItemStorage implements MEStorage, ObservableStorage, 
         }
     }
 
-    private static boolean deliverDeltas(@Nullable StorageChangeSink sink, @Nullable KeyCounter deltas) {
+    private boolean deliverDeltas(@Nullable StorageChangeSink sink, @Nullable KeyCounter deltas) {
         boolean changed = false;
         if (deltas == null) {
             return false;
@@ -195,7 +202,12 @@ public final class ExternalItemStorage implements MEStorage, ObservableStorage, 
         for (Object2LongMap.Entry<AEKey> entry : deltas) {
             long delta = entry.getLongValue();
             if (delta != 0) {
-                sink.recordExactDelta(entry.getKey(), delta);
+                AEKey key = entry.getKey();
+                long total = observedAmounts.getLong(key) + delta;
+                if (total == 0) observedAmounts.removeLong(key);
+                else observedAmounts.put(key, total);
+                markChanged(key);
+                if (sink != null) sink.recordExactDelta(key, delta);
                 changed = true;
             }
         }
@@ -204,17 +216,10 @@ public final class ExternalItemStorage implements MEStorage, ObservableStorage, 
 
     private void markCacheDirty() {
         this.cacheDirty = true;
-        Runnable listener = this.changeListener;
-        if (listener != null) {
-            listener.run();
-        }
     }
 
     private void recordDirtyKey(AEKey key) {
-        StorageChangeSink sink = this.changeSink;
-        if (sink != null) {
-            sink.recordDirtyKey(key);
-        }
+        markChanged(key);
     }
 
     private boolean isDifferent(ItemStack a, ItemStack b) {

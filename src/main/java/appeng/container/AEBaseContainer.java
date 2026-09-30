@@ -828,7 +828,7 @@ public abstract class AEBaseContainer extends Container {
                             MEStorage cell = innerMachine.getCellInventory(i);
                             if (cell == null) continue;
                             KeyCounter available = new KeyCounter();
-                            cell.getAvailableStacks(available);
+                            cell.visitAmounts(available::add);
                             long amount = available.get(slotItem.getKey());
                             if (amount <= 0) continue;
                             IAEStack<IAEItemStack> result = slotItem.copy().setStackSize(amount);
@@ -852,7 +852,7 @@ public abstract class AEBaseContainer extends Container {
 
                         MEStorage storage = innerMachine.getMountedStorage();
                         KeyCounter available = new KeyCounter();
-                        storage.getAvailableStacks(available);
+                        storage.visitAmounts(available::add);
                         long amount = available.get(slotItem.getKey());
                         if (amount <= 0) continue;
                         IAEStack<IAEItemStack> result = slotItem.copy().setStackSize(amount);
@@ -868,7 +868,7 @@ public abstract class AEBaseContainer extends Container {
                         MEStorage storage = innerMachine.getCellInventory(0);
                         if (storage == null) continue;
                         KeyCounter available = new KeyCounter();
-                        storage.getAvailableStacks(available);
+                        storage.visitAmounts(available::add);
                         long amount = available.get(slotItem.getKey());
                         if (amount <= 0) continue;
                         IAEStack<IAEItemStack> result = slotItem.copy().setStackSize(amount);

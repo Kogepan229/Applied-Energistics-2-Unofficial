@@ -51,7 +51,6 @@ import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
 import appeng.api.parts.IPartCollisionHelper;
 import appeng.api.parts.IPartRenderHelper;
-import appeng.api.storage.IMENetworkStorageAccess;
 import appeng.api.storage.IMEStorageAccess;
 import appeng.api.storage.IStorageMonitorable;
 import appeng.api.storage.data.IAEStack;
@@ -418,9 +417,6 @@ public class PartInterface extends PartBasicState implements IGridTickable, IInv
 
     @Override
     public <T> @Nullable T getCapability(@Nonnull Class<T> capability, @Nonnull ForgeDirection side) {
-        if (capability == IMENetworkStorageAccess.class) {
-            return capability.cast(this.duality);
-        }
         if (capability == IMEStorageAccess.class) {
             return capability.cast(this.duality);
         }

@@ -60,9 +60,9 @@ import appeng.api.networking.ticking.IGridTickable;
 import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.AmountIndexedStorage;
+import appeng.api.storage.AbstractRoutedStorage;
 import appeng.api.storage.CellState;
+import appeng.api.storage.DelegatingMountableStorage;
 import appeng.api.storage.ICellHandler;
 import appeng.api.storage.ICellInventory;
 import appeng.api.storage.ICellWorkbenchItem;
@@ -73,13 +73,14 @@ import appeng.api.storage.IStorageScanProvider;
 import appeng.api.storage.ITerminalHost;
 import appeng.api.storage.ITerminalTypeFilterProvider;
 import appeng.api.storage.MEStorage;
-import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.MountableStorage;
 import appeng.api.storage.StorageCell;
 import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.StorageChannel;
 import appeng.api.storage.StorageMountOptions;
 import appeng.api.storage.StorageMounts;
 import appeng.api.storage.StorageScanTargets;
+import appeng.api.storage.TransferContext;
 import appeng.api.storage.data.AEStackTypeRegistry;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
@@ -91,7 +92,6 @@ import appeng.helpers.IPrimaryGuiIconProvider;
 import appeng.helpers.IPriorityHost;
 import appeng.items.storage.ItemBasicStorageCell;
 import appeng.me.GridAccessException;
-import appeng.me.storage.DelegatingMEStorage;
 import appeng.tile.TileEvent;
 import appeng.tile.events.TileEventType;
 import appeng.tile.grid.AENetworkPowerTile;
@@ -129,7 +129,7 @@ public class TileChest extends AENetworkPowerTile
     private boolean cacheResolved = false;
     private ICellHandler cellHandler;
     private @Nullable CachedCellStorage cachedStorage;
-    private final ObservableStorage monitorableStorage = new ChestMonitorableStorage();
+    private final MountableStorage monitorableStorage = new ChestMonitorableStorage();
     private boolean suppressMonitorableStorageChanges;
     private boolean displayNeedsUpdate;
     @NotNull
@@ -216,7 +216,7 @@ public class TileChest extends AENetworkPowerTile
         throw NO_HANDLER;
     }
 
-    public AmountIndexedStorage getStorage(final IAEStackType<?> type) throws ChestNoHandler {
+    public MEStorage getStorage(final IAEStackType<?> type) throws ChestNoHandler {
         CachedCellStorage storage = this.getCachedStorage();
         if (storage != null && storage.type == type) {
             return storage.exposedStorage;
@@ -463,7 +463,7 @@ public class TileChest extends AENetworkPowerTile
     }
 
     @Override
-    public AmountIndexedStorage getInventory() {
+    public MEStorage getInventory() {
         return this.monitorableStorage;
     }
 
@@ -507,8 +507,7 @@ public class TileChest extends AENetworkPowerTile
             try {
                 final MEStorage cell = this.getStorage(ITEM_STACK_TYPE);
                 final IAEItemStack input = AEApi.instance().storage().createItemStack(this.inv.getStackInSlot(0));
-                final long inserted = cell
-                        .insert(input.getKey(), input.getStackSize(), Actionable.SIMULATE, this.mySrc);
+                final long inserted = cell.simulateInsert(input.getKey(), input.getStackSize(), this.mySrc);
                 return inserted > 0;
             } catch (final ChestNoHandler ignored) {}
         }
@@ -580,11 +579,7 @@ public class TileChest extends AENetworkPowerTile
                 final IAEStack stack = AEFluidStack.create(resource);
 
                 this.extractAEPower(req, Actionable.MODULATE, PowerMultiplier.CONFIG);
-                final long inserted = h.insert(
-                        stack.getKey(),
-                        stack.getStackSize(),
-                        doFill ? Actionable.MODULATE : Actionable.SIMULATE,
-                        this.mySrc);
+                final long inserted = h.simulateInsert(stack.getKey(), stack.getStackSize(), this.mySrc);
 
                 if (inserted >= resource.amount) {
                     return resource.amount;
@@ -611,7 +606,7 @@ public class TileChest extends AENetworkPowerTile
         try {
             final MEStorage h = this.getStorage(FLUID_STACK_TYPE);
             IAEStack stack = AEFluidStack.create(new FluidStack(fluid, 1));
-            return h.insert(stack.getKey(), stack.getStackSize(), Actionable.SIMULATE, this.mySrc) > 0;
+            return h.simulateInsert(stack.getKey(), stack.getStackSize(), this.mySrc) > 0;
         } catch (final ChestNoHandler ignored) {}
         return false;
     }
@@ -775,14 +770,21 @@ public class TileChest extends AENetworkPowerTile
         ((ChestMonitorableStorage) this.monitorableStorage).recordFullDirty();
     }
 
-    private class ChestMonitorableStorage implements ObservableStorage {
+    private class ChestMonitorableStorage extends AbstractRoutedStorage implements MountableStorage {
 
         private @Nullable StorageChangeSink changeSink;
 
         @Override
-        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-            MEStorage.checkPreconditions(what, amount, mode, source);
-            AmountIndexedStorage storage = this.getStorage(what);
+        public boolean canExtract(AEKey key, BaseActionSource source, @Nullable TransferContext simulation) {
+            MEStorage target = getStorage(key);
+            return target != null
+                    && (simulation == null ? target.canExtract(key, source) : simulation.canExtract(target));
+        }
+
+        @Override
+        public long routeInsert(AEKey what, long amount, BaseActionSource source, TransferContext context) {
+            MEStorage.checkPreconditions(what, amount, source);
+            MEStorage storage = this.getStorage(what);
             if (storage == null) {
                 return 0;
             }
@@ -790,20 +792,20 @@ public class TileChest extends AENetworkPowerTile
             long inserted;
             TileChest.this.suppressMonitorableStorageChanges = true;
             try {
-                inserted = storage.insert(what, amount, mode, source);
+                inserted = context.transfer(storage, amount);
             } finally {
                 TileChest.this.suppressMonitorableStorageChanges = false;
             }
-            if (mode == Actionable.MODULATE && inserted > 0) {
+            if (!context.isSimulation() && inserted > 0) {
                 recordExactDelta(what, inserted);
             }
             return inserted;
         }
 
         @Override
-        public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-            MEStorage.checkPreconditions(what, amount, mode, source);
-            AmountIndexedStorage storage = this.getStorage(what);
+        public long routeExtract(AEKey what, long amount, BaseActionSource source, TransferContext context) {
+            MEStorage.checkPreconditions(what, amount, source);
+            MEStorage storage = this.getStorage(what);
             if (storage == null) {
                 return 0;
             }
@@ -811,28 +813,28 @@ public class TileChest extends AENetworkPowerTile
             long extracted;
             TileChest.this.suppressMonitorableStorageChanges = true;
             try {
-                extracted = storage.extract(what, amount, mode, source);
+                extracted = context.transfer(storage, amount);
             } finally {
                 TileChest.this.suppressMonitorableStorageChanges = false;
             }
-            if (mode == Actionable.MODULATE && extracted > 0) {
+            if (!context.isSimulation() && extracted > 0) {
                 recordExactDelta(what, -extracted);
             }
             return extracted;
         }
 
         @Override
-        public void getAvailableStacks(KeyCounter out) {
+        public void visitAmounts(appeng.api.storage.AmountVisitor out) {
             CachedCellStorage storage = TileChest.this.getCachedStorage();
             if (storage != null) {
-                storage.exposedStorage.getAvailableStacks(out);
+                storage.exposedStorage.visitAmounts(out);
             }
         }
 
         @Override
-        public long getStoredAmount(AEKey key) {
-            AmountIndexedStorage storage = this.getStorage(key);
-            return storage == null ? 0 : storage.getStoredAmount(key);
+        public long readAmount(AEKey key) {
+            MEStorage storage = this.getStorage(key);
+            return storage == null ? 0 : ((appeng.api.storage.MountableStorage) storage).readAmount(key);
         }
 
         @Override
@@ -859,7 +861,7 @@ public class TileChest extends AENetworkPowerTile
             }
         }
 
-        private AmountIndexedStorage getStorage(AEKey key) {
+        private MEStorage getStorage(AEKey key) {
             IAEStack<?> stack = key.toAEStack(1);
             try {
                 return TileChest.this.getStorage(stack.getStackType());
@@ -882,9 +884,9 @@ public class TileChest extends AENetworkPowerTile
         }
     }
 
-    private class ChestStorage extends DelegatingMEStorage {
+    private class ChestStorage extends DelegatingMountableStorage {
 
-        ChestStorage(AmountIndexedStorage delegate) {
+        ChestStorage(MEStorage delegate) {
             super(delegate);
         }
 
@@ -915,12 +917,19 @@ public class TileChest extends AENetworkPowerTile
         }
 
         @Override
-        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource src) {
+        public boolean canExtract(AEKey key, BaseActionSource source, @Nullable TransferContext simulation) {
+            if (source.isPlayer() && !securityCheck(((PlayerSource) source).player, SecurityPermissions.EXTRACT))
+                return false;
+            return super.canExtract(key, source, simulation);
+        }
+
+        @Override
+        public long routeInsert(AEKey what, long amount, BaseActionSource src, TransferContext context) {
             if (src.isPlayer() && !this.securityCheck(((PlayerSource) src).player, SecurityPermissions.INJECT)) {
                 return 0;
             }
-            long inserted = super.insert(what, amount, mode, src);
-            if (mode == Actionable.MODULATE && inserted > 0) {
+            long inserted = super.routeInsert(what, amount, src, context);
+            if (!context.isSimulation() && inserted > 0) {
                 TileChest.this.postCellChange();
                 TileChest.this.recordMonitorableExactDelta(what, inserted);
             }
@@ -928,12 +937,12 @@ public class TileChest extends AENetworkPowerTile
         }
 
         @Override
-        public long extract(AEKey what, long amount, Actionable mode, BaseActionSource src) {
+        public long routeExtract(AEKey what, long amount, BaseActionSource src, TransferContext context) {
             if (src.isPlayer() && !this.securityCheck(((PlayerSource) src).player, SecurityPermissions.EXTRACT)) {
                 return 0;
             }
-            long extracted = super.extract(what, amount, mode, src);
-            if (mode == Actionable.MODULATE && extracted > 0) {
+            long extracted = super.routeExtract(what, amount, src, context);
+            if (!context.isSimulation() && extracted > 0) {
                 TileChest.this.postCellChange();
                 TileChest.this.recordMonitorableExactDelta(what, -extracted);
             }

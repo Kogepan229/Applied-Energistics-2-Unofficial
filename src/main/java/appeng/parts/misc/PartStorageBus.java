@@ -48,8 +48,6 @@ import appeng.api.networking.events.MENetworkEventSubscribe;
 import appeng.api.networking.events.MENetworkPowerStatusChange;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.security.MachineSource;
-import appeng.api.networking.storage.IStorageGrid;
-import appeng.api.networking.ticking.ITickManager;
 import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.networking.ticking.TickingRequest;
 import appeng.api.parts.IPartCollisionHelper;
@@ -59,26 +57,24 @@ import appeng.api.parts.IStorageBus;
 import appeng.api.parts.PartItemStack;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.AEKeyType;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.IExternalStorageHandler;
-import appeng.api.storage.IMENetworkStorageAccess;
 import appeng.api.storage.IMEStorageAccess;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.IStorageScanProvider;
+import appeng.api.storage.KeyFilter;
 import appeng.api.storage.MEStorage;
-import appeng.api.storage.NetworkStorageAccess;
-import appeng.api.storage.ObservableStorage;
-import appeng.api.storage.StorageMountOptions;
+import appeng.api.storage.MountableStorage;
+import appeng.api.storage.StorageBusStorage;
+import appeng.api.storage.StorageConnection;
 import appeng.api.storage.StorageMounts;
 import appeng.api.storage.StorageName;
+import appeng.api.storage.StorageNetwork;
 import appeng.api.storage.StorageScanTargets;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.util.IConfigManager;
 import appeng.client.texture.CableBusTextures;
-import appeng.core.AELog;
-import appeng.core.settings.TickRates;
 import appeng.core.stats.Achievements;
 import appeng.core.sync.GuiBridge;
 import appeng.helpers.IInterfaceHost;
@@ -87,18 +83,13 @@ import appeng.integration.IntegrationType;
 import appeng.me.GridAccessException;
 import appeng.me.storage.ExternalFluidStorage;
 import appeng.me.storage.ExternalItemStorage;
-import appeng.me.storage.ExternalStorageChangeNotifier;
-import appeng.me.storage.NetworkStorage;
 import appeng.me.storage.NullMEStorage;
-import appeng.me.storage.StorageBusStorage;
-import appeng.me.storage.TickingMEStorage;
 import appeng.parts.automation.PartUpgradeable;
 import appeng.tile.inventory.IAEStackInventory;
 import appeng.transformer.annotations.Integration.Method;
 import appeng.util.Platform;
 import appeng.util.prioritylist.DefaultPriorityList;
 import appeng.util.prioritylist.IPartitionList;
-import appeng.util.prioritylist.KeyFilter;
 import appeng.util.prioritylist.OreKeyFilter;
 import buildcraft.api.transport.IPipeTile.PipeType;
 import cpw.mods.fml.relauncher.Side;
@@ -126,10 +117,8 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
     private final IAEStack<?>[] filterCache = new IAEStack<?>[63 - 18];
     private int priority = 0;
     private boolean cached = false;
-    private TickingMEStorage monitor = null;
     private final StorageBusStorage mountedStorage = new StorageBusStorage();
-    private AmountIndexedStorage connectedStorage = NullMEStorage.INSTANCE;
-    private @Nullable NetworkStorage linkedNetwork = null;
+    private MEStorage connectedStorage = NullMEStorage.INSTANCE;
     private boolean storageMounted = false;
     private int mountedPriority = 0;
     private boolean mountedSticky = false;
@@ -431,9 +420,9 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
     @Override
     public TickingRequest getTickingRequest(final IGridNode node) {
         return new TickingRequest(
-                TickRates.StorageBus.getMin(),
-                TickRates.StorageBus.getMax(),
-                this.monitor == null,
+                appeng.core.settings.TickRates.StorageBus.getMin(),
+                appeng.core.settings.TickRates.StorageBus.getMax(),
+                !(this.connectedStorage instanceof appeng.api.storage.TickingMEStorage),
                 true);
     }
 
@@ -443,11 +432,14 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
             this.resetCache();
         }
 
-        if (this.monitor != null) {
-            return pollConnectedStorage();
-        }
+        return pollConnectedStorage();
+    }
 
-        return TickRateModulation.SLEEP;
+    private TickRateModulation pollConnectedStorage() {
+        TickRateModulation result = appeng.api.storage.StorageObservation.poll(this.connectedStorage);
+        if (appeng.core.AELog.isDebugLogEnabled())
+            appeng.me.storage.StorageBusDiagnostics.validatePolledSnapshot(this.mountedStorage, this.connectedStorage);
+        return result;
     }
 
     private void resetCache() {
@@ -456,10 +448,8 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
         this.cached = false;
 
         final boolean wasConnected = this.hasConnectedStorage();
-        final NetworkStorage previousLinkedNetwork = this.mountedStorage.getLinkedNetwork();
+        final StorageNetwork previousLinkedNetwork = this.mountedStorage.getLinkedNetwork();
         this.getConnectedStorage();
-
-        pollConnectedStorage();
 
         if (wasConnected != this.hasConnectedStorage() || this.hasConnectedStorage() != this.storageMounted
                 || previousLinkedNetwork != this.mountedStorage.getLinkedNetwork()
@@ -477,11 +467,14 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
         try {
             IGrid currentGrid = this.getProxy().getGrid();
             TileEntity target = this.getAdjacentTile();
-            IMENetworkStorageAccess storageAccess = Capabilities
-                    .getCapability(target, IMENetworkStorageAccess.class, this.getSide().getOpposite());
-            if (storageAccess != null) {
-                NetworkStorageAccess storage = storageAccess.getNetworkStorage(this.mySrc);
-                IGrid connectedGrid = storage == null ? null : storage.networkStorage().getGrid();
+            IMEStorageAccess storageAccess = Capabilities
+                    .getCapability(target, IMEStorageAccess.class, this.getSide().getOpposite());
+            AEKeyType keyType = getKeyType();
+            if (storageAccess != null && keyType != null) {
+                MountableStorage storage = storageAccess.getStorage(keyType, this.mySrc);
+                StorageNetwork network = storage instanceof StorageConnection connection ? connection.getLinkedNetwork()
+                        : null;
+                IGrid connectedGrid = network == null ? null : network.getGrid();
                 if (connectedGrid != null && connectedGrid != currentGrid) {
                     return connectedGrid;
                 }
@@ -499,8 +492,6 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
             return this.connectedStorage;
         }
 
-        final boolean wasSleeping = this.monitor == null;
-
         this.cached = true;
         final TileEntity target = this.getAdjacentTile();
 
@@ -511,21 +502,18 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
             return this.connectedStorage;
         }
 
+        final boolean wasPolling = this.connectedStorage instanceof appeng.api.storage.TickingMEStorage;
         this.handlerHash = newHandlerHash;
-        clearExternalStorageChangeListener(this.connectedStorage);
         this.connectedStorage = NullMEStorage.INSTANCE;
-        this.linkedNetwork = null;
-        this.monitor = null;
         if (target != null) {
             AEKeyType keyType = this.getKeyType();
             if (keyType != null) {
-                final ConnectedStorage connectedStorage = this
+                final MountableStorage connectedStorage = this
                         .resolveConnectedStorage(target, this.getSide().getOpposite(), keyType);
 
                 if (connectedStorage != null) {
                     this.checkInterfaceVsStorageBus(target, this.getSide().getOpposite());
-                    this.connectedStorage = connectedStorage.storage;
-                    this.linkedNetwork = connectedStorage.linkedNetwork;
+                    this.connectedStorage = connectedStorage;
 
                     StorageFilter storageFilter = (StorageFilter) this.getConfigManager()
                             .getSetting(Settings.STORAGE_FILTER);
@@ -535,107 +523,34 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
                     if (this.connectedStorage instanceof ExternalFluidStorage fluidStorage) {
                         fluidStorage.setMode(storageFilter);
                     }
-                    if (this.connectedStorage instanceof ExternalStorageChangeNotifier changeNotifier) {
-                        changeNotifier.setChangeListener(this::alertStorageMonitor);
-                    }
-                    if (this.connectedStorage instanceof TickingMEStorage tickingStorage) {
-                        this.monitor = tickingStorage;
-                    }
                 }
             }
         }
         this.applyStorageSettings();
-
-        // update sleep state...
-        if (wasSleeping != (this.monitor == null)) {
+        final boolean polling = this.connectedStorage instanceof appeng.api.storage.TickingMEStorage;
+        if (wasPolling != polling) {
             try {
-                final ITickManager tm = this.getProxy().getTick();
-                if (this.monitor == null) {
-                    tm.sleepDevice(this.getProxy().getNode());
-                } else {
-                    tm.wakeDevice(this.getProxy().getNode());
-                }
-            } catch (final GridAccessException e) {
-                // :(
+                if (polling) this.getProxy().getTick().wakeDevice(this.getProxy().getNode());
+                else this.getProxy().getTick().sleepDevice(this.getProxy().getNode());
+            } catch (GridAccessException ignored) {
+                // The tick request will use the current connection when a grid becomes available.
             }
         }
 
         return this.connectedStorage;
     }
 
-    private TickRateModulation pollConnectedStorage() {
-        TickingMEStorage currentMonitor = this.monitor;
-        if (currentMonitor == null) {
-            return TickRateModulation.SLEEP;
-        }
-
-        TickRateModulation result = currentMonitor.onTick(this.mountedStorage.getPollChangeSink());
-        if (result != TickRateModulation.URGENT && hasActiveStoragePollConsumers()) {
-            result = TickRateModulation.FASTER;
-        }
-        if (AELog.isDebugLogEnabled()) {
-            this.mountedStorage.validatePolledExternalStorageSnapshot(this.connectedStorage);
-        }
-        return result;
-    }
-
-    private boolean hasActiveStoragePollConsumers() {
-        try {
-            IStorageGrid storageGrid = this.getProxy().getStorage();
-            return storageGrid.hasActiveStoragePollConsumers();
-        } catch (final GridAccessException e) {
-            return false;
-        }
-    }
-
-    private static void clearExternalStorageChangeListener(MEStorage storage) {
-        if (storage instanceof ExternalStorageChangeNotifier changeNotifier) {
-            changeNotifier.setChangeListener(null);
-        }
-    }
-
-    private void alertStorageMonitor() {
-        try {
-            this.getProxy().getTick().alertDevice(this.getProxy().getNode());
-        } catch (final GridAccessException e) {
-            // :P
-        }
-    }
-
     private AEKeyType getKeyType() {
         return AEKeyType.fromId(this.getStackType().getId());
     }
 
-    private ConnectedStorage resolveConnectedStorage(TileEntity target, ForgeDirection side, AEKeyType keyType) {
-        ConnectedStorage capabilityStorage = this.getCapabilityStorage(target, side, keyType);
-        if (capabilityStorage != null) {
-            return capabilityStorage;
-        }
-
-        final IExternalStorageHandler esh = AEApi.instance().registries().externalStorage()
+    private @Nullable MountableStorage resolveConnectedStorage(TileEntity target, ForgeDirection side,
+            AEKeyType keyType) {
+        IMEStorageAccess access = Capabilities.getCapability(target, IMEStorageAccess.class, side);
+        if (access != null) return access.getStorage(keyType, this.mySrc);
+        IExternalStorageHandler handler = AEApi.instance().registries().externalStorage()
                 .getHandler(target, side, keyType, this.mySrc);
-        ObservableStorage storage = esh == null ? null : esh.getStorage(target, side, keyType, this.mySrc);
-        return storage == null ? null : ConnectedStorage.local(storage);
-    }
-
-    private @Nullable ConnectedStorage getCapabilityStorage(TileEntity target, ForgeDirection side, AEKeyType keyType) {
-        IMENetworkStorageAccess networkAccess = Capabilities.getCapability(target, IMENetworkStorageAccess.class, side);
-        if (networkAccess != null) {
-            NetworkStorageAccess storage = networkAccess.getNetworkStorage(this.mySrc);
-            if (storage != null) {
-                return ConnectedStorage.linked(storage.storage(), storage.networkStorage());
-            }
-        }
-
-        IMEStorageAccess storageAccess = Capabilities.getCapability(target, IMEStorageAccess.class, side);
-        if (storageAccess != null) {
-            ObservableStorage storage = storageAccess.getStorage(keyType, this.mySrc);
-            if (storage != null) {
-                return ConnectedStorage.local(storage);
-            }
-        }
-
-        return null;
+        return handler == null ? null : handler.getStorage(target, side, keyType, this.mySrc);
     }
 
     private TileEntity getAdjacentTile() {
@@ -645,13 +560,12 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
                 .getTileEntity(self.xCoord + side.offsetX, self.yCoord + side.offsetY, self.zCoord + side.offsetZ);
     }
 
-    private static int getStorageHandlerHash(@Nullable TileEntity target) {
-        int hash = Platform.generateTileHash(target);
-        if (hash != 0 || target == null) {
-            return hash;
-        }
-
-        return System.identityHashCode(target);
+    private int getStorageHandlerHash(@Nullable TileEntity target) {
+        // A typed capability can select another endpoint after a configuration/power change on the same tile.
+        if (target != null
+                && Capabilities.getCapability(target, IMEStorageAccess.class, getSide().getOpposite()) != null)
+            return 0;
+        return Platform.generateTileHash(target);
     }
 
     @Override
@@ -669,8 +583,8 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
 
         storageMounts.mount(
                 this.mountedStorage,
-                StorageMountOptions.builder().priority(this.priority).sticky(this.isSticky())
-                        .bridge(this.mountedStorage).build());
+                appeng.api.storage.StorageMountOptions.builder().priority(this.priority).sticky(this.isSticky())
+                        .build());
         this.storageMounted = true;
         this.mountedPriority = this.priority;
         this.mountedSticky = this.isSticky();
@@ -690,7 +604,7 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
 
     private void applyStorageSettings() {
         this.mountedStorage.setDebugSource(this.getDebugSource());
-        this.mountedStorage.setConnectedStorage(this.connectedStorage, this.linkedNetwork);
+        this.mountedStorage.setConnectedStorage(this.connectedStorage);
 
         final AccessRestriction currentAccess = (AccessRestriction) this.getConfigManager().getSetting(Settings.ACCESS);
         final IncludeExclude partitionMode = this.getInstalledUpgrades(Upgrades.INVERTER) > 0 ? IncludeExclude.BLACKLIST
@@ -775,25 +689,6 @@ public class PartStorageBus extends PartUpgradeable implements IStorageBus, ISto
         @Override
         public int hashCode() {
             return this.keyType.hashCode();
-        }
-    }
-
-    private static final class ConnectedStorage {
-
-        private final AmountIndexedStorage storage;
-        private final @Nullable NetworkStorage linkedNetwork;
-
-        private static ConnectedStorage local(ObservableStorage storage) {
-            return new ConnectedStorage(storage, null);
-        }
-
-        private static ConnectedStorage linked(AmountIndexedStorage storage, NetworkStorage linkedNetwork) {
-            return new ConnectedStorage(storage, linkedNetwork);
-        }
-
-        private ConnectedStorage(AmountIndexedStorage storage, @Nullable NetworkStorage linkedNetwork) {
-            this.storage = storage;
-            this.linkedNetwork = linkedNetwork;
         }
     }
 

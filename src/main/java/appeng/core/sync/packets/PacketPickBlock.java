@@ -10,7 +10,6 @@ import net.minecraft.network.play.server.S09PacketHeldItemChange;
 import net.minecraftforge.common.util.ForgeDirection;
 
 import appeng.api.AEApi;
-import appeng.api.config.Actionable;
 import appeng.api.networking.IGridHost;
 import appeng.api.networking.security.PlayerSource;
 import appeng.api.networking.storage.IStorageGrid;
@@ -139,7 +138,7 @@ public class PacketPickBlock extends AppEngPacket {
 
         // 6. Extract items from the network
         PlayerSource source = new PlayerSource(player, null);
-        long extractedAmount = wirelessInventory.extract(targetKey, amountToWithdraw, Actionable.MODULATE, source);
+        long extractedAmount = wirelessInventory.extract(targetKey, amountToWithdraw, source);
         if (extractedAmount > 0) {
             ItemStack itemsToGive = targetKey.toStack(extractedAmount);
             // Update the player's inventory with the withdrawn items

@@ -9,6 +9,7 @@ import javax.annotation.Nullable;
 
 import appeng.api.config.FuzzyMode;
 import appeng.api.stacks.AEKey;
+import appeng.api.storage.KeyFilter;
 
 public class FuzzyKeyFilter implements KeyFilter {
 

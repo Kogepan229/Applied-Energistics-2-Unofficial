@@ -24,7 +24,6 @@ import appeng.api.config.Actionable;
 import appeng.api.networking.energy.IEnergySource;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEItemKey;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.IStorageMonitorable;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.StoredCandidateSource;
@@ -80,7 +79,7 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
             return;
         }
 
-        final AmountIndexedStorage inv = this.storage.getInventory();
+        final MEStorage inv = this.storage.getInventory();
         final int howManyPerCraft = this.getStack().stackSize;
         int maxTimesToCraft = 0;
 
@@ -264,7 +263,7 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
                         // for the recipes that leave e.g. empty buckets in the grid, can't batch them
                         final AEItemKey key = AEItemKey.of(set[x]);
                         if (key != null) {
-                            long inserted = inv.insert(key, set[x].stackSize, Actionable.MODULATE, this.mySrc);
+                            long inserted = inv.insert(key, set[x].stackSize, this.mySrc);
                             if (inserted < set[x].stackSize) {
                                 drops.add(key.toStack(set[x].stackSize - inserted));
                             }
@@ -289,7 +288,7 @@ public class SlotCraftingTerm extends AppEngCraftingSlot {
                 if (itemStack != null && itemStack.stackSize > 0) {
                     final AEItemKey key = AEItemKey.of(itemStack);
                     if (key != null) {
-                        long inserted = inv.insert(key, itemStack.stackSize, Actionable.MODULATE, this.mySrc);
+                        long inserted = inv.insert(key, itemStack.stackSize, this.mySrc);
                         if (inserted < itemStack.stackSize) {
                             drops.add(key.toStack(itemStack.stackSize - inserted));
                         }

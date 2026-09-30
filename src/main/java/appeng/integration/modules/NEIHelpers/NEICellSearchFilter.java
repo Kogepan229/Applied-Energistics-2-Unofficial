@@ -65,7 +65,7 @@ public class NEICellSearchFilter implements SearchTokenParser.ISearchParserProvi
                         }
                         // Stacks in the cell
                         KeyCounter keys = new KeyCounter();
-                        cellInventory.getAvailableStacks(keys);
+                        cellInventory.visitAmounts(keys::add);
                         keys.iterator().forEachRemaining(entry -> out.add(entry.getKey().toAEStack(entry.getLongValue())));
 
                         for (IAEStack<?> item : out) {

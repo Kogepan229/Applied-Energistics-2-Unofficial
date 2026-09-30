@@ -17,12 +17,11 @@ import com.gtnewhorizon.gtnhlib.item.ItemStack2IntFunction;
 import com.gtnewhorizon.gtnhlib.item.ItemStackPredicate;
 import com.gtnewhorizon.gtnhlib.util.ItemUtil;
 
-import appeng.api.config.Actionable;
 import appeng.api.networking.energy.IEnergyGrid;
 import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
-import appeng.api.storage.AmountIndexedStorage;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageCandidateQuery;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.helpers.DualityInterface;
@@ -37,7 +36,7 @@ public class MEItemIO implements ItemIO {
 
     private final DualityInterface duality;
     private final IEnergyGrid energyGrid;
-    private final AmountIndexedStorage storage;
+    private final MEStorage storage;
 
     private int[] allowedSourceSlots, allowedSinkSlots;
 
@@ -105,7 +104,7 @@ public class MEItemIO implements ItemIO {
         AEItemKey key = AEItemKey.of(stack.toStack());
         if (key == null) return stack.getStackSize();
 
-        long inserted = storage.insert(key, stack.getStackSize(), Actionable.MODULATE, duality.getActionSource());
+        long inserted = storage.insert(key, stack.getStackSize(), duality.getActionSource());
         return Platform.longToInt(stack.getStackSize() - inserted);
     }
 
@@ -187,8 +186,7 @@ public class MEItemIO implements ItemIO {
             AEKey key = blindCheck.getKey();
             IAEItemStack inMESystem = null;
             if (key != null) {
-                long extracted = storage
-                        .extract(key, blindCheck.getStackSize(), Actionable.SIMULATE, duality.getActionSource());
+                long extracted = storage.simulateExtract(key, blindCheck.getStackSize(), duality.getActionSource());
                 if (extracted > 0 && key instanceof AEItemKey itemKey) {
                     inMESystem = itemKey.toAEStack(extracted);
                 }
@@ -261,7 +259,7 @@ public class MEItemIO implements ItemIO {
             AEItemKey key = AEItemKey.of(stack.toStack());
             if (key == null) return stack.getStackSize();
 
-            long inserted = storage.insert(key, stack.getStackSize(), Actionable.MODULATE, duality.getActionSource());
+            long inserted = storage.insert(key, stack.getStackSize(), duality.getActionSource());
             return Platform.longToInt(stack.getStackSize() - inserted);
         }
     }

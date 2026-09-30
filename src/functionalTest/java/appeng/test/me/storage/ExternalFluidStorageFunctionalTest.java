@@ -30,11 +30,35 @@ public class ExternalFluidStorageFunctionalTest {
     private static final AEFluidKey LAVA = fluidKey(FluidRegistry.LAVA);
 
     @Test
+    public void scheduledPollAndExplicitRefreshObserveExternalFluidChanges() {
+        MutableFluidHandler handler = new MutableFluidHandler();
+        ExternalFluidStorage storage = new ExternalFluidStorage(handler, SIDE);
+        var network = new appeng.me.storage.NetworkStorage(new appeng.test.mockme.MockGrid());
+        try {
+            network.mount(storage, appeng.api.storage.StorageMountOptions.priority(0));
+            handler.tanks = new FluidStack[] { new FluidStack(FluidRegistry.WATER, 1000) };
+            appeng.me.storage.StorageUpdateCoordinator.pollExternal(storage);
+            assertEquals(1000, network.readAmount(WATER));
+            handler.tanks = new FluidStack[] { new FluidStack(FluidRegistry.LAVA, 600) };
+            assertEquals(1000, network.readAmount(WATER));
+            appeng.me.storage.StorageUpdateCoordinator.pollExternal(storage);
+            assertEquals(0, network.readAmount(WATER));
+            assertEquals(600, network.readAmount(LAVA));
+            handler.tanks = new FluidStack[0];
+            network.refresh();
+            assertEquals(0, network.readAmount(LAVA));
+        } finally {
+            network.close();
+            appeng.me.storage.StorageUpdateCoordinator.shutdown();
+        }
+    }
+
+    @Test
     public void extractableOnlyChecksTheFluidFromEachTank() {
         ExternalFluidStorage storage = new ExternalFluidStorage(new SelectiveFluidHandler(), SIDE);
         KeyCounter available = new KeyCounter();
 
-        storage.getAvailableStacks(available);
+        storage.visitAmounts(available::add);
 
         assertEquals(1000, available.get(WATER));
         assertEquals(0, available.get(LAVA));
@@ -46,7 +70,7 @@ public class ExternalFluidStorageFunctionalTest {
         storage.setMode(StorageFilter.NONE);
         KeyCounter available = new KeyCounter();
 
-        storage.getAvailableStacks(available);
+        storage.visitAmounts(available::add);
 
         assertEquals(1000, available.get(WATER));
         assertEquals(1000, available.get(LAVA));
@@ -166,6 +190,14 @@ public class ExternalFluidStorageFunctionalTest {
 
         @Override
         public @Nullable FluidStack drain(ForgeDirection from, FluidStack resource, boolean doDrain) {
+            for (FluidStack tank : this.tanks) {
+                if (tank.isFluidEqual(resource)) {
+                    FluidStack result = tank.copy();
+                    result.amount = Math.min(tank.amount, resource.amount);
+                    if (doDrain) tank.amount -= result.amount;
+                    return result;
+                }
+            }
             return null;
         }
 

@@ -255,7 +255,7 @@ public class PartConversionMonitor extends AbstractPartMonitor {
                 final PlayerSource src = new PlayerSource(player, this);
                 final AEKey key = displayed.getKey();
 
-                final long storedAmount = storage.extract(key, displayed.getStackSize(), Actionable.SIMULATE, src);
+                final long storedAmount = storage.simulateExtract(key, displayed.getStackSize(), src);
                 if (storedAmount <= 0) return;
                 final IAEStack<?> stored = key.toAEStack(storedAmount);
 
@@ -271,7 +271,7 @@ public class PartConversionMonitor extends AbstractPartMonitor {
 
                 final long leftoverAmount = extracted.getStackSize() - filled.rightLong();
                 if (leftoverAmount != 0) {
-                    final long inserted = storage.insert(key, leftoverAmount, Actionable.MODULATE, src);
+                    final long inserted = storage.insert(key, leftoverAmount, src);
                     if (inserted < leftoverAmount) {
                         Platform.handleLeftover(player, key.toAEStack(leftoverAmount - inserted));
                     }

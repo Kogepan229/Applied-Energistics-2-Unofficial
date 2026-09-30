@@ -71,7 +71,9 @@ public class AdaptorMEChest extends AdaptorIInventory {
         if (aes == null) return null;
         final AEKey key = aes.getKey();
 
-        final long inserted = meChest.getInventory().insert(key, aes.getStackSize(), act, meChest.getActionSource());
+        final long inserted = ((act) == appeng.api.config.Actionable.SIMULATE
+                ? meChest.getInventory().simulateInsert(key, aes.getStackSize(), meChest.getActionSource())
+                : meChest.getInventory().insert(key, aes.getStackSize(), meChest.getActionSource()));
         return inserted >= aes.getStackSize() ? null : key.toAEStack(aes.getStackSize() - inserted);
     }
 
@@ -81,7 +83,9 @@ public class AdaptorMEChest extends AdaptorIInventory {
             return stack;
         }
 
-        final long inserted = meChest.getInventory().insert(key, stack.stackSize, mode, meChest.getActionSource());
+        final long inserted = ((mode) == appeng.api.config.Actionable.SIMULATE
+                ? meChest.getInventory().simulateInsert(key, stack.stackSize, meChest.getActionSource())
+                : meChest.getInventory().insert(key, stack.stackSize, meChest.getActionSource()));
         return inserted >= stack.stackSize ? null : key.toStack(stack.stackSize - inserted);
     }
 
@@ -89,7 +93,7 @@ public class AdaptorMEChest extends AdaptorIInventory {
     public boolean containsItems() {
         final MEStorage storage = meChest.getInventory();
         final KeyCounter available = new KeyCounter();
-        storage.getAvailableStacks(available);
+        storage.visitAmounts(available::add);
         for (Object2LongMap.Entry<AEKey> entry : available) {
             if (entry.getLongValue() > 0) {
                 return true;

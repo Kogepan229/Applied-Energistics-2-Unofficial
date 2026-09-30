@@ -1,6 +1,7 @@
 package appeng.test.me.storage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -8,6 +9,7 @@ import java.util.Iterator;
 import java.util.List;
 
 import net.minecraft.init.Items;
+import net.minecraft.inventory.InventoryBasic;
 import net.minecraft.item.ItemStack;
 
 import org.jspecify.annotations.NullMarked;
@@ -15,6 +17,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import appeng.api.config.FuzzyMode;
+import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.ticking.TickRateModulation;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
@@ -22,6 +25,7 @@ import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.StorageChangeSink;
 import appeng.me.storage.ExternalItemStorage;
 import appeng.util.InventoryAdaptor;
+import appeng.util.inv.AdaptorIInventory;
 import appeng.util.inv.IInventoryDestination;
 import appeng.util.inv.ItemSlot;
 
@@ -30,6 +34,20 @@ public class ExternalItemStorageFunctionalTest {
 
     private static final AEItemKey STICK = AEItemKey.of(new ItemStack(Items.stick));
     private static final AEItemKey DIAMOND = AEItemKey.of(new ItemStack(Items.diamond));
+
+    @Test
+    public void standaloneInsertSimulationDoesNotMutateInventoryOrReserveNextOperation() {
+        InventoryBasic inventory = new InventoryBasic("external", true, 1);
+        ExternalItemStorage storage = new ExternalItemStorage(new AdaptorIInventory(inventory));
+        BaseActionSource source = new BaseActionSource();
+
+        assertEquals(64, storage.simulateInsert(STICK, 80, source));
+        assertEquals(64, storage.simulateInsert(STICK, 80, source));
+        assertNull(inventory.getStackInSlot(0));
+        assertEquals(64, storage.insert(STICK, 80, source));
+        assertEquals(64, inventory.getStackInSlot(0).stackSize);
+        assertEquals(0, storage.simulateInsert(STICK, 1, source));
+    }
 
     @Test
     public void removesSlotZeroWhenAdaptorBecomesEmpty() {
@@ -110,7 +128,7 @@ public class ExternalItemStorageFunctionalTest {
 
     private static void assertAvailable(ExternalItemStorage storage, AEItemKey key, long amount) {
         KeyCounter available = new KeyCounter();
-        storage.getAvailableStacks(available);
+        storage.visitAmounts(available::add);
         assertEquals(amount, available.get(key));
     }
 

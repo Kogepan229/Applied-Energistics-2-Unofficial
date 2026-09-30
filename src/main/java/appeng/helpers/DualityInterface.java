@@ -90,14 +90,11 @@ import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.AEKeyType;
 import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.AmountIndexedStorage;
-import appeng.api.storage.IMENetworkStorageAccess;
+import appeng.api.storage.DelegatingMEStorage;
 import appeng.api.storage.IMEStorageAccess;
 import appeng.api.storage.IStorageMonitorable;
 import appeng.api.storage.MEStorage;
-import appeng.api.storage.NetworkStorageAccess;
-import appeng.api.storage.ObservableStorage;
-import appeng.api.storage.StorageChangeSink;
+import appeng.api.storage.MountableStorage;
 import appeng.api.storage.data.IAEFluidStack;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
@@ -109,10 +106,8 @@ import appeng.core.AEConfig;
 import appeng.core.AELog;
 import appeng.core.settings.TickRates;
 import appeng.me.GridAccessException;
-import appeng.me.cache.GridStorageCache;
 import appeng.me.helpers.AENetworkProxy;
 import appeng.me.helpers.IGridProxyable;
-import appeng.me.storage.DelegatingMEStorage;
 import appeng.me.storage.NullMEStorage;
 import appeng.parts.automation.StackUpgradeInventory;
 import appeng.parts.automation.UpgradeInventory;
@@ -138,8 +133,7 @@ import appeng.util.inv.WrapperInvSlot;
 import appeng.util.item.AEItemStack;
 import cpw.mods.fml.common.Loader;
 
-public class DualityInterface
-        implements IGridTickable, IStorageMonitorable, IMENetworkStorageAccess, IMEStorageAccess, IInventoryDestination,
+public class DualityInterface implements IGridTickable, IStorageMonitorable, IMEStorageAccess, IInventoryDestination,
         IAEAppEngInventory, IConfigManagerHost, ICraftingProvider, IUpgradeableHost, IPriorityHost, IGridProxyable {
 
     public static final int NUMBER_OF_STORAGE_SLOTS = 9;
@@ -160,7 +154,7 @@ public class DualityInterface
     private final AppEngInternalInventory patterns = new AppEngInternalInventory(this, NUMBER_OF_PATTERN_SLOTS * 4);
     private WrapperInvSlot slotInv = new WrapperInvSlot(this.storage);
     private final MutableMEStorage networkInventory = new MutableMEStorage(NullMEStorage.INSTANCE);
-    private final ObservableStorage interfaceInventory = new InterfaceMEStorage();
+    private final InterfaceMEStorage interfaceInventory = new InterfaceMEStorage();
     private final MEStorage craftingLockStorage = new CraftingLockStorage();
     private final UpgradeInventory upgrades;
     private boolean hasConfig = false;
@@ -545,8 +539,7 @@ public class DualityInterface
     public boolean canInsert(final ItemStack stack) {
         final AEItemKey key = AEItemKey.of(stack);
         return key != null
-                && this.networkInventory.insert(key, stack.stackSize, Actionable.SIMULATE, this.interfaceRequestSource)
-                        > 0;
+                && this.networkInventory.simulateInsert(key, stack.stackSize, this.interfaceRequestSource) > 0;
     }
 
     public AppEngInternalAEInventory getConfig() {
@@ -568,6 +561,7 @@ public class DualityInterface
 
     public AppEngInternalInventory setStorage(final AppEngInternalInventory inv) {
         this.storage = inv;
+        this.interfaceInventory.rebind();
         return this.storage;
     }
 
@@ -648,7 +642,7 @@ public class DualityInterface
         final AEKey configKey = config.getKey();
 
         final KeyCounter available = new KeyCounter();
-        cell.getAvailableStacks(available);
+        cell.visitAmounts(available::add);
         final Collection<it.unimi.dsi.fastutil.objects.Object2LongMap.Entry<AEKey>> fuzzyMatches = available
                 .findFuzzy(configKey, (FuzzyMode) cm.getSetting(Settings.FUZZY_MODE));
         for (it.unimi.dsi.fastutil.objects.Object2LongMap.Entry<AEKey> entry : fuzzyMatches) {
@@ -907,26 +901,12 @@ public class DualityInterface
     }
 
     @Override
-    public AmountIndexedStorage getInventory() {
+    public MEStorage getInventory() {
         if (this.hasConfig()) {
             return this.interfaceInventory;
         }
 
         return this.networkInventory;
-    }
-
-    public @Nullable KeyCounter getCachedNetworkInventory() {
-        if (this.hasConfig() || !this.gridProxy.isActive()) {
-            return null;
-        }
-
-        try {
-            if (this.gridProxy.getStorage() instanceof GridStorageCache storageGrid) {
-                return storageGrid.getCachedInventory();
-            }
-        } catch (final GridAccessException ignored) {}
-
-        return null;
     }
 
     public boolean hasConfig() {
@@ -980,38 +960,20 @@ public class DualityInterface
         return new IStorageMonitorable() {
 
             @Override
-            public AmountIndexedStorage getInventory() {
+            public MEStorage getInventory() {
                 return DualityInterface.this.interfaceInventory;
             }
         };
     }
 
     @Override
-    public ObservableStorage getStorage(final AEKeyType keyType, final BaseActionSource source) {
-        if (keyType != AEKeyType.items()) {
-            return null;
+    public @Nullable MountableStorage getStorage(final AEKeyType keyType, final BaseActionSource source) {
+        if (!this.hasConfig() && this.gridProxy.isActive() && Platform.canAccess(this.gridProxy, source)) {
+            try {
+                return this.gridProxy.getStorage().getStorageAccess();
+            } catch (GridAccessException ignored) {}
         }
-        IStorageMonitorable monitorable = this.getMonitorable(ForgeDirection.UNKNOWN, source);
-        AmountIndexedStorage storage = monitorable.getInventory();
-        return storage instanceof ObservableStorage observableStorage && storage != this.networkInventory
-                ? observableStorage
-                : null;
-    }
-
-    @Override
-    public NetworkStorageAccess getNetworkStorage(final BaseActionSource source) {
-        if (this.hasConfig() || !this.gridProxy.isActive() || !Platform.canAccess(this.gridProxy, source)) {
-            return null;
-        }
-
-        try {
-            if (this.gridProxy.getStorage() instanceof GridStorageCache storageGrid) {
-                return new NetworkStorageAccess(storageGrid.getInventory(), storageGrid.getNetworkStorage());
-            }
-        } catch (GridAccessException e) {
-            return null;
-        }
-        return null;
+        return keyType == AEKeyType.items() ? this.interfaceInventory : null;
     }
 
     private boolean tileHasOnlyIgnoredItems(InventoryAdaptor ad) {
@@ -1767,66 +1729,118 @@ public class DualityInterface
 
     private static final class MutableMEStorage extends DelegatingMEStorage {
 
-        private MutableMEStorage(AmountIndexedStorage delegate) {
+        private MutableMEStorage(MEStorage delegate) {
             super(delegate);
         }
 
-        private void updateDelegate(AmountIndexedStorage delegate) {
+        private void updateDelegate(MEStorage delegate) {
             this.setDelegate(delegate);
         }
     }
 
-    private class InterfaceMEStorage implements MEStorage, ObservableStorage {
+    private class InterfaceMEStorage extends appeng.me.storage.AbstractMountableStorage {
 
-        private @Nullable StorageChangeSink changeSink;
+        private appeng.api.storage.@Nullable Subscription subscription;
 
         @Override
-        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-            MEStorage.checkPreconditions(what, amount, mode, source);
+        protected void onDemandChanged(boolean active) {
+            if (subscription != null) subscription.close();
+            subscription = active ? storage.subscribeStorageChanges(this::markAllChanged) : null;
+        }
+
+        private void rebind() {
+            onDemandChanged(subscription != null);
+            markAllChanged();
+        }
+
+        @Override
+        public boolean canExtract(AEKey key, BaseActionSource source) {
+            if (source instanceof InterfaceRequestSource || !(key instanceof AEItemKey itemKey)) return false;
+            AppEngInternalInventory inventory = storage;
+            return new AdaptorIInventory(inventory).simulateRemove(1, itemKey.toStack(1), null) != null;
+        }
+
+        @Override
+        public long insert(AEKey what, long amount, BaseActionSource source) {
+            return insertInternal(what, amount, source, false);
+        }
+
+        @Override
+        public long simulateInsert(AEKey what, long amount, BaseActionSource source) {
+            return insertInternal(what, amount, source, true);
+        }
+
+        private long insertInternal(AEKey what, long amount, BaseActionSource source, boolean simulate) {
+            MEStorage.checkPreconditions(what, amount, source);
             if (source instanceof InterfaceRequestSource || !(what instanceof AEItemKey itemKey)) {
                 return 0;
             }
 
+            AppEngInternalInventory inventory = storage;
             ItemStack input = itemKey.toStack(amount);
-            ItemStack leftover = mode == Actionable.SIMULATE ? new AdaptorIInventory(storage).simulateAdd(input)
-                    : new AdaptorIInventory(storage).addItems(input);
+            var adaptor = new AdaptorIInventory(inventory);
+            ItemStack leftover = simulate ? adaptor.simulateAdd(input) : adaptor.addItems(input);
             long inserted = leftover == null ? input.stackSize : input.stackSize - leftover.stackSize;
-            if (inserted > 0 && mode == Actionable.MODULATE) {
+            if (inserted > 0 && !simulate) {
                 recordDirtyKey(what);
             }
             return inserted;
         }
 
         @Override
-        public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-            MEStorage.checkPreconditions(what, amount, mode, source);
+        public long extract(AEKey what, long amount, BaseActionSource source) {
+            return extractInternal(what, amount, source, false);
+        }
+
+        @Override
+        public long simulateExtract(AEKey what, long amount, BaseActionSource source) {
+            return extractInternal(what, amount, source, true);
+        }
+
+        private long extractInternal(AEKey what, long amount, BaseActionSource source, boolean simulate) {
+            MEStorage.checkPreconditions(what, amount, source);
             if (source instanceof InterfaceRequestSource || !(what instanceof AEItemKey itemKey)) {
                 return 0;
             }
 
+            AppEngInternalInventory inventory = storage;
             int requested = (int) Math.min(Integer.MAX_VALUE, amount);
-            ItemStack extracted = mode == Actionable.SIMULATE
-                    ? new AdaptorIInventory(storage).simulateRemove(requested, itemKey.toStack(requested), null)
-                    : new AdaptorIInventory(storage).removeItems(requested, itemKey.toStack(requested), null);
+            var adaptor = new AdaptorIInventory(inventory);
+            ItemStack extracted = simulate ? adaptor.simulateRemove(requested, itemKey.toStack(requested), null)
+                    : adaptor.removeItems(requested, itemKey.toStack(requested), null);
             long extractedAmount = extracted == null ? 0 : extracted.stackSize;
-            if (extractedAmount > 0 && mode == Actionable.MODULATE) {
+            if (extractedAmount > 0 && !simulate) {
                 recordDirtyKey(what);
             }
             return extractedAmount;
         }
 
         @Override
-        public void getAvailableStacks(KeyCounter out) {
+        public Object getTransferIdentity() {
+            return storage;
+        }
+
+        @Override
+        public boolean canExtractAfterInsert(AEKey key, BaseActionSource source) {
+            return !(source instanceof InterfaceRequestSource) && key instanceof AEItemKey;
+        }
+
+        @Override
+        protected void visitObserved(appeng.api.storage.AmountVisitor out) {
+            var totals = new it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<AEKey>();
             for (ItemStack stack : getStorage()) {
                 AEItemKey key = AEItemKey.of(stack);
-                if (key != null) {
-                    out.add(key, stack.stackSize);
-                }
+                if (key != null && stack.stackSize > 0) totals.addTo(key, stack.stackSize);
+            }
+            var entries = totals.object2LongEntrySet().fastIterator();
+            while (entries.hasNext()) {
+                var entry = entries.next();
+                if (!out.visit(entry.getKey(), entry.getLongValue())) return;
             }
         }
 
         @Override
-        public long getStoredAmount(AEKey key) {
+        protected long observedAmount(AEKey key) {
             if (!(key instanceof AEItemKey itemKey)) {
                 return 0;
             }
@@ -1846,29 +1860,50 @@ public class DualityInterface
         }
 
         @Override
-        public void setChangeSink(@Nullable StorageChangeSink sink) {
-            this.changeSink = sink;
-        }
-
-        @Override
         public IChatComponent getDescription() {
             return new ChatComponentText("Interface Storage");
         }
 
         private void recordDirtyKey(AEKey key) {
-            StorageChangeSink sink = this.changeSink;
-            if (sink != null) {
-                sink.recordDirtyKey(key);
-            }
+            markChanged(key);
         }
     }
 
     private class CraftingLockStorage implements MEStorage {
 
         @Override
-        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-            MEStorage.checkPreconditions(what, amount, mode, source);
-            if (mode == Actionable.SIMULATE || unlockStacks == null || unlockStacks.isEmpty()) {
+        public long readAmount(AEKey key) {
+            return 0;
+        }
+
+        @Override
+        public void visitAmounts(appeng.api.storage.AmountVisitor consumer) {}
+
+        @Override
+        public long extract(AEKey key, long amount, BaseActionSource source) {
+            MEStorage.checkPreconditions(key, amount, source);
+            return 0;
+        }
+
+        @Override
+        public long simulateExtract(AEKey key, long amount, BaseActionSource source) {
+            MEStorage.checkPreconditions(key, amount, source);
+            return 0;
+        }
+
+        @Override
+        public long insert(AEKey what, long amount, BaseActionSource source) {
+            return insertInternal(what, amount, source, false);
+        }
+
+        @Override
+        public long simulateInsert(AEKey what, long amount, BaseActionSource source) {
+            return insertInternal(what, amount, source, true);
+        }
+
+        private long insertInternal(AEKey what, long amount, BaseActionSource source, boolean simulate) {
+            MEStorage.checkPreconditions(what, amount, source);
+            if (simulate || unlockStacks == null || unlockStacks.isEmpty()) {
                 return 0;
             }
 

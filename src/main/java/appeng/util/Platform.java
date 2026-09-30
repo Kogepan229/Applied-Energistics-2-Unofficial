@@ -1141,7 +1141,7 @@ public class Platform {
     @NullMarked
     public static long poweredExtraction(final IEnergySource energy, final MEStorage storage, final AEKey key,
             final long amount, final BaseActionSource src, final Actionable mode) {
-        final long possible = storage.extract(key, amount, Actionable.SIMULATE, src);
+        final long possible = storage.simulateExtract(key, amount, src);
         if (possible <= 0) return 0;
 
         final int typeMultiplier = key.getAmountPerOperation();
@@ -1162,7 +1162,9 @@ public class Platform {
                     PowerMultiplier.CONFIG);
         }
 
-        final long extracted = storage.extract(key, amountToExtract, mode, src);
+        final long extracted = ((mode) == appeng.api.config.Actionable.SIMULATE
+                ? storage.simulateExtract(key, amountToExtract, src)
+                : storage.extract(key, amountToExtract, src));
         if (mode == Actionable.MODULATE && extracted > 0 && src.isPlayer()) {
             Stats.ItemsExtracted.addToPlayer(((PlayerSource) src).player, (int) extracted);
         }
@@ -1258,7 +1260,7 @@ public class Platform {
     @NullMarked
     public static long poweredInsert(final IEnergySource energy, final MEStorage storage, final AEKey key,
             final long amount, final BaseActionSource src, final Actionable mode) {
-        final long possible = storage.insert(key, amount, Actionable.SIMULATE, src);
+        final long possible = storage.simulateInsert(key, amount, src);
         if (possible <= 0) return 0;
 
         final int typeMultiplier = key.getAmountPerOperation();
@@ -1279,7 +1281,9 @@ public class Platform {
                     PowerMultiplier.CONFIG);
         }
 
-        final long inserted = storage.insert(key, amountToInsert, mode, src);
+        final long inserted = ((mode) == appeng.api.config.Actionable.SIMULATE
+                ? storage.simulateInsert(key, amountToInsert, src)
+                : storage.insert(key, amountToInsert, src));
         if (mode == Actionable.MODULATE && inserted > 0 && src.isPlayer()) {
             Stats.ItemsInserted.addToPlayer(((PlayerSource) src).player, (int) inserted);
         }
@@ -1576,7 +1580,7 @@ public class Platform {
             Iterable<it.unimi.dsi.fastutil.objects.Object2LongMap.Entry<AEKey>> entries = fuzzyKey != null
                     && fuzzyMode != null ? items.findFuzzy(fuzzyKey, fuzzyMode) : items;
             for (var entry : entries) {
-                if (query.matches(entry.getKey()) && !sink.accept(entry.getKey(), entry.getLongValue())) {
+                if (query.matches(entry.getKey()) && !sink.visit(entry.getKey(), entry.getLongValue())) {
                     break;
                 }
             }
@@ -1620,7 +1624,9 @@ public class Platform {
             final IAEItemStack aeReq = requestKey.toAEStack(multiple);
 
             if (filter == null || filter.isListed(requestKey)) {
-                final long extracted = src.extract(requestKey, multiple, realForFake, mySrc);
+                final long extracted = ((realForFake) == appeng.api.config.Actionable.SIMULATE
+                        ? src.simulateExtract(requestKey, multiple, mySrc)
+                        : src.extract(requestKey, multiple, mySrc));
                 if (extracted > 0) {
                     energySrc.extractAEPower(multiple, realForFake, PowerMultiplier.CONFIG);
                     return requestKey.toStack(extracted);
@@ -1650,7 +1656,9 @@ public class Platform {
                                 ci.setInventorySlotContents(slot, cp);
                                 if (r.matches(ci, w) && Platform.isSameItem(r.getCraftingResult(ci), output)) {
                                     if (filter == null || filter.isListed(itemKey)) {
-                                        final long extracted = src.extract(itemKey, multiple, realForFake, mySrc);
+                                        final long extracted = ((realForFake) == appeng.api.config.Actionable.SIMULATE
+                                                ? src.simulateExtract(itemKey, multiple, mySrc)
+                                                : src.extract(itemKey, multiple, mySrc));
                                         if (extracted > 0) {
                                             energySrc.extractAEPower(multiple, realForFake, PowerMultiplier.CONFIG);
                                             result[0] = itemKey.toStack(extracted);

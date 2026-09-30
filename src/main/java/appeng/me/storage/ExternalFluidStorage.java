@@ -24,8 +24,8 @@ import appeng.api.stacks.AEFluidKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.MEStorage;
-import appeng.api.storage.ObservableStorage;
 import appeng.api.storage.StorageChangeSink;
+import appeng.api.storage.TickingMEStorage;
 import appeng.api.storage.data.IAEFluidStack;
 import appeng.api.storage.data.IItemList;
 import appeng.core.AELog;
@@ -33,8 +33,8 @@ import appeng.util.item.AEFluidStack;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 
 @NullMarked
-public final class ExternalFluidStorage implements MEStorage, ObservableStorage, TickingMEStorage,
-        ExternalStorageChangeNotifier, DebugPolledExternalStorage {
+public final class ExternalFluidStorage extends AbstractMountableStorage
+        implements TickingMEStorage, DebugPolledExternalStorage {
 
     private static boolean wrongFluidRemovedWarnIssued;
 
@@ -42,8 +42,7 @@ public final class ExternalFluidStorage implements MEStorage, ObservableStorage,
     private final ForgeDirection side;
     private IItemList<IAEFluidStack> cache = AEApi.instance().storage().createFluidList();
     private StorageFilter mode = StorageFilter.EXTRACTABLE_ONLY;
-    private @Nullable Runnable changeListener;
-    private @Nullable StorageChangeSink changeSink;
+    private final it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<AEKey> observedAmounts = new it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<>();
     private boolean initialized;
     private boolean cacheDirty;
 
@@ -57,12 +56,22 @@ public final class ExternalFluidStorage implements MEStorage, ObservableStorage,
     }
 
     @Override
-    public void setChangeListener(@Nullable Runnable listener) {
-        this.changeListener = listener;
+    public boolean canExtract(AEKey key, BaseActionSource source) {
+        return extractExternal(key, 1, Actionable.SIMULATE, source) > 0;
     }
 
     @Override
-    public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+    public long insert(AEKey what, long amount, BaseActionSource source) {
+        return insertExternal(what, amount, Actionable.MODULATE, source);
+    }
+
+    @Override
+    public long simulateInsert(AEKey what, long amount, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, source);
+        return insertExternal(what, amount, Actionable.SIMULATE, source);
+    }
+
+    private long insertExternal(AEKey what, long amount, Actionable mode, BaseActionSource source) {
         MEStorage.checkPreconditions(what, amount, mode, source);
         if (!(what instanceof AEFluidKey fluidKey) || !this.handler.canFill(this.side, fluidKey.getFluid())) {
             return 0;
@@ -77,7 +86,17 @@ public final class ExternalFluidStorage implements MEStorage, ObservableStorage,
     }
 
     @Override
-    public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+    public long extract(AEKey what, long amount, BaseActionSource source) {
+        return extractExternal(what, amount, Actionable.MODULATE, source);
+    }
+
+    @Override
+    public long simulateExtract(AEKey what, long amount, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, source);
+        return extractExternal(what, amount, Actionable.SIMULATE, source);
+    }
+
+    private long extractExternal(AEKey what, long amount, Actionable mode, BaseActionSource source) {
         MEStorage.checkPreconditions(what, amount, mode, source);
         if (!(what instanceof AEFluidKey fluidKey) || !this.handler.canDrain(this.side, fluidKey.getFluid())) {
             return 0;
@@ -125,37 +144,27 @@ public final class ExternalFluidStorage implements MEStorage, ObservableStorage,
     }
 
     @Override
-    public void getAvailableStacks(KeyCounter out) {
-        if (!this.initialized || this.cacheDirty) {
-            this.refresh(null);
-        }
-        for (IAEFluidStack stack : this.cache) {
-            out.add(stack.getKey(), stack.getStackSize());
+    protected void prepareObserved() {
+        if (!this.initialized || this.cacheDirty) this.refresh(null);
+    }
+
+    @Override
+    protected void visitObserved(appeng.api.storage.AmountVisitor out) {
+        var entries = observedAmounts.object2LongEntrySet().fastIterator();
+        while (entries.hasNext()) {
+            var entry = entries.next();
+            if (!out.visit(entry.getKey(), entry.getLongValue())) return;
         }
     }
 
     @Override
-    public long getStoredAmount(AEKey key) {
-        if (!this.initialized || this.cacheDirty) {
-            this.refresh(null);
-        }
-        long amount = 0;
-        for (IAEFluidStack stack : this.cache) {
-            if (key.equals(stack.getKey())) {
-                amount += stack.getStackSize();
-            }
-        }
-        return amount;
+    protected long observedAmount(AEKey key) {
+        return observedAmounts.getLong(key);
     }
 
     @Override
     public IChatComponent getDescription() {
         return new ChatComponentText("External Fluid Storage");
-    }
-
-    @Override
-    public void setChangeSink(@Nullable StorageChangeSink sink) {
-        this.changeSink = sink;
     }
 
     @Override
@@ -188,7 +197,7 @@ public final class ExternalFluidStorage implements MEStorage, ObservableStorage,
             }
         }
 
-        KeyCounter deltas = changes == null ? null : new KeyCounter();
+        KeyCounter deltas = new KeyCounter();
         for (IAEFluidStack oldStack : this.cache) {
             if (deltas != null) {
                 deltas.remove(oldStack.getKey(), oldStack.getStackSize());
@@ -206,7 +215,7 @@ public final class ExternalFluidStorage implements MEStorage, ObservableStorage,
         return deliverDeltas(changes, deltas) ? TickRateModulation.URGENT : TickRateModulation.SLOWER;
     }
 
-    private static boolean deliverDeltas(@Nullable StorageChangeSink sink, @Nullable KeyCounter deltas) {
+    private boolean deliverDeltas(@Nullable StorageChangeSink sink, @Nullable KeyCounter deltas) {
         boolean changed = false;
         if (deltas == null) {
             return false;
@@ -215,7 +224,12 @@ public final class ExternalFluidStorage implements MEStorage, ObservableStorage,
         for (Object2LongMap.Entry<AEKey> entry : deltas) {
             long delta = entry.getLongValue();
             if (delta != 0) {
-                sink.recordExactDelta(entry.getKey(), delta);
+                AEKey key = entry.getKey();
+                long total = observedAmounts.getLong(key) + delta;
+                if (total == 0) observedAmounts.removeLong(key);
+                else observedAmounts.put(key, total);
+                markChanged(key);
+                if (sink != null) sink.recordExactDelta(key, delta);
                 changed = true;
             }
         }
@@ -224,17 +238,10 @@ public final class ExternalFluidStorage implements MEStorage, ObservableStorage,
 
     private void markCacheDirty() {
         this.cacheDirty = true;
-        Runnable listener = this.changeListener;
-        if (listener != null) {
-            listener.run();
-        }
     }
 
     private void recordDirtyKey(AEKey key) {
-        StorageChangeSink sink = this.changeSink;
-        if (sink != null) {
-            sink.recordDirtyKey(key);
-        }
+        markChanged(key);
     }
 
     private boolean canExtractTankFluid(FluidStack fluid) {

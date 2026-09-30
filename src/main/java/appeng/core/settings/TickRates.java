@@ -14,6 +14,8 @@ import appeng.core.AEConfig;
 
 public enum TickRates {
 
+    StorageBus(5, 60),
+
     Interface(5, 120),
 
     ImportBus(5, 40),
@@ -29,8 +31,6 @@ public enum TickRates {
     IOPort(1, 1),
 
     VibrationChamber(10, 40),
-
-    StorageBus(5, 60),
 
     ItemTunnel(5, 60),
 

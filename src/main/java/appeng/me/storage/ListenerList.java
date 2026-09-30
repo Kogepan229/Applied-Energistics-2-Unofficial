@@ -53,6 +53,10 @@ final class ListenerList<T> {
         }
     }
 
+    boolean isEmpty() {
+        return size == 0;
+    }
+
     void notifyEach(ListenerConsumer<T> consumer) {
         this.notificationDepth++;
         try {

@@ -1049,8 +1049,7 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
                 this.postChange(is, this.machineSrc);
                 final AEKey key = is.getKey();
                 if (key != null) {
-                    final long inserted = networkInventory
-                            .insert(key, is.getStackSize(), Actionable.MODULATE, this.machineSrc);
+                    final long inserted = networkInventory.insert(key, is.getStackSize(), this.machineSrc);
                     is = inserted >= is.getStackSize() ? null : key.toAEStack(is.getStackSize() - inserted);
                 }
             }
@@ -1893,7 +1892,7 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
 
                         final MEStorage networkInventory = pg.getInventory();
                         final long extractedAmount = networkInventory
-                                .extract(key, waitingForItem.getStackSize(), Actionable.MODULATE, this.machineSrc);
+                                .extract(key, waitingForItem.getStackSize(), this.machineSrc);
                         final IAEStack<?> extractedItems = extractedAmount <= 0 ? null : key.toAEStack(extractedAmount);
 
                         if (extractedItems != null) {
@@ -1902,11 +1901,8 @@ public final class CraftingCPUCluster implements IAECluster, ICraftingCPU {
                                 AELog.logSimple(Level.INFO, "MISSING MODE OVERFLOW! TELL DEVS ASAP!");
                                 final AEKey notInjectedKey = notInjected.getKey();
                                 if (notInjectedKey != null) {
-                                    networkInventory.insert(
-                                            notInjectedKey,
-                                            notInjected.getStackSize(),
-                                            Actionable.MODULATE,
-                                            this.machineSrc);
+                                    networkInventory
+                                            .insert(notInjectedKey, notInjected.getStackSize(), this.machineSrc);
                                 }
                                 waitingForItem.setStackSize(0);
                             }

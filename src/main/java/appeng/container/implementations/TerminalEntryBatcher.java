@@ -8,7 +8,7 @@ import org.jspecify.annotations.NullMarked;
 import appeng.api.storage.data.TerminalInventoryEntry;
 
 @NullMarked
-final class TerminalEntryBatcher implements TerminalIndex.EntrySink {
+final class TerminalEntryBatcher implements TerminalSession.EntrySink {
 
     private static final int DEFAULT_MAX_ENTRIES_PER_PACKET = 2048;
 

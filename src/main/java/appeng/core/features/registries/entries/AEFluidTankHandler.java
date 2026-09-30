@@ -7,7 +7,7 @@ import net.minecraftforge.fluids.IFluidHandler;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKeyType;
 import appeng.api.storage.IExternalStorageHandler;
-import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.MountableStorage;
 import appeng.me.storage.ExternalFluidStorage;
 
 // This handler is too generic, so it will overlap other mods' fluid handler.
@@ -23,7 +23,7 @@ public class AEFluidTankHandler implements IExternalStorageHandler {
 
     @Override
     @SuppressWarnings("rawtypes")
-    public ObservableStorage getStorage(TileEntity te, ForgeDirection d, AEKeyType keyType, BaseActionSource src) {
+    public MountableStorage getStorage(TileEntity te, ForgeDirection d, AEKeyType keyType, BaseActionSource src) {
         if (keyType == AEKeyType.fluids()) {
             return new ExternalFluidStorage((IFluidHandler) te, d);
         }

@@ -22,12 +22,12 @@ import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.KeyFilter;
+import appeng.api.storage.MountableStorage;
+import appeng.api.storage.StorageBusStorage;
 import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.StorageFullChangeReason;
 import appeng.me.storage.DebugPolledExternalStorage;
-import appeng.me.storage.StorageBusStorage;
-import appeng.util.prioritylist.KeyFilter;
 
 @NullMarked
 public class StorageBusStorageFunctionalTest {
@@ -69,12 +69,12 @@ public class StorageBusStorageFunctionalTest {
         storage.setStorageFilter(filterMatching(OTHER_KEY));
 
         KeyCounter available = new KeyCounter();
-        storage.getAvailableStacks(available);
+        storage.visitAmounts(available::add);
 
         assertEquals(0, available.get(KEY));
         assertFalse(storage.isPreferredStorageFor(KEY, SOURCE));
-        assertEquals(0, storage.insert(KEY, 1, Actionable.MODULATE, SOURCE));
-        assertEquals(0, storage.extract(KEY, 1, Actionable.MODULATE, SOURCE));
+        assertEquals(0, storage.insert(KEY, 1, SOURCE));
+        assertEquals(0, storage.extract(KEY, 1, SOURCE));
     }
 
     @Test
@@ -91,10 +91,10 @@ public class StorageBusStorageFunctionalTest {
     @Test
     public void unchangedSettingsDoNotReportFullDirty() {
         StorageBusStorage storage = new StorageBusStorage();
-        ObservableStorage backingStorage = new StoredKeyStorage();
+        MountableStorage backingStorage = new StoredKeyStorage();
         KeyFilter filter = filterMatching(KEY);
         CountingChangeSink sink = new CountingChangeSink();
-        storage.setConnectedStorage(backingStorage, null);
+        storage.setConnectedStorage(backingStorage);
         storage.setChangeSink(sink);
 
         storage.setAccessRestriction(AccessRestriction.WRITE);
@@ -108,7 +108,7 @@ public class StorageBusStorageFunctionalTest {
         assertEquals(7, sink.fullDirty);
         assertEquals(StorageFullChangeReason.STORAGE_BUS_SETTINGS_CHANGED, sink.lastFullDirtyReason);
 
-        storage.setConnectedStorage(backingStorage, null);
+        storage.setConnectedStorage(backingStorage);
         storage.setAccessRestriction(AccessRestriction.WRITE);
         storage.setPartitionMode(IncludeExclude.BLACKLIST);
         storage.setStorageFilter(filter);
@@ -125,10 +125,10 @@ public class StorageBusStorageFunctionalTest {
         StorageBusStorage storage = new StorageBusStorage();
         StoredKeyStorage backingStorage = new StoredKeyStorage();
         CountingChangeSink sink = new CountingChangeSink();
-        storage.setConnectedStorage(backingStorage, null);
+        storage.setConnectedStorage(backingStorage);
         storage.setChangeSink(sink);
 
-        assertTrue(storage.validatePolledExternalStorageSnapshot(backingStorage));
+        assertTrue(appeng.me.storage.StorageBusDiagnostics.validatePolledSnapshot(storage, backingStorage));
         assertEquals(0, sink.fullDirty);
     }
 
@@ -137,10 +137,10 @@ public class StorageBusStorageFunctionalTest {
         StorageBusStorage storage = new StorageBusStorage();
         MismatchedDebugStorage backingStorage = new MismatchedDebugStorage();
         CountingChangeSink sink = new CountingChangeSink();
-        storage.setConnectedStorage(backingStorage, null);
+        storage.setConnectedStorage(backingStorage);
         storage.setChangeSink(sink);
 
-        assertFalse(storage.validatePolledExternalStorageSnapshot(backingStorage));
+        assertFalse(appeng.me.storage.StorageBusDiagnostics.validatePolledSnapshot(storage, backingStorage));
         assertEquals(1, sink.fullDirty);
     }
 
@@ -149,14 +149,16 @@ public class StorageBusStorageFunctionalTest {
         StorageBusStorage storage = new StorageBusStorage();
         ReportingStorage backingStorage = new ReportingStorage();
         CountingChangeSink sink = new CountingChangeSink();
-        storage.setConnectedStorage(backingStorage, null);
+        storage.setConnectedStorage(backingStorage);
         storage.setStorageFilter(filterMatching(KEY));
         storage.setChangeSink(sink);
 
+        appeng.me.storage.StorageUpdateCoordinator.flush();
         backingStorage.reportExact(KEY, 3);
+        appeng.me.storage.StorageUpdateCoordinator.flush();
 
-        assertEquals(3, sink.exactDelta);
-        assertEquals(0, sink.dirtyKeys);
+        assertEquals(0, sink.exactDelta);
+        assertEquals(1, sink.dirtyKeys);
     }
 
     @Test
@@ -164,7 +166,7 @@ public class StorageBusStorageFunctionalTest {
         StorageBusStorage storage = new StorageBusStorage();
         ReportingStorage backingStorage = new ReportingStorage();
         CountingChangeSink sink = new CountingChangeSink();
-        storage.setConnectedStorage(backingStorage, null);
+        storage.setConnectedStorage(backingStorage);
         storage.setStorageFilter(filterMatching(OTHER_KEY));
         storage.setChangeSink(sink);
 
@@ -176,17 +178,20 @@ public class StorageBusStorageFunctionalTest {
     }
 
     @Test
-    public void delegateFullDirtyIsSuppressedWhenStorageBusCannotListContents() {
+    public void delegateFullDirtyPropagatesPolicyChangesEvenWhenContentsAreHidden() {
         StorageBusStorage storage = new StorageBusStorage();
         ReportingStorage backingStorage = new ReportingStorage();
         CountingChangeSink sink = new CountingChangeSink();
-        storage.setConnectedStorage(backingStorage, null);
+        storage.setConnectedStorage(backingStorage);
         storage.setAccessRestriction(AccessRestriction.WRITE);
         storage.setChangeSink(sink);
 
+        appeng.me.storage.StorageUpdateCoordinator.flush();
+        sink.fullDirty = 0;
         backingStorage.reportFullDirty();
+        appeng.me.storage.StorageUpdateCoordinator.flush();
 
-        assertEquals(0, sink.fullDirty);
+        assertEquals(1, sink.fullDirty);
     }
 
     @Test
@@ -195,28 +200,31 @@ public class StorageBusStorageFunctionalTest {
         ReportingStorage first = new ReportingStorage();
         ReportingStorage second = new ReportingStorage();
         CountingChangeSink sink = new CountingChangeSink();
-        storage.setConnectedStorage(first, null);
+        storage.setConnectedStorage(first);
         storage.setChangeSink(sink);
 
-        storage.setConnectedStorage(second, null);
+        storage.setConnectedStorage(second);
+        appeng.me.storage.StorageUpdateCoordinator.flush();
         first.reportExact(KEY, 1);
         second.reportExact(KEY, 2);
 
-        assertEquals(2, sink.exactDelta);
+        appeng.me.storage.StorageUpdateCoordinator.flush();
+        assertEquals(0, sink.exactDelta);
+        assertEquals(1, sink.dirtyKeys);
     }
 
     @Test
     public void amountIndexedAccessIsFilteredForDirectStorageBusQueries() {
         StorageBusStorage storage = new StorageBusStorage();
-        storage.setConnectedStorage(new ReportingStorage(), null);
+        storage.setConnectedStorage(new ReportingStorage());
         storage.setStorageFilter(filterMatching(OTHER_KEY));
 
-        assertEquals(0, storage.getStoredAmount(KEY));
+        assertEquals(0, storage.readAmount(KEY));
     }
 
     private static StorageBusStorage storageWithStoredKey() {
         StorageBusStorage storage = new StorageBusStorage();
-        storage.setConnectedStorage(new StoredKeyStorage(), null);
+        storage.setConnectedStorage(new StoredKeyStorage());
         return storage;
     }
 
@@ -240,25 +248,47 @@ public class StorageBusStorageFunctionalTest {
         };
     }
 
-    private static final class StoredKeyStorage implements ObservableStorage, DebugPolledExternalStorage {
+    private static final class StoredKeyStorage implements MountableStorage, DebugPolledExternalStorage {
 
         @Override
-        public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        public long extract(appeng.api.stacks.AEKey what, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return extractInternal(what, amount, appeng.api.config.Actionable.MODULATE, source);
+        }
+
+        @Override
+        public long simulateExtract(appeng.api.stacks.AEKey what, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return extractInternal(what, amount, appeng.api.config.Actionable.SIMULATE, source);
+        }
+
+        private long extractInternal(AEKey what, long amount, Actionable mode, BaseActionSource source) {
             return KEY.equals(what) ? Math.min(1, amount) : 0;
         }
 
         @Override
-        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        public long insert(appeng.api.stacks.AEKey what, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return insertInternal(what, amount, appeng.api.config.Actionable.MODULATE, source);
+        }
+
+        @Override
+        public long simulateInsert(appeng.api.stacks.AEKey what, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return insertInternal(what, amount, appeng.api.config.Actionable.SIMULATE, source);
+        }
+
+        private long insertInternal(AEKey what, long amount, Actionable mode, BaseActionSource source) {
             return KEY.equals(what) ? amount : 0;
         }
 
         @Override
-        public void getAvailableStacks(KeyCounter out) {
-            out.add(KEY, 1);
+        public void visitAmounts(appeng.api.storage.AmountVisitor out) {
+            if (!out.visit(KEY, 1)) return;
         }
 
         @Override
-        public long getStoredAmount(AEKey key) {
+        public long readAmount(AEKey key) {
             return KEY.equals(key) ? 1 : 0;
         }
 
@@ -276,15 +306,49 @@ public class StorageBusStorageFunctionalTest {
         }
     }
 
-    private static final class MismatchedDebugStorage implements ObservableStorage, DebugPolledExternalStorage {
+    private static final class MismatchedDebugStorage implements MountableStorage, DebugPolledExternalStorage {
 
         @Override
-        public void getAvailableStacks(KeyCounter out) {
-            out.add(KEY, 1);
+        public long insert(appeng.api.stacks.AEKey key, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return insertInternal(key, amount, appeng.api.config.Actionable.MODULATE, source);
         }
 
         @Override
-        public long getStoredAmount(AEKey key) {
+        public long simulateInsert(appeng.api.stacks.AEKey key, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return insertInternal(key, amount, appeng.api.config.Actionable.SIMULATE, source);
+        }
+
+        private long insertInternal(appeng.api.stacks.AEKey key, long amount, appeng.api.config.Actionable mode,
+                appeng.api.networking.security.BaseActionSource source) {
+            return 0;
+        }
+
+        @Override
+        public long extract(appeng.api.stacks.AEKey key, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return extractInternal(key, amount, appeng.api.config.Actionable.MODULATE, source);
+        }
+
+        @Override
+        public long simulateExtract(appeng.api.stacks.AEKey key, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return extractInternal(key, amount, appeng.api.config.Actionable.SIMULATE, source);
+        }
+
+        private long extractInternal(appeng.api.stacks.AEKey key, long amount, appeng.api.config.Actionable mode,
+                appeng.api.networking.security.BaseActionSource source) {
+            return 0;
+        }
+
+        @Override
+        public void visitAmounts(appeng.api.storage.AmountVisitor out) {
+            if (!out.visit(KEY, 1)) return;
+        }
+
+        @Override
+        public long readAmount(AEKey key) {
             return KEY.equals(key) ? 1 : 0;
         }
 
@@ -302,7 +366,41 @@ public class StorageBusStorageFunctionalTest {
         }
     }
 
-    private static final class ReportingStorage implements ObservableStorage, DebugPolledExternalStorage {
+    private static final class ReportingStorage implements MountableStorage, DebugPolledExternalStorage {
+
+        @Override
+        public long insert(appeng.api.stacks.AEKey key, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return insertInternal(key, amount, appeng.api.config.Actionable.MODULATE, source);
+        }
+
+        @Override
+        public long simulateInsert(appeng.api.stacks.AEKey key, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return insertInternal(key, amount, appeng.api.config.Actionable.SIMULATE, source);
+        }
+
+        private long insertInternal(appeng.api.stacks.AEKey key, long amount, appeng.api.config.Actionable mode,
+                appeng.api.networking.security.BaseActionSource source) {
+            return 0;
+        }
+
+        @Override
+        public long extract(appeng.api.stacks.AEKey key, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return extractInternal(key, amount, appeng.api.config.Actionable.MODULATE, source);
+        }
+
+        @Override
+        public long simulateExtract(appeng.api.stacks.AEKey key, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return extractInternal(key, amount, appeng.api.config.Actionable.SIMULATE, source);
+        }
+
+        private long extractInternal(appeng.api.stacks.AEKey key, long amount, appeng.api.config.Actionable mode,
+                appeng.api.networking.security.BaseActionSource source) {
+            return 0;
+        }
 
         private @Nullable StorageChangeSink sink;
 
@@ -312,13 +410,13 @@ public class StorageBusStorageFunctionalTest {
         }
 
         @Override
-        public long getStoredAmount(AEKey key) {
+        public long readAmount(AEKey key) {
             return KEY.equals(key) ? 1 : 0;
         }
 
         @Override
-        public void getAvailableStacks(KeyCounter out) {
-            out.add(KEY, 1);
+        public void visitAmounts(appeng.api.storage.AmountVisitor out) {
+            if (!out.visit(KEY, 1)) return;
         }
 
         @Override

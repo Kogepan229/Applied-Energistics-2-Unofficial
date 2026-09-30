@@ -37,23 +37,20 @@ import appeng.api.networking.storage.IStorageAmountWatcher;
 import appeng.api.networking.storage.IStorageAmountWatcherHost;
 import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.AmountIndexedStorage;
+import appeng.api.storage.AmountVisitor;
 import appeng.api.storage.CellState;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.IStorageScanProvider;
 import appeng.api.storage.MEStorage;
-import appeng.api.storage.ObservableStorage;
 import appeng.api.storage.StorageCandidateQuery;
-import appeng.api.storage.StorageMonitor;
 import appeng.api.storage.StorageMountOptions;
 import appeng.api.storage.StorageMounts;
 import appeng.api.storage.StorageScanTargets;
-import appeng.api.storage.StoredCandidateSink;
 import appeng.api.storage.data.AEStackTypeRegistry;
 import appeng.api.storage.data.IAEStackType;
 import appeng.core.AEConfig;
 import appeng.me.storage.NetworkStorage;
+import appeng.me.storage.StorageMonitor;
 import appeng.tile.storage.TileChest;
 import appeng.tile.storage.TileDrive;
 import appeng.util.AEStackTypeFilter;
@@ -114,9 +111,12 @@ public class GridStorageCache implements IStorageGrid {
     }
 
     @Override
-    public void onUpdateTick() {
-        this.storageMonitor.onTick();
+    public void onDestroy() {
+        this.storage.close();
+    }
 
+    @Override
+    public void onUpdateTick() {
         // update every 1s by default
         if (this.ticksCount < this.networkBytesUpdateFrequency) {
             this.ticksCount++;
@@ -181,8 +181,18 @@ public class GridStorageCache implements IStorageGrid {
     }
 
     @Override
-    public AmountIndexedStorage getInventory() {
+    public MEStorage getInventory() {
         return this.storage;
+    }
+
+    @Override
+    public void refresh() {
+        this.storage.refresh();
+    }
+
+    @Override
+    public appeng.api.storage.StorageConnection getStorageAccess() {
+        return getNetworkStorage().getStorageAccess();
     }
 
     public NetworkStorage getNetworkStorage() {
@@ -191,16 +201,6 @@ public class GridStorageCache implements IStorageGrid {
 
     public StorageMonitor getStorageMonitor() {
         return this.storageMonitor;
-    }
-
-    @Override
-    public KeyCounter getCachedInventory() {
-        return this.storageMonitor.getCachedStacks();
-    }
-
-    @Override
-    public long getStoredAmount(AEKey key) {
-        return this.storageMonitor.getStoredAmount(key);
     }
 
     @Override
@@ -214,7 +214,7 @@ public class GridStorageCache implements IStorageGrid {
     }
 
     @Override
-    public void forEachStoredCandidate(StorageCandidateQuery query, StoredCandidateSink sink) {
+    public void forEachStoredCandidate(StorageCandidateQuery query, AmountVisitor sink) {
         this.storageMonitor.forEachStoredCandidate(query, sink);
     }
 
@@ -240,11 +240,6 @@ public class GridStorageCache implements IStorageGrid {
     @Override
     public void destroyAmountWatcher(IStorageAmountWatcher watcher) {
         this.storageMonitor.destroyAmountWatcher(watcher);
-    }
-
-    @Override
-    public boolean hasActiveStoragePollConsumers() {
-        return this.storageMonitor.hasActiveStoragePollConsumers();
     }
 
     @Override
@@ -327,7 +322,7 @@ public class GridStorageCache implements IStorageGrid {
     private class ProviderState implements StorageMounts {
 
         private final IStorageProvider provider;
-        private final Set<ObservableStorage> mountedStorages = Collections.newSetFromMap(new IdentityHashMap<>());
+        private final Set<MEStorage> mountedStorages = Collections.newSetFromMap(new IdentityHashMap<>());
         private boolean mounted;
 
         private ProviderState(IStorageProvider provider) {
@@ -352,7 +347,7 @@ public class GridStorageCache implements IStorageGrid {
                 return;
             }
             this.mounted = false;
-            for (ObservableStorage storage : this.mountedStorages) {
+            for (MEStorage storage : this.mountedStorages) {
                 GridStorageCache.this.storage.unmount(storage);
             }
             this.mountedStorages.clear();
@@ -365,7 +360,7 @@ public class GridStorageCache implements IStorageGrid {
         }
 
         @Override
-        public void mount(ObservableStorage storage, StorageMountOptions options) {
+        public void mount(appeng.api.storage.MountableStorage storage, StorageMountOptions options) {
             if (!this.mounted) {
                 throw new IllegalStateException("Cannot mount storage after provider was unmounted");
             }

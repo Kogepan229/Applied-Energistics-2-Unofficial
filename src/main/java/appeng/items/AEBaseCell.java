@@ -150,7 +150,7 @@ public abstract class AEBaseCell extends AEBaseItem implements IStorageCell, IIt
 
         if (cellInventory.getTotalItemTypes() == 1 && cellInventory.getStoredItemTypes() != 0) {
             KeyCounter stacks = new KeyCounter();
-            cellInventory.getAvailableStacks(stacks);
+            cellInventory.visitAmounts(stacks::add);
             IAEStack<?> aes = stacks.getFirstKey().toAEStack();
             lines.add(GuiText.Contains.getLocal() + ": " + aes.getDisplayName());
         }
@@ -315,7 +315,7 @@ public abstract class AEBaseCell extends AEBaseItem implements IStorageCell, IIt
             if (inv != null && playerInventory.getCurrentItem() == stack) {
                 final InventoryAdaptor ia = InventoryAdaptor.getAdaptor(player, ForgeDirection.UNKNOWN);
                 final KeyCounter list = new KeyCounter();
-                inv.getAvailableStacks(list);
+                inv.visitAmounts(list::add);
                 if (list.isEmpty() && ia != null) {
                     playerInventory.setInventorySlotContents(playerInventory.currentItem, null);
 

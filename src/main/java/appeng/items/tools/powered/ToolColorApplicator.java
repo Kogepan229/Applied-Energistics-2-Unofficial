@@ -41,7 +41,6 @@ import com.google.common.base.Optional;
 import com.gtnewhorizon.gtnhlib.item.ItemStackNBT;
 
 import appeng.api.AEApi;
-import appeng.api.config.Actionable;
 import appeng.api.config.FuzzyMode;
 import appeng.api.implementations.items.IItemGroup;
 import appeng.api.implementations.items.IStorageCell;
@@ -194,7 +193,7 @@ public class ToolColorApplicator extends AEBasePoweredItem
         activeConfig.stackSize = 1;
 
         final AEItemKey activeKey = AEItemKey.of(activeConfig);
-        if (activeKey == null || storage.extract(activeKey, 1, Actionable.SIMULATE, new BaseActionSource()) <= 0) {
+        if (activeKey == null || storage.simulateExtract(activeKey, 1, new BaseActionSource()) <= 0) {
             return false;
         }
 
@@ -214,10 +213,10 @@ public class ToolColorApplicator extends AEBasePoweredItem
 
         if (success) {
             if (this.consumePowerAndItemsForTe(targetTe)) {
-                storage.extract(activeKey, 1, Actionable.MODULATE, new BaseActionSource());
+                storage.extract(activeKey, 1, new BaseActionSource());
                 this.extractAEPower(stack, POWER_PER_USE);
 
-                if (storage.extract(activeKey, 1, Actionable.SIMULATE, new BaseActionSource()) <= 0) {
+                if (storage.simulateExtract(activeKey, 1, new BaseActionSource()) <= 0) {
                     this.cycleColors(stack, this.getColor(stack), 1);
 
                 }
@@ -386,7 +385,7 @@ public class ToolColorApplicator extends AEBasePoweredItem
 
     private IItemList<IAEItemStack> getAvailableItemStacks(final StorageCell storage) {
         final KeyCounter availableStacks = new KeyCounter();
-        storage.getAvailableStacks(availableStacks);
+        storage.visitAmounts(availableStacks::add);
 
         final IItemList<IAEItemStack> itemList = AEApi.instance().storage().createSortedItemList();
         for (final Object2LongMap.Entry<AEKey> entry : availableStacks) {

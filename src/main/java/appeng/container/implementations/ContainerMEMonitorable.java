@@ -12,9 +12,7 @@ package appeng.container.implementations;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
-import java.util.Set;
 
 import javax.annotation.Nonnull;
 
@@ -101,7 +99,7 @@ public class ContainerMEMonitorable extends AEBaseContainer
     private final SlotRestrictedInput[] cellView = new SlotRestrictedInput[5];
 
     private final MEStorage inventory;
-    private final TerminalIndex terminalIndex;
+    private final TerminalSession terminalSession;
 
     private final IConfigManager clientCM;
     private final ITerminalHost host;
@@ -131,7 +129,7 @@ public class ContainerMEMonitorable extends AEBaseContainer
 
         this.host = monitorable;
         this.inventory = monitorable.getInventory();
-        this.terminalIndex = new TerminalIndex(this.inventory, this::isKeyVisible);
+        this.terminalSession = new TerminalSession(this.inventory, this::isKeyVisible);
         this.clientCM = new ConfigManager(this);
 
         this.clientCM.registerSetting(Settings.SORT_BY, SortOrder.NAME);
@@ -164,7 +162,7 @@ public class ContainerMEMonitorable extends AEBaseContainer
                 this.typeFilters = provider.getTypeFilter(ip.player);
             }
 
-            this.terminalIndex.attachToStorageGrid(this.getStorageGrid());
+            this.terminalSession.attachToStorageGrid(this.getStorageGrid());
         }
 
         this.canAccessViewCells = false;
@@ -286,19 +284,19 @@ public class ContainerMEMonitorable extends AEBaseContainer
 
     private void sendInventoryUpdates() {
         try {
-            this.terminalIndex.attachToStorageGrid(this.getStorageGrid());
-            this.terminalIndex
+            this.terminalSession.attachToStorageGrid(this.getStorageGrid());
+            this.terminalSession
                     .emitUpdate(this.getCraftables(), new TerminalEntryBatcher(this::sendTerminalEntriesToAll));
         } catch (final Exception e) {
             AELog.debug(e);
-            this.terminalIndex.reset();
+            this.terminalSession.reset();
         }
     }
 
     private void sendFullInventory(final EntityPlayerMP player) {
         try {
-            this.terminalIndex.attachToStorageGrid(this.getStorageGrid());
-            this.terminalIndex.emitFullEntries(
+            this.terminalSession.attachToStorageGrid(this.getStorageGrid());
+            this.terminalSession.emitFullEntries(
                     this.getCraftables(),
                     new TerminalEntryBatcher(
                             (fullUpdate, entries) -> this.sendTerminalEntries(player, fullUpdate, entries)));
@@ -324,14 +322,14 @@ public class ContainerMEMonitorable extends AEBaseContainer
         }
     }
 
-    private Set<AEKey> getCraftables() {
+    private appeng.api.storage.CraftingIndex.Snapshot getCraftables() {
         IGrid grid = this.networkNode == null ? null : this.networkNode.getGrid();
         if (grid == null) {
-            return Collections.emptySet();
+            return appeng.api.storage.CraftingIndex.EMPTY;
         }
 
         ICraftingGrid craftingGrid = grid.getCache(ICraftingGrid.class);
-        return craftingGrid.getCraftables(this::isKeyVisible);
+        return craftingGrid.getCraftingIndex();
     }
 
     private boolean isKeyVisible(AEKey key) {
@@ -356,7 +354,7 @@ public class ContainerMEMonitorable extends AEBaseContainer
     @Override
     public void onContainerClosed(final EntityPlayer player) {
         super.onContainerClosed(player);
-        this.terminalIndex.close();
+        this.terminalSession.close();
     }
 
     @Override
@@ -411,7 +409,7 @@ public class ContainerMEMonitorable extends AEBaseContainer
             }
 
             provider.saveTypeFilter();
-            this.terminalIndex.reset();
+            this.terminalSession.reset();
         }
     }
 
@@ -562,7 +560,9 @@ public class ContainerMEMonitorable extends AEBaseContainer
         if (key == null) {
             return 0;
         }
-        return this.host.getInventory().insert(key, stack.getStackSize(), mode, this.getActionSource());
+        return ((mode) == appeng.api.config.Actionable.SIMULATE
+                ? this.host.getInventory().simulateInsert(key, stack.getStackSize(), this.getActionSource())
+                : this.host.getInventory().insert(key, stack.getStackSize(), this.getActionSource()));
     }
 
     private long extractStack(IAEStack<?> stack, Actionable mode) {
@@ -570,7 +570,9 @@ public class ContainerMEMonitorable extends AEBaseContainer
         if (key == null) {
             return 0;
         }
-        return this.host.getInventory().extract(key, stack.getStackSize(), mode, this.getActionSource());
+        return ((mode) == appeng.api.config.Actionable.SIMULATE
+                ? this.host.getInventory().simulateExtract(key, stack.getStackSize(), this.getActionSource())
+                : this.host.getInventory().extract(key, stack.getStackSize(), this.getActionSource()));
     }
 
     @Nullable
@@ -579,7 +581,9 @@ public class ContainerMEMonitorable extends AEBaseContainer
         if (key == null) {
             return stack;
         }
-        long inserted = this.host.getInventory().insert(key, stack.getStackSize(), mode, this.getActionSource());
+        long inserted = ((mode) == appeng.api.config.Actionable.SIMULATE
+                ? this.host.getInventory().simulateInsert(key, stack.getStackSize(), this.getActionSource())
+                : this.host.getInventory().insert(key, stack.getStackSize(), this.getActionSource()));
         return inserted >= stack.getStackSize() ? null : key.toAEStack(stack.getStackSize() - inserted);
     }
 
@@ -589,7 +593,9 @@ public class ContainerMEMonitorable extends AEBaseContainer
         if (key == null) {
             return null;
         }
-        long extracted = this.host.getInventory().extract(key, stack.getStackSize(), mode, this.getActionSource());
+        long extracted = ((mode) == appeng.api.config.Actionable.SIMULATE
+                ? this.host.getInventory().simulateExtract(key, stack.getStackSize(), this.getActionSource())
+                : this.host.getInventory().extract(key, stack.getStackSize(), this.getActionSource()));
         return extracted <= 0 ? null : key.toAEStack(extracted);
     }
 

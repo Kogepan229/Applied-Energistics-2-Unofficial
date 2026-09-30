@@ -64,7 +64,7 @@ public class NEICellViewHandler implements IUsageHandler {
             this.cellHandler = handler;
 
             KeyCounter keys = new KeyCounter();
-            handler.getAvailableStacks(keys);
+            handler.visitAmounts(keys::add);
 
             List<IAEStack<?>> sortedStacks = new ArrayList<>();
             keys.iterator().forEachRemaining(entry -> sortedStacks.add(entry.getKey().toAEStack(entry.getLongValue())));

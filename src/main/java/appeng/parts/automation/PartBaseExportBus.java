@@ -293,7 +293,7 @@ public abstract class PartBaseExportBus<StackType extends IAEStack<StackType>> e
 
                 final StackType failed = (StackType) d.addStack(itemsToAdd, InsertionMode.DEFAULT);
                 if (failed != null) {
-                    inv.insert(failed.getKey(), failed.getStackSize(), Actionable.MODULATE, this.mySrc);
+                    inv.insert(failed.getKey(), failed.getStackSize(), this.mySrc);
                 } else {
                     this.didSomething = true;
                 }

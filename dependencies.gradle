@@ -40,7 +40,7 @@ dependencies {
     compileOnly('com.github.GTNewHorizons:Baubles-Expanded:2.2.19-GTNH:dev')
 
     compileOnly("org.jetbrains:annotations:26.0.2")
-    compileOnly("org.jspecify:jspecify:1.0.0")
+    compileOnlyApi("org.jspecify:jspecify:1.0.0")
 
     compileOnly("com.github.GTNewHorizons:Postea:1.2.5:dev")
 
@@ -69,6 +69,8 @@ dependencies {
     functionalTestImplementation('org.junit.platform:junit-platform-engine')
     functionalTestImplementation('org.junit.platform:junit-platform-launcher')
     functionalTestImplementation('org.junit.platform:junit-platform-reporting')
+    functionalTestImplementation('com.github.GTNewHorizons:AE2FluidCraft-Rework:99:dev') { transitive = false }
+    functionalTestImplementation('com.github.GTNewHorizons:ThaumicEnergistics:99:dev') { transitive = false }
     functionalTestImplementation('com.github.GTNewHorizons:GT5-Unofficial:99:dev') {
         exclude module: "Applied-Energistics-2-Unofficial"
         exclude module: "AE2FluidCraft-Rework"

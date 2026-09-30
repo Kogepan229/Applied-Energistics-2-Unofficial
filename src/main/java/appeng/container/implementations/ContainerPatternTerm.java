@@ -42,8 +42,8 @@ import appeng.api.networking.security.MachineSource;
 import appeng.api.parts.IPatternTerminal;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.ITerminalHost;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageName;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStack;
@@ -462,7 +462,7 @@ public class ContainerPatternTerm extends ContainerMEMonitorable implements IAEA
                 return;
             }
 
-            final AmountIndexedStorage storage = this.getPatternTerminal().getInventory();
+            final MEStorage storage = this.getPatternTerminal().getInventory();
 
             final ItemStack is = r.getCraftingResult(ic);
 
@@ -510,11 +510,7 @@ public class ContainerPatternTerm extends ContainerMEMonitorable implements IAEA
                     if (failed != null) {
                         AEItemKey failedKey = AEItemKey.of(failed);
                         if (failedKey != null) {
-                            storage.insert(
-                                    failedKey,
-                                    failed.stackSize,
-                                    Actionable.MODULATE,
-                                    new MachineSource(this.getPatternTerminal()));
+                            storage.insert(failedKey, failed.stackSize, new MachineSource(this.getPatternTerminal()));
                         }
                     }
                 }

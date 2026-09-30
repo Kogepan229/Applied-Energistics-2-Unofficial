@@ -15,16 +15,32 @@ import net.minecraft.util.IChatComponent;
 
 import org.jspecify.annotations.Nullable;
 
-import appeng.api.config.Actionable;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEFluidKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.storage.MEStorage;
-import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.MountableStorage;
 import appeng.api.storage.StorageChangeSink;
 import appeng.tile.misc.TileCondenser;
 
-public class VoidFluidStorage implements MEStorage, ObservableStorage {
+public class VoidFluidStorage implements MEStorage, MountableStorage {
+
+    @Override
+    public void visitAmounts(appeng.api.storage.AmountVisitor out) {
+        // This destination does not expose stored quantities.
+    }
+
+    @Override
+    public long extract(AEKey key, long amount, BaseActionSource source) {
+        MEStorage.checkPreconditions(key, amount, source);
+        return 0;
+    }
+
+    @Override
+    public long simulateExtract(AEKey key, long amount, BaseActionSource source) {
+        MEStorage.checkPreconditions(key, amount, source);
+        return 0;
+    }
 
     private final TileCondenser target;
 
@@ -33,20 +49,34 @@ public class VoidFluidStorage implements MEStorage, ObservableStorage {
     }
 
     @Override
-    public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-        MEStorage.checkPreconditions(what, amount, mode, source);
+    public boolean canExtract(AEKey key, BaseActionSource source) {
+        return false;
+    }
+
+    @Override
+    public long insert(AEKey what, long amount, BaseActionSource source) {
+        return insertInternal(what, amount, source, false);
+    }
+
+    @Override
+    public long simulateInsert(AEKey what, long amount, BaseActionSource source) {
+        return insertInternal(what, amount, source, true);
+    }
+
+    private long insertInternal(AEKey what, long amount, BaseActionSource source, boolean simulate) {
+        MEStorage.checkPreconditions(what, amount, source);
         if (!(what instanceof AEFluidKey)) {
             return 0;
         }
 
-        if (mode == Actionable.MODULATE) {
+        if (!simulate) {
             this.target.addPower(amount / 1000.0);
         }
         return amount;
     }
 
     @Override
-    public long getStoredAmount(AEKey key) {
+    public long readAmount(AEKey key) {
         return 0;
     }
 

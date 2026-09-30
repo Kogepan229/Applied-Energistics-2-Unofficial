@@ -23,7 +23,6 @@ import appeng.api.networking.energy.IEnergyGrid;
 import appeng.api.networking.energy.IEnergySource;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IAEStackType;
@@ -52,7 +51,7 @@ public class PartImportBus extends PartBaseImportBus<IAEItemStack> implements II
         this.lastItemChecked = AEApi.instance().storage().createItemStack(stack);
         final AEKey key = this.lastItemChecked.getKey();
 
-        return this.destination.insert(key, stack.stackSize, Actionable.SIMULATE, this.mySrc) > 0;
+        return this.destination.simulateInsert(key, stack.stackSize, this.mySrc) > 0;
     }
 
     @Override
@@ -71,7 +70,7 @@ public class PartImportBus extends PartBaseImportBus<IAEItemStack> implements II
     }
 
     @Override
-    protected AmountIndexedStorage getInventory() {
+    protected MEStorage getInventory() {
         try {
             return this.getProxy().getStorage().getInventory();
         } catch (final GridAccessException e) {
@@ -189,7 +188,7 @@ public class PartImportBus extends PartBaseImportBus<IAEItemStack> implements II
             return 0;
         }
         AEKey key = simulatedStack.getKey();
-        long inserted = this.destination.insert(key, simulatedStack.getStackSize(), Actionable.SIMULATE, this.mySrc);
+        long inserted = this.destination.simulateInsert(key, simulatedStack.getStackSize(), this.mySrc);
 
         return (int) Math.min(inserted, toSend);
     }

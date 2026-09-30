@@ -99,7 +99,7 @@ public final class DisassembleRecipe implements IRecipe {
                             .getCellInventory(stackInSlot, null, ITEM_STACK_TYPE);
                     if (cellInv != null) {
                         final KeyCounter list = new KeyCounter();
-                        cellInv.getAvailableStacks(list);
+                        cellInv.visitAmounts(list::add);
                         if (!list.isEmpty()) {
                             return null;
                         }

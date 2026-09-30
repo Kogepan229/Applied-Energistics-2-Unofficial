@@ -230,7 +230,7 @@ public abstract class AbstractPartMonitor extends AbstractPartDisplay
         if (this.configuredItem != null) {
             AEKey key = this.configuredItem.getKey();
             if (key != null) {
-                this.updateStackSize(this.getProxy().getStorage().getStoredAmount(key));
+                this.updateStackSize(this.getProxy().getStorage().readAmount(key));
             }
         }
     }

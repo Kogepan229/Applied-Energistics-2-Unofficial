@@ -24,7 +24,6 @@ import org.jspecify.annotations.Nullable;
 
 import com.glodblock.github.util.Util;
 
-import appeng.api.config.Actionable;
 import appeng.api.config.FuzzyMode;
 import appeng.api.implementations.items.IStorageCell;
 import appeng.api.networking.security.BaseActionSource;
@@ -67,28 +66,53 @@ public class CreativeCellInventory implements ICellInventory {
 
     @Override
     @NullMarked
-    public long getStoredAmount(AEKey key) {
+    public long readAmount(AEKey key) {
         return this.listCache.get(key);
     }
 
     @Override
+    public boolean canExtract(AEKey key, BaseActionSource source) {
+        return canStore(key) && listCache.get(key) > 0;
+    }
+
+    @Override
+    public long insert(AEKey what, long amount, BaseActionSource source) {
+        return insertInternal(what, amount, source);
+    }
+
+    @Override
+    public long simulateInsert(AEKey what, long amount, BaseActionSource source) {
+        return insertInternal(what, amount, source);
+    }
+
     @NullMarked
-    public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-        MEStorage.checkPreconditions(what, amount, mode, source);
+    private long insertInternal(AEKey what, long amount, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, source);
+        return this.canStore(what) && this.listCache.get(what) > 0 ? amount : 0;
+    }
+
+    @Override
+    public long extract(AEKey what, long amount, BaseActionSource source) {
+        return extractInternal(what, amount, source);
+    }
+
+    @Override
+    public long simulateExtract(AEKey what, long amount, BaseActionSource source) {
+        return extractInternal(what, amount, source);
+    }
+
+    @NullMarked
+    private long extractInternal(AEKey what, long amount, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, source);
         return this.canStore(what) && this.listCache.get(what) > 0 ? amount : 0;
     }
 
     @Override
     @NullMarked
-    public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-        MEStorage.checkPreconditions(what, amount, mode, source);
-        return this.canStore(what) && this.listCache.get(what) > 0 ? amount : 0;
-    }
-
-    @Override
-    @NullMarked
-    public void getAvailableStacks(KeyCounter out) {
-        out.addAll(this.listCache);
+    public void visitAmounts(appeng.api.storage.AmountVisitor out) {
+        for (var entry : this.listCache) {
+            if (!out.visit(entry.getKey(), entry.getLongValue())) return;
+        }
     }
 
     @Override

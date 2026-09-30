@@ -60,6 +60,8 @@ public interface ICraftingGrid extends IGridCache {
     @NotNull
     Set<AEKey> getCraftables(@NotNull AEKeyFilter filter);
 
+    appeng.api.storage.CraftingIndex.Snapshot getCraftingIndex();
+
     @Deprecated
     ImmutableMap<IAEItemStack, ImmutableList<ICraftingPatternDetails>> getCraftingPatterns();
 

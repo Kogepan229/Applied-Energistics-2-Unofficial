@@ -374,7 +374,7 @@ public class TileDrive extends AENetworkInvTile implements IChestOrDrive, IPrior
             if (cellInventory.getStoredItemTypes() != 0) {
                 int idx = 0;
                 KeyCounter available = new KeyCounter();
-                cellInventory.getAvailableStacks(available);
+                cellInventory.visitAmounts(available::add);
                 for (var entry : available) {
                     final IAEStack<?> stack = entry.getKey().toAEStack(1);
                     cellInventory.getConfigAEInventory().putAEStackInSlot(idx++, stack);

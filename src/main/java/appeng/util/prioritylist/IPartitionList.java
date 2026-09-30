@@ -10,7 +10,17 @@ import appeng.api.config.IncludeExclude;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 
-public interface IPartitionList {
+public interface IPartitionList extends appeng.api.storage.KeyFilter {
+
+    @Override
+    default boolean matches(AEKey input) {
+        return isListed(input);
+    }
+
+    @Override
+    default Iterable<AEKey> getKeys() {
+        return getItems();
+    }
 
     boolean isListed(AEKey input);
 

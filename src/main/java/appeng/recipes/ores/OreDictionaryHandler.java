@@ -18,7 +18,9 @@ import net.minecraft.item.crafting.CraftingManager;
 import net.minecraftforge.oredict.OreDictionary;
 
 import appeng.core.AELog;
+import appeng.me.storage.StorageUpdateCoordinator;
 import appeng.recipes.game.IRecipeBakeable;
+import appeng.util.item.OreHelper;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 
 public class OreDictionaryHandler {
@@ -34,6 +36,9 @@ public class OreDictionaryHandler {
         if (event.Name == null || event.Ore == null) {
             return;
         }
+
+        OreHelper.INSTANCE.invalidate();
+        StorageUpdateCoordinator.matchingRulesChanged();
 
         if (this.shouldCare(event.Name)) {
             for (final IOreListener v : this.oreListeners) {

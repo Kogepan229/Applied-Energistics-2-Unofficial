@@ -7,7 +7,6 @@ import net.minecraftforge.common.util.Constants.NBT;
 
 import org.jetbrains.annotations.NotNull;
 
-import appeng.api.config.Actionable;
 import appeng.api.config.HealthSortOrder;
 import appeng.api.config.Settings;
 import appeng.api.config.SortDir;
@@ -234,7 +233,7 @@ public class TileStorageReshuffle extends AENetworkTile
                 final AEKey key = aes.getKey();
 
                 final long inserted = this.getProxy().getStorage().getInventory()
-                        .insert(key, aes.getStackSize(), Actionable.MODULATE, new ReshuffleActionSource(this));
+                        .insert(key, aes.getStackSize(), new ReshuffleActionSource(this));
                 if (inserted < aes.getStackSize()) {
                     final IAEStack<?> remainder = aes.copy();
                     remainder.setStackSize(aes.getStackSize() - inserted);

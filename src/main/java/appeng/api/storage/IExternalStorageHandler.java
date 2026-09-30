@@ -16,6 +16,8 @@ package appeng.api.storage;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraftforge.common.util.ForgeDirection;
 
+import org.jspecify.annotations.Nullable;
+
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKeyType;
 
@@ -43,5 +45,6 @@ public interface IExternalStorageHandler {
      * @param src     source
      * @return The Handler for the inventory
      */
-    ObservableStorage getStorage(TileEntity te, ForgeDirection d, AEKeyType keyType, BaseActionSource src);
+    @Nullable
+    MountableStorage getStorage(TileEntity te, ForgeDirection d, AEKeyType keyType, BaseActionSource src);
 }

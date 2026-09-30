@@ -7,11 +7,14 @@ import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKeyType;
 
 /**
- * Capability for exposing local ME storage. Implementations must not return a network passthrough here.
+ * Authoritative, per-key-type capability for exposing a local inventory or a StorageConnection to a network. A null
+ * result means this type/source has no accessible endpoint; callers must not fall back to another capability or a
+ * composite monitorable view. Return a stable endpoint while the selection is unchanged, and notify neighbors when
+ * configuration, access or connectivity changes the selected endpoint.
  */
 @NullMarked
 public interface IMEStorageAccess {
 
     @Nullable
-    ObservableStorage getStorage(AEKeyType keyType, BaseActionSource source);
+    MountableStorage getStorage(AEKeyType keyType, BaseActionSource source);
 }

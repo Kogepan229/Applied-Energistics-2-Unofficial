@@ -115,6 +115,8 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
     // Used for fuzzy lookups
     private final OreListMultiMap<ICraftingPatternDetails> craftableItemSubstitutes = new OreListMultiMap<>();
     private final KeyCounter craftableItemFuzzyIndex = new KeyCounter();
+    private final appeng.api.storage.CraftingIndex craftingIndex = new appeng.api.storage.CraftingIndex();
+    private boolean craftingIndexDirty = true;
     private final Map<IAEItemStack, ImmutableList<ICraftingPatternDetails>> craftableItemsLegacy = new HashMap<>();
     private final Map<AEKey, ImmutableList<ICraftingPatternDetails>> craftableItems = new HashMap<>();
     private final Set<AEKey> emitableItems = new HashSet<>();
@@ -129,15 +131,49 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
     private final MEStorage craftingOutputStorage = new MEStorage() {
 
         @Override
+        public long readAmount(AEKey key) {
+            return 0;
+        }
+
+        @Override
+        public void visitAmounts(appeng.api.storage.AmountVisitor consumer) {}
+
+        @Override
+        public long extract(AEKey key, long amount, BaseActionSource source) {
+            MEStorage.checkPreconditions(key, amount, source);
+            return 0;
+        }
+
+        @Override
+        public long simulateExtract(AEKey key, long amount, BaseActionSource source) {
+            MEStorage.checkPreconditions(key, amount, source);
+            return 0;
+        }
+
+        @Override
         @NullMarked
         public boolean isPreferredStorageFor(AEKey what, BaseActionSource source) {
             return CraftingGridCache.this.canAccept(what.toAEStack(1));
         }
 
         @Override
+        public boolean canExtract(AEKey key, BaseActionSource source) {
+            return false;
+        }
+
+        @Override
+        public long insert(AEKey what, long amount, BaseActionSource source) {
+            return insertInternal(what, amount, Actionable.MODULATE, source);
+        }
+
+        @Override
+        public long simulateInsert(AEKey what, long amount, BaseActionSource source) {
+            return insertInternal(what, amount, Actionable.SIMULATE, source);
+        }
+
         @NullMarked
         @SuppressWarnings({ "rawtypes", "unchecked" })
-        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        private long insertInternal(AEKey what, long amount, Actionable mode, BaseActionSource source) {
             MEStorage.checkPreconditions(what, amount, mode, source);
             IAEStack input = what.toAEStack(amount);
             IAEStack leftover = CraftingGridCache.this.injectItems(input, mode, source);
@@ -275,6 +311,7 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
 
         // erase list.
         this.craftingMethods.clear();
+        this.craftingIndexDirty = true;
         this.craftableItems.clear();
         this.craftableItemsLegacy.clear();
         this.craftableItemSubstitutes.clear();
@@ -297,6 +334,7 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
 
     /** Only for unit test usage */
     public void setMockPatternsFromMethods() {
+        this.craftingIndexDirty = true;
         this.craftableItems.clear();
         this.craftableItemsLegacy.clear();
         this.craftableItemSubstitutes.clear();
@@ -415,7 +453,7 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
     @Override
     public void setEmitable(final IAEStack<?> someItem) {
         if (someItem != null && someItem.getKey() != null) {
-            this.emitableItems.add(someItem.getKey());
+            if (this.emitableItems.add(someItem.getKey())) this.craftingIndexDirty = true;
         }
     }
 
@@ -485,6 +523,15 @@ public class CraftingGridCache implements ICraftingGrid, ICraftingProviderHelper
 
     public ImmutableMap<AEKey, ImmutableList<ICraftingPatternDetails>> getCraftingKeyPatterns() {
         return ImmutableMap.copyOf(this.craftableItems);
+    }
+
+    @Override
+    public appeng.api.storage.CraftingIndex.Snapshot getCraftingIndex() {
+        if (this.craftingIndexDirty) {
+            this.craftingIndex.replace(this.craftableItems.keySet(), this.emitableItems);
+            this.craftingIndexDirty = false;
+        }
+        return this.craftingIndex.snapshot();
     }
 
     @Override

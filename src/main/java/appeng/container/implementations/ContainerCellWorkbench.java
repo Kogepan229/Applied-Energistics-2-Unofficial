@@ -204,7 +204,7 @@ public class ContainerCellWorkbench extends ContainerUpgradeable {
         if (cellInv == null) return;
 
         final KeyCounter list = new KeyCounter();
-        cellInv.getAvailableStacks(list);
+        cellInv.visitAmounts(list::add);
         Iterator<?> i = list.keySet().iterator();
 
         for (int x = 0; x < inv.getSizeInventory(); x++) {

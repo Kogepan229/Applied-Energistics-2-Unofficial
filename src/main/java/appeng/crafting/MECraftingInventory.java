@@ -119,7 +119,7 @@ public class MECraftingInventory {
 
     public MECraftingInventory(final IStorageGrid target, final boolean logExtracted, final boolean logInjections,
             final boolean logMissing) {
-        this(target.getInventory(), logExtracted, logInjections, logMissing);
+        this(target.getInventory(), getAvailableStacks(target), logExtracted, logInjections, logMissing);
     }
 
     public MECraftingInventory(final IStorageGrid target, final BaseActionSource actionSource,
@@ -132,6 +132,7 @@ public class MECraftingInventory {
         this(target.getInventory(), availableStacks, logExtracted, logInjections, logMissing);
     }
 
+    /** Captures observed quantities; use the IStorageGrid overload to refresh external network contents first. */
     public MECraftingInventory(final MEStorage target, final boolean logExtracted, final boolean logInjections,
             final boolean logMissing) {
         this(target, getAvailableStacks(target), logExtracted, logInjections, logMissing);
@@ -169,16 +170,18 @@ public class MECraftingInventory {
 
     private static KeyCounter getAvailableStacks(final MEStorage target) {
         final KeyCounter availableStacks = new KeyCounter();
-        target.getAvailableStacks(availableStacks);
+        target.visitAmounts(availableStacks::add);
         return availableStacks;
     }
 
     public static KeyCounter getAvailableStacks(final IStorageGrid target, final BaseActionSource actionSource) {
-        if (actionSource.isPlayer()) {
-            return getAvailableStacks(target.getInventory());
-        } else {
-            return target.getCachedInventory();
-        }
+        return getAvailableStacks(target);
+    }
+
+    private static KeyCounter getAvailableStacks(final IStorageGrid target) {
+        // Refresh at the network boundary; child models reuse the captured quantities.
+        target.refresh();
+        return getAvailableStacks(target.getInventory());
     }
 
     public void injectItems(final IAEStack<?> input, final Actionable mode) {
@@ -370,7 +373,7 @@ public class MECraftingInventory {
                 final long amount = inject.getLongValue();
 
                 MEStorage storage = this.target;
-                long inserted = storage.insert(key, amount, Actionable.MODULATE, src);
+                long inserted = storage.insert(key, amount, src);
 
                 if (inserted > 0) {
                     added.add(key, inserted);
@@ -385,7 +388,7 @@ public class MECraftingInventory {
 
         if (failed) {
             for (final Object2LongMap.Entry<AEKey> is : added) {
-                this.target.extract(is.getKey(), is.getLongValue(), Actionable.MODULATE, src);
+                this.target.extract(is.getKey(), is.getLongValue(), src);
             }
 
             return false;
@@ -396,7 +399,7 @@ public class MECraftingInventory {
                 final AEKey key = extra.getKey();
                 long expectedAmount = extra.getLongValue();
 
-                long extracted = this.target.extract(key, expectedAmount, Actionable.MODULATE, src);
+                long extracted = this.target.extract(key, expectedAmount, src);
                 IAEStack<?> result = extracted <= 0 ? null : key.toAEStack(extracted);
 
                 if (extracted > 0) {
@@ -430,11 +433,11 @@ public class MECraftingInventory {
 
         if (failed) {
             for (final Object2LongMap.Entry<AEKey> is : added) {
-                this.target.extract(is.getKey(), is.getLongValue(), Actionable.MODULATE, src);
+                this.target.extract(is.getKey(), is.getLongValue(), src);
             }
 
             for (final Object2LongMap.Entry<AEKey> is : pulled) {
-                this.target.insert(is.getKey(), is.getLongValue(), Actionable.MODULATE, src);
+                this.target.insert(is.getKey(), is.getLongValue(), src);
             }
 
             return false;

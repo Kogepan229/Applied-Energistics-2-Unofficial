@@ -118,6 +118,7 @@ public class TickHandler {
     }
 
     public void shutdown() {
+        appeng.me.storage.StorageUpdateCoordinator.shutdown();
         this.getRepo().clear();
         serverQueue.clear();
         craftingJobs.clear();
@@ -178,10 +179,13 @@ public class TickHandler {
         if (ev.type == Type.WORLD && ev.phase == Phase.END) {
             final WorldTickEvent wte = (WorldTickEvent) ev;
             synchronized (this.craftingJobs) {
-                final Collection<ICraftingJob> jobSet = this.craftingJobs.get(wte.world);
-                if (!jobSet.isEmpty()) {
-                    final int simTime = Math.max(1, AEConfig.instance.craftingCalculationTimePerTick / jobSet.size());
-                    jobSet.removeIf(cj -> !cj.simulateFor(simTime));
+                if (!this.craftingJobs.isEmpty()) {
+                    final Collection<ICraftingJob> jobSet = this.craftingJobs.get(wte.world);
+                    if (!jobSet.isEmpty()) {
+                        final int simTime = Math
+                                .max(1, AEConfig.instance.craftingCalculationTimePerTick / jobSet.size());
+                        jobSet.removeIf(cj -> !cj.simulateFor(simTime));
+                    }
                 }
             }
         }
@@ -205,6 +209,7 @@ public class TickHandler {
 
             // cross world queue.
             this.processQueue(this.serverQueue, null);
+            appeng.me.storage.StorageUpdateCoordinator.publish();
         }
 
         // world synced queue(s)

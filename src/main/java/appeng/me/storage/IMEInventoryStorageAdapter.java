@@ -9,17 +9,16 @@ import net.minecraft.util.IChatComponent;
 import appeng.api.config.Actionable;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.IMEInventory;
 import appeng.api.storage.MEStorage;
-import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.MountableStorage;
 import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.data.IAEStack;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.storage.data.IItemList;
 import appeng.util.IterationCounter;
 
-public final class IMEInventoryStorageAdapter implements MEStorage, ObservableStorage {
+public final class IMEInventoryStorageAdapter implements MEStorage, MountableStorage {
 
     private final IMEInventory inventory;
     private final IAEStackType<?> type;
@@ -33,7 +32,17 @@ public final class IMEInventoryStorageAdapter implements MEStorage, ObservableSt
     }
 
     @Override
-    public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+    public long insert(AEKey what, long amount, BaseActionSource source) {
+        return insertExternal(what, amount, Actionable.MODULATE, source);
+    }
+
+    @Override
+    public long simulateInsert(AEKey what, long amount, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, source);
+        return insertExternal(what, amount, Actionable.SIMULATE, source);
+    }
+
+    private long insertExternal(AEKey what, long amount, Actionable mode, BaseActionSource source) {
         MEStorage.checkPreconditions(what, amount, mode, source);
         IAEStack<?> stack = toStack(what, amount);
         if (stack == null) {
@@ -48,7 +57,17 @@ public final class IMEInventoryStorageAdapter implements MEStorage, ObservableSt
     }
 
     @Override
-    public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+    public long extract(AEKey what, long amount, BaseActionSource source) {
+        return extractExternal(what, amount, Actionable.MODULATE, source);
+    }
+
+    @Override
+    public long simulateExtract(AEKey what, long amount, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, source);
+        return extractExternal(what, amount, Actionable.SIMULATE, source);
+    }
+
+    private long extractExternal(AEKey what, long amount, Actionable mode, BaseActionSource source) {
         MEStorage.checkPreconditions(what, amount, mode, source);
         IAEStack<?> stack = toStack(what, amount);
         if (stack == null) {
@@ -64,20 +83,20 @@ public final class IMEInventoryStorageAdapter implements MEStorage, ObservableSt
 
     @Override
     @SuppressWarnings({ "rawtypes", "unchecked" })
-    public void getAvailableStacks(KeyCounter out) {
+    public void visitAmounts(appeng.api.storage.AmountVisitor out) {
         IItemList list = this.inventory
                 .getAvailableItems((IItemList) this.type.createPrimitiveList(), IterationCounter.fetchNewId());
         for (Object value : list) {
             IAEStack<?> stack = (IAEStack<?>) value;
             AEKey key = stack.getKey();
             if (key != null) {
-                out.add(key, stack.getStackSize());
+                if (!out.visit(key, stack.getStackSize())) return;
             }
         }
     }
 
     @Override
-    public long getStoredAmount(AEKey key) {
+    public long readAmount(AEKey key) {
         IAEStack<?> request = toStack(key, 1);
         if (request == null) {
             return 0;

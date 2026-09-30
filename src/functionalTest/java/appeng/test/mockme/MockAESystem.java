@@ -24,7 +24,7 @@ import appeng.api.stacks.AEKeyType;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.MEStorage;
-import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.MountableStorage;
 import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.StorageMountOptions;
 import appeng.api.storage.StorageMounts;
@@ -167,7 +167,7 @@ public class MockAESystem implements IStorageProvider {
     }
 
     @NullMarked
-    private static class InfiniteItemStorage implements ObservableStorage {
+    private static class InfiniteItemStorage implements MountableStorage {
 
         private final KeyCounter stored = new KeyCounter();
         private @Nullable StorageChangeSink changeSink;
@@ -180,7 +180,18 @@ public class MockAESystem implements IStorageProvider {
         }
 
         @Override
-        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        public long insert(appeng.api.stacks.AEKey what, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return insertInternal(what, amount, appeng.api.config.Actionable.MODULATE, source);
+        }
+
+        @Override
+        public long simulateInsert(appeng.api.stacks.AEKey what, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return insertInternal(what, amount, appeng.api.config.Actionable.SIMULATE, source);
+        }
+
+        private long insertInternal(AEKey what, long amount, Actionable mode, BaseActionSource source) {
             MEStorage.checkPreconditions(what, amount, mode, source);
             if (what.getType() != AEKeyType.items()) {
                 return 0;
@@ -194,7 +205,18 @@ public class MockAESystem implements IStorageProvider {
         }
 
         @Override
-        public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        public long extract(appeng.api.stacks.AEKey what, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return extractInternal(what, amount, appeng.api.config.Actionable.MODULATE, source);
+        }
+
+        @Override
+        public long simulateExtract(appeng.api.stacks.AEKey what, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return extractInternal(what, amount, appeng.api.config.Actionable.SIMULATE, source);
+        }
+
+        private long extractInternal(AEKey what, long amount, Actionable mode, BaseActionSource source) {
             MEStorage.checkPreconditions(what, amount, mode, source);
             if (what.getType() != AEKeyType.items()) {
                 return 0;
@@ -215,14 +237,16 @@ public class MockAESystem implements IStorageProvider {
         }
 
         @Override
-        public long getStoredAmount(AEKey key) {
+        public long readAmount(AEKey key) {
             return this.stored.get(key);
         }
 
         @Override
-        public void getAvailableStacks(KeyCounter out) {
+        public void visitAmounts(appeng.api.storage.AmountVisitor out) {
             this.stored.removeZeros();
-            out.addAll(this.stored);
+            for (var entry : this.stored) {
+                if (!out.visit(entry.getKey(), entry.getLongValue())) return;
+            }
         }
 
         @Override

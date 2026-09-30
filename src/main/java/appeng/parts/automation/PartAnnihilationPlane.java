@@ -389,8 +389,7 @@ public class PartAnnihilationPlane extends PartBaseAnnihilationPlane
                 final IAEItemStack itemToTest = AEItemStack.create(itemStack);
                 final AEKey key = itemToTest.getKey();
                 final long inserted = key == null ? 0
-                        : storage.getInventory()
-                                .insert(key, itemToTest.getStackSize(), Actionable.SIMULATE, this.mySrc);
+                        : storage.getInventory().simulateInsert(key, itemToTest.getStackSize(), this.mySrc);
                 if (inserted > 0) {
                     canStore = true;
                 }

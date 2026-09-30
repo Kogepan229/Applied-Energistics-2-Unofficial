@@ -20,12 +20,10 @@ import appeng.api.config.FuzzyMode;
 import appeng.api.networking.IGridCache;
 import appeng.api.networking.IGridNode;
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.AmountIndexedStorage;
+import appeng.api.storage.AmountVisitor;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageCandidateQuery;
-import appeng.api.storage.StoredCandidateSink;
 import appeng.api.storage.StoredCandidateSource;
 import appeng.util.AEStackTypeFilter;
 
@@ -35,17 +33,43 @@ import appeng.util.AEStackTypeFilter;
 @NullMarked
 public interface IStorageGrid extends IGridCache, StoredCandidateSource {
 
-    AmountIndexedStorage getInventory();
+    MEStorage getInventory();
 
-    KeyCounter getCachedInventory();
+    /** The visible transfer endpoint and AE2-issued identity for connecting another network. */
+    appeng.api.storage.StorageConnection getStorageAccess();
 
-    long getStoredAmount(AEKey key);
+    /**
+     * Rechecks reachable external inventories and commits their changes before returning. Ordinary reads use the last
+     * observation; snapshots retain their captured quantities.
+     */
+    void refresh();
+
+    default long readAmount(AEKey key) {
+        return getInventory().readAmount(key);
+    }
+
+    /** Direct enumeration with the same non-mutating callback contract as MEStorage.visitAmounts. */
+    default void visitAmounts(appeng.api.storage.AmountConsumer consumer) {
+        visitAmounts((key, amount) -> {
+            consumer.accept(key, amount);
+            return true;
+        });
+    }
+
+    default void visitAmounts(appeng.api.storage.AmountVisitor sink) {
+        getInventory().visitAmounts(sink);
+    }
+
+    /** Returns detached quantities from the same inventory used by the other read methods. */
+    default appeng.api.storage.InventorySnapshot copySnapshot() {
+        return getInventory().copySnapshot();
+    }
 
     long getFuzzyStoredAmount(AEKey key, FuzzyMode mode, long stopAfter);
 
     long getTypeStoredAmount(AEStackTypeFilter types, long stopAfter);
 
-    void forEachStoredCandidate(StorageCandidateQuery query, StoredCandidateSink sink);
+    void forEachStoredCandidate(StorageCandidateQuery query, AmountVisitor sink);
 
     IStackWatcher createStackWatcher(IStackWatcherHost host);
 
@@ -54,10 +78,6 @@ public interface IStorageGrid extends IGridCache, StoredCandidateSource {
     IStorageAmountWatcher createAmountWatcher(IStorageAmountWatcherHost host);
 
     void destroyAmountWatcher(IStorageAmountWatcher watcher);
-
-    default boolean hasActiveStoragePollConsumers() {
-        return false;
-    }
 
     /**
      * Invalidates the cached inventory, causing it to be rebuilt on the next access or watcher tick.

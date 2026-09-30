@@ -225,7 +225,7 @@ public class ScanTask implements IGuiPacketWritable, StorageScanTargets {
 
             final List<IAEStack<?>> allStacks = new ArrayList<>();
             KeyCounter available = new KeyCounter();
-            cellInv.getAvailableStacks(available);
+            cellInv.visitAmounts(available::add);
             for (var entry : available) {
                 allStacks.add(entry.getKey().toAEStack(entry.getLongValue()));
             }

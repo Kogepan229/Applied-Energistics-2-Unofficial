@@ -9,14 +9,12 @@ import org.jetbrains.annotations.NotNull;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
-import appeng.api.config.Actionable;
 import appeng.api.config.FuzzyMode;
 import appeng.api.config.IncludeExclude;
 import appeng.api.config.Upgrades;
 import appeng.api.implementations.items.IUpgradeModule;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.CellState;
 import appeng.api.storage.ICellInventory;
 import appeng.api.storage.MEStorage;
@@ -81,14 +79,28 @@ public class VoidCellInventory implements ICellInventory {
 
     @Override
     @NullMarked
-    public long getStoredAmount(AEKey key) {
+    public long readAmount(AEKey key) {
         return 0;
     }
 
     @Override
+    public boolean canExtract(AEKey key, BaseActionSource source) {
+        return false;
+    }
+
+    @Override
+    public long insert(AEKey what, long amount, BaseActionSource source) {
+        return insertInternal(what, amount, source);
+    }
+
+    @Override
+    public long simulateInsert(AEKey what, long amount, BaseActionSource source) {
+        return insertInternal(what, amount, source);
+    }
+
     @NullMarked
-    public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-        MEStorage.checkPreconditions(what, amount, mode, source);
+    private long insertInternal(AEKey what, long amount, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, source);
         if (!this.getStackType().getId().equals(what.getType().getId())) {
             return 0;
         }
@@ -99,15 +111,20 @@ public class VoidCellInventory implements ICellInventory {
     }
 
     @Override
-    @NullMarked
-    public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-        MEStorage.checkPreconditions(what, amount, mode, source);
+    public long extract(AEKey what, long amount, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, source);
+        return 0;
+    }
+
+    @Override
+    public long simulateExtract(AEKey what, long amount, BaseActionSource source) {
+        MEStorage.checkPreconditions(what, amount, source);
         return 0;
     }
 
     @Override
     @NullMarked
-    public void getAvailableStacks(KeyCounter out) {}
+    public void visitAmounts(appeng.api.storage.AmountVisitor out) {}
 
     @Override
     @NullMarked

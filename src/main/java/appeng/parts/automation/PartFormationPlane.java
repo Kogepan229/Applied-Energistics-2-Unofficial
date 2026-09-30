@@ -51,7 +51,7 @@ import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKey;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.MEStorage;
-import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.MountableStorage;
 import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.StorageMountOptions;
 import appeng.api.storage.StorageMounts;
@@ -66,7 +66,7 @@ import appeng.util.prioritylist.IPartitionList;
 
 public class PartFormationPlane extends PartBaseFormationPlane implements IStorageProvider {
 
-    private final ObservableStorage storage = new InWorldStorage();
+    private final MountableStorage storage = new InWorldStorage();
     private IncludeExclude partitionMode = IncludeExclude.WHITELIST;
     private IPartitionList partitionList = DefaultPriorityList.INSTANCE;
     private EntityPlayer owner = null;
@@ -362,7 +362,24 @@ public class PartFormationPlane extends PartBaseFormationPlane implements IStora
     }
 
     @NullMarked
-    private class InWorldStorage implements ObservableStorage {
+    private class InWorldStorage implements MountableStorage {
+
+        @Override
+        public void visitAmounts(appeng.api.storage.AmountVisitor out) {
+            // This destination does not expose stored quantities.
+        }
+
+        @Override
+        public long extract(AEKey key, long amount, BaseActionSource source) {
+            MEStorage.checkPreconditions(key, amount, source);
+            return 0;
+        }
+
+        @Override
+        public long simulateExtract(AEKey key, long amount, BaseActionSource source) {
+            MEStorage.checkPreconditions(key, amount, source);
+            return 0;
+        }
 
         @Override
         public boolean isPreferredStorageFor(AEKey what, BaseActionSource source) {
@@ -372,7 +389,21 @@ public class PartFormationPlane extends PartBaseFormationPlane implements IStora
         }
 
         @Override
-        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        public boolean canExtract(AEKey key, BaseActionSource source) {
+            return false;
+        }
+
+        @Override
+        public long insert(AEKey what, long amount, BaseActionSource source) {
+            return insertInternal(what, amount, Actionable.MODULATE, source);
+        }
+
+        @Override
+        public long simulateInsert(AEKey what, long amount, BaseActionSource source) {
+            return insertInternal(what, amount, Actionable.SIMULATE, source);
+        }
+
+        private long insertInternal(AEKey what, long amount, Actionable mode, BaseActionSource source) {
             MEStorage.checkPreconditions(what, amount, mode, source);
             if (amount == 0) {
                 return 0;
@@ -387,7 +418,7 @@ public class PartFormationPlane extends PartBaseFormationPlane implements IStora
         }
 
         @Override
-        public long getStoredAmount(AEKey key) {
+        public long readAmount(AEKey key) {
             return 0;
         }
 

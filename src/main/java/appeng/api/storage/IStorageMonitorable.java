@@ -23,7 +23,8 @@ import appeng.api.implementations.tiles.ITileStorageMonitorable;
 public interface IStorageMonitorable {
 
     /**
-     * Access the monitorable storage through the AEKey based storage API.
+     * Access a read/transfer view through the AEKey based storage API. This does not imply mountability or change
+     * notifications. Storage Bus connections should expose real endpoints via {@link IMEStorageAccess}.
      */
-    AmountIndexedStorage getInventory();
+    MEStorage getInventory();
 }

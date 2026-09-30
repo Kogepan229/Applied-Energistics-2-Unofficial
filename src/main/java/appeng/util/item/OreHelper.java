@@ -46,6 +46,17 @@ public class OreHelper {
             });
 
     private final Map<ItemRef, OreReference> references = new HashMap<>();
+    private long revision;
+
+    public long getRevision() {
+        return revision;
+    }
+
+    public void invalidate() {
+        references.clear();
+        oreDictCache.invalidateAll();
+        revision++;
+    }
 
     /**
      * Test if the passed {@link ItemStack} is an ore.

@@ -47,6 +47,7 @@ public class AppengTestMod {
         MinecraftServer.getServer().addChatMessage(new ChatComponentText("Running AE2 unit tests..."));
         runTests();
         MinecraftServer.getServer().addChatMessage(new ChatComponentText("Running AE2 unit tests finished"));
+        if ("true".equals(System.getenv("AE2_TEST_EXIT"))) MinecraftServer.getServer().initiateShutdown();
     }
 
     public void runTests() {
@@ -65,8 +66,9 @@ public class AppengTestMod {
                 }
             }
         }
-        final LauncherDiscoveryRequest discovery = LauncherDiscoveryRequestBuilder.request()
-                .selectors(DiscoverySelectors.selectPackage("appeng.test")).build();
+        final LauncherDiscoveryRequest discovery = LauncherDiscoveryRequestBuilder.request().selectors(
+                DiscoverySelectors.selectPackage(System.getenv().getOrDefault("AE2_TEST_PACKAGE", "appeng.test")))
+                .build();
         final SummaryGeneratingListener summaryGenerator = new SummaryGeneratingListener();
         final TestExecutionSummary summary;
         try (PrintWriter stderrWriter = new PrintWriter(new CloseShieldOutputStream(System.err), true)) {
@@ -76,7 +78,17 @@ public class AppengTestMod {
             try (LauncherSession session = LauncherFactory.openSession()) {
                 final Launcher launcher = session.getLauncher();
                 final TestPlan plan = launcher.discover(discovery);
-                launcher.registerTestExecutionListeners(summaryGenerator, xmlGenerator);
+                launcher.registerTestExecutionListeners(
+                        summaryGenerator,
+                        xmlGenerator,
+                        new org.junit.platform.launcher.TestExecutionListener() {
+
+                            @Override
+                            public void executionFinished(org.junit.platform.launcher.TestIdentifier identifier,
+                                    org.junit.platform.engine.TestExecutionResult result) {
+                                if (identifier.isTest()) appeng.me.storage.StorageUpdateCoordinator.shutdown();
+                            }
+                        });
                 launcher.execute(plan);
             }
             summary = summaryGenerator.getSummary();

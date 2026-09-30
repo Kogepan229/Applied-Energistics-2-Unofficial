@@ -199,7 +199,7 @@ public class ContainerStorageBus extends ContainerUpgradeable implements IVirtua
         final IteratorState it;
         if (pair == null || pair.getKey() != this.storageBus.getStackType()) {
             KeyCounter available = new KeyCounter();
-            storage.getAvailableStacks(available);
+            storage.visitAmounts(available::add);
             final IItemList list = this.storageBus.getItemList();
             for (Object2LongMap.Entry<AEKey> entry : available) {
                 IAEStack<?> stack = entry.getKey().toAEStack(entry.getLongValue());

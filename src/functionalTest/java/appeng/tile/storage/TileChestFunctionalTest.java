@@ -15,13 +15,14 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
+import appeng.api.AEApi;
 import appeng.api.config.Actionable;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.AmountIndexedStorage;
-import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.IMEInventory;
+import appeng.api.storage.MEStorage;
+import appeng.api.storage.MountableStorage;
 import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.data.IAEStackType;
 
@@ -32,24 +33,76 @@ public class TileChestFunctionalTest {
     private static final BaseActionSource SOURCE = new BaseActionSource();
 
     @Test
-    public void monitorableInventoryIsStableObservableStorage() {
+    public void realCellInsertionPreservesProbeIndependenceAndNotifiesOnce() throws Exception {
+        TileChest chest = chestWithCell(0);
+        MountableStorage monitor = (MountableStorage) chest.getInventory();
+        CountingChangeSink sink = new CountingChangeSink();
+        monitor.setChangeSink(sink);
+
+        long capacity = monitor.simulateInsert(KEY, Long.MAX_VALUE, SOURCE);
+        assertTrue(capacity > 0);
+        assertEquals(1, monitor.simulateInsert(KEY, 1, SOURCE));
+        assertEquals(0, monitor.readAmount(KEY));
+        assertEquals(0, sink.exactDelta);
+
+        assertEquals(4, monitor.insert(KEY, 4, SOURCE));
+        assertEquals(4, chest.getStorage(ITEM_STACK_TYPE).readAmount(KEY));
+        assertEquals(4, sink.exactDelta);
+    }
+
+    @Test
+    public void realCellExtractionPreservesProbeIndependenceAndNotifiesOnce() throws Exception {
+        TileChest chest = chestWithCell(4);
+        MEStorage storage = chest.getStorage(ITEM_STACK_TYPE);
+        CountingChangeSink sink = new CountingChangeSink();
+        ((MountableStorage) chest.getInventory()).setChangeSink(sink);
+
+        assertEquals(3, storage.simulateExtract(KEY, 3, SOURCE));
+        assertEquals(3, storage.simulateExtract(KEY, 3, SOURCE));
+        assertEquals(4, storage.readAmount(KEY));
+        assertEquals(0, sink.exactDelta);
+
+        assertEquals(3, storage.extract(KEY, 3, SOURCE));
+        assertEquals(1, storage.readAmount(KEY));
+        assertEquals(-3, sink.exactDelta);
+    }
+
+    private static TileChest chestWithCell(long amount) {
+        ItemStack cell = AEApi.instance().definitions().items().cell1k().maybeStack(1).get();
+        if (amount > 0) {
+            var storage = AEApi.instance().registries().cell().getCellInventory(cell, null, ITEM_STACK_TYPE);
+            assertEquals(amount, storage.insert(KEY, amount, SOURCE));
+        }
+        TileChest chest = new TileChest() {
+
+            @Override
+            public void saveChanges(IMEInventory cellInventory) {
+                // This fixture has no world chunk to mark dirty; use the real cell and chest storage path.
+            }
+        };
+        chest.getInternalInventory().setInventorySlotContents(1, cell);
+        return chest;
+    }
+
+    @Test
+    public void monitorableInventoryIsStableMountableStorage() {
         TestTileChest chest = new TestTileChest(new MutableStorage());
-        AmountIndexedStorage first = chest.getInventory();
-        AmountIndexedStorage second = chest.getInventory();
+        MEStorage first = chest.getInventory();
+        MEStorage second = chest.getInventory();
 
         assertSame(first, second);
-        assertTrue(first instanceof ObservableStorage);
+        assertTrue(first instanceof MountableStorage);
     }
 
     @Test
     public void monitorableInventoryReportsExactDeltasForMutations() {
         MutableStorage backingStorage = new MutableStorage();
-        ObservableStorage storage = (ObservableStorage) new TestTileChest(backingStorage).getInventory();
+        MountableStorage storage = (MountableStorage) new TestTileChest(backingStorage).getInventory();
         CountingChangeSink sink = new CountingChangeSink();
         storage.setChangeSink(sink);
 
-        assertEquals(4, storage.insert(KEY, 4, Actionable.MODULATE, SOURCE));
-        assertEquals(1, storage.extract(KEY, 1, Actionable.MODULATE, SOURCE));
+        assertEquals(4, storage.insert(KEY, 4, SOURCE));
+        assertEquals(1, storage.extract(KEY, 1, SOURCE));
 
         assertEquals(3, backingStorage.amount);
         assertEquals(3, sink.exactDelta);
@@ -59,7 +112,7 @@ public class TileChestFunctionalTest {
     @Test
     public void monitorableInventoryReportsFullDirtyForCellReplacement() {
         TestTileChest chest = new TestTileChest(new MutableStorage());
-        ObservableStorage storage = (ObservableStorage) chest.getInventory();
+        MountableStorage storage = (MountableStorage) chest.getInventory();
         CountingChangeSink sink = new CountingChangeSink();
         storage.setChangeSink(sink);
 
@@ -78,24 +131,35 @@ public class TileChestFunctionalTest {
 
     private static final class TestTileChest extends TileChest {
 
-        private final AmountIndexedStorage storage;
+        private final MEStorage storage;
 
-        private TestTileChest(AmountIndexedStorage storage) {
+        private TestTileChest(MEStorage storage) {
             this.storage = storage;
         }
 
         @Override
-        public AmountIndexedStorage getStorage(IAEStackType<?> type) {
+        public MEStorage getStorage(IAEStackType<?> type) {
             return type == ITEM_STACK_TYPE ? this.storage : null;
         }
     }
 
-    private static final class MutableStorage implements ObservableStorage {
+    private static final class MutableStorage implements MountableStorage {
 
         private long amount;
 
         @Override
-        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        public long insert(appeng.api.stacks.AEKey what, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return insertInternal(what, amount, appeng.api.config.Actionable.MODULATE, source);
+        }
+
+        @Override
+        public long simulateInsert(appeng.api.stacks.AEKey what, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return insertInternal(what, amount, appeng.api.config.Actionable.SIMULATE, source);
+        }
+
+        private long insertInternal(AEKey what, long amount, Actionable mode, BaseActionSource source) {
             if (mode == Actionable.MODULATE) {
                 this.amount += amount;
             }
@@ -103,7 +167,18 @@ public class TileChestFunctionalTest {
         }
 
         @Override
-        public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
+        public long extract(appeng.api.stacks.AEKey what, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return extractInternal(what, amount, appeng.api.config.Actionable.MODULATE, source);
+        }
+
+        @Override
+        public long simulateExtract(appeng.api.stacks.AEKey what, long amount,
+                appeng.api.networking.security.BaseActionSource source) {
+            return extractInternal(what, amount, appeng.api.config.Actionable.SIMULATE, source);
+        }
+
+        private long extractInternal(AEKey what, long amount, Actionable mode, BaseActionSource source) {
             long extracted = Math.min(this.amount, amount);
             if (mode == Actionable.MODULATE) {
                 this.amount -= extracted;
@@ -112,14 +187,14 @@ public class TileChestFunctionalTest {
         }
 
         @Override
-        public long getStoredAmount(AEKey key) {
+        public long readAmount(AEKey key) {
             return this.amount;
         }
 
         @Override
-        public void getAvailableStacks(KeyCounter out) {
+        public void visitAmounts(appeng.api.storage.AmountVisitor out) {
             if (this.amount > 0) {
-                out.add(KEY, this.amount);
+                if (!out.visit(KEY, this.amount)) return;
             }
         }
 

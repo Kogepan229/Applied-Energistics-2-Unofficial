@@ -36,7 +36,6 @@ import org.jspecify.annotations.Nullable;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 
-import appeng.api.config.Actionable;
 import appeng.api.networking.IGrid;
 import appeng.api.networking.IGridNode;
 import appeng.api.networking.crafting.ICraftingGrid;
@@ -398,8 +397,42 @@ public class PartPatternRepeater extends PartBasicState
     private class ForwardingStorage implements MEStorage {
 
         @Override
-        public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-            MEStorage.checkPreconditions(what, amount, mode, source);
+        public long readAmount(AEKey key) {
+            return 0;
+        }
+
+        @Override
+        public void visitAmounts(appeng.api.storage.AmountVisitor consumer) {}
+
+        @Override
+        public long extract(AEKey key, long amount, BaseActionSource source) {
+            MEStorage.checkPreconditions(key, amount, source);
+            return 0;
+        }
+
+        @Override
+        public long simulateExtract(AEKey key, long amount, BaseActionSource source) {
+            MEStorage.checkPreconditions(key, amount, source);
+            return 0;
+        }
+
+        @Override
+        public boolean canExtract(AEKey key, BaseActionSource source) {
+            return false;
+        }
+
+        @Override
+        public long insert(AEKey what, long amount, BaseActionSource source) {
+            return insertInternal(what, amount, source, false);
+        }
+
+        @Override
+        public long simulateInsert(AEKey what, long amount, BaseActionSource source) {
+            return insertInternal(what, amount, source, true);
+        }
+
+        private long insertInternal(AEKey what, long amount, BaseActionSource source, boolean simulate) {
+            MEStorage.checkPreconditions(what, amount, source);
             final long waitingAmount = waitingStacks.get(what);
             if (waitingAmount <= 0) {
                 return 0;
@@ -408,12 +441,14 @@ public class PartPatternRepeater extends PartBasicState
             final long toForward = Math.min(amount, waitingAmount);
             final long forwarded;
             try {
-                forwarded = getProxy().getStorage().getInventory().insert(what, toForward, mode, actionSource);
+                forwarded = simulate
+                        ? getProxy().getStorage().getInventory().simulateInsert(what, toForward, actionSource)
+                        : getProxy().getStorage().getInventory().insert(what, toForward, actionSource);
             } catch (GridAccessException ignored) {
                 return 0;
             }
 
-            if (mode == Actionable.MODULATE && forwarded > 0) {
+            if (!simulate && forwarded > 0) {
                 waitingStacks.remove(what, forwarded);
                 waitingStacks.removeZeros();
                 if (waitingStacks.isEmpty()) {

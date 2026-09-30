@@ -13,25 +13,36 @@ package appeng.me.storage;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraftforge.common.util.ForgeDirection;
 
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
+
+import com.gtnewhorizon.gtnhlib.capability.Capabilities;
+
 import appeng.api.implementations.tiles.ITileStorageMonitorable;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEKeyType;
 import appeng.api.storage.IExternalStorageHandler;
+import appeng.api.storage.IMEStorageAccess;
 import appeng.api.storage.IStorageMonitorable;
-import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.MountableStorage;
 import appeng.tile.misc.TileCondenser;
 
+@NullMarked
 public class AEExternalHandler implements IExternalStorageHandler {
 
     @Override
     public boolean canHandle(TileEntity te, ForgeDirection d, AEKeyType keyType, BaseActionSource mySrc) {
+        if (Capabilities.getCapability(te, IMEStorageAccess.class, d) != null) return true;
         if (te instanceof ITileStorageMonitorable)
             return ((ITileStorageMonitorable) te).getMonitorable(d, mySrc) != null;
         else return te instanceof TileCondenser && this.isSupportedKeyType(keyType);
     }
 
     @Override
-    public ObservableStorage getStorage(TileEntity te, ForgeDirection d, AEKeyType keyType, BaseActionSource src) {
+    public @Nullable MountableStorage getStorage(TileEntity te, ForgeDirection d, AEKeyType keyType,
+            BaseActionSource src) {
+        IMEStorageAccess access = Capabilities.getCapability(te, IMEStorageAccess.class, d);
+        if (access != null) return access.getStorage(keyType, src);
         if (!this.isSupportedKeyType(keyType)) {
             return null;
         }
@@ -44,7 +55,7 @@ public class AEExternalHandler implements IExternalStorageHandler {
             }
         } else if (te instanceof ITileStorageMonitorable iface) {
             IStorageMonitorable monitorable = iface.getMonitorable(d, src);
-            if (monitorable != null && monitorable.getInventory() instanceof ObservableStorage storage) {
+            if (monitorable != null && monitorable.getInventory() instanceof MountableStorage storage) {
                 return storage;
             }
         }

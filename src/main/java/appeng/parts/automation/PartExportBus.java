@@ -21,7 +21,6 @@ import appeng.api.networking.crafting.ICraftingRequester;
 import appeng.api.networking.energy.IEnergyGrid;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageCandidateQuery;
 import appeng.api.storage.data.IAEItemStack;
@@ -78,7 +77,7 @@ public class PartExportBus extends PartBaseExportBus<IAEItemStack> implements IC
     }
 
     @Override
-    protected AmountIndexedStorage getInventory() {
+    protected MEStorage getInventory() {
         try {
             return this.getProxy().getStorage().getInventory();
         } catch (final GridAccessException e) {

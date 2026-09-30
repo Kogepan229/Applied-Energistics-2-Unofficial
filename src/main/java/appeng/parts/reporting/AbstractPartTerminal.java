@@ -26,10 +26,10 @@ import appeng.api.config.SortOrder;
 import appeng.api.config.ViewItems;
 import appeng.api.implementations.tiles.IViewCellStorage;
 import appeng.api.networking.IGrid;
-import appeng.api.storage.AmountIndexedStorage;
 import appeng.api.storage.ITerminalHost;
 import appeng.api.storage.ITerminalPins;
 import appeng.api.storage.ITerminalTypeFilterProvider;
+import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEStackType;
 import appeng.api.util.IConfigManager;
 import appeng.core.sync.GuiBridge;
@@ -131,7 +131,7 @@ public abstract class AbstractPartTerminal extends AbstractPartDisplay implement
     }
 
     @Override
-    public AmountIndexedStorage getInventory() {
+    public MEStorage getInventory() {
         try {
             return this.getProxy().getStorage().getInventory();
         } catch (final GridAccessException e) {

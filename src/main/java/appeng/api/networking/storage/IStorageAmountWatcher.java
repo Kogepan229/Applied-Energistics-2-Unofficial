@@ -20,5 +20,12 @@ public interface IStorageAmountWatcher {
 
     void watchTypeAmount(AEStackTypeFilter types, long stopAfter);
 
+    /**
+     * Restrict the current subscription to changes of {@code amount >= threshold}. Calling a watch method again
+     * restores ordinary amount notifications. The callback still receives the current amount when a boundary is
+     * crossed.
+     */
+    void watchThreshold(long threshold);
+
     void clear();
 }

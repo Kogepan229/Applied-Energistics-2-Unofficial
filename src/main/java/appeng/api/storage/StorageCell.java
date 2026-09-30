@@ -10,7 +10,7 @@ import appeng.api.storage.data.IAEStackType;
  * Cell implementations are responsible for persisting their own backing item data when modified.
  */
 @NullMarked
-public interface StorageCell extends ObservableStorage {
+public interface StorageCell extends MountableStorage {
 
     IAEStackType<?> getStackType();
 

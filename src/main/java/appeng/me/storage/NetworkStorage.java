@@ -21,68 +21,118 @@ import org.jspecify.annotations.Nullable;
 
 import com.google.common.base.Preconditions;
 
-import appeng.api.config.Actionable;
-import appeng.api.config.SecurityPermissions;
 import appeng.api.networking.IGrid;
-import appeng.api.networking.IGridNode;
 import appeng.api.networking.security.BaseActionSource;
-import appeng.api.networking.security.ISecurityGrid;
-import appeng.api.networking.security.MachineSource;
-import appeng.api.networking.security.PlayerSource;
-import appeng.api.networking.security.ReshuffleActionSource;
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.AEKeyType;
-import appeng.api.stacks.AEKeyTypeRegistry;
-import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.AmountIndexedStorage;
+import appeng.api.storage.AbstractRoutedStorage;
+import appeng.api.storage.AmountConsumer;
+import appeng.api.storage.AmountVisitor;
 import appeng.api.storage.MEStorage;
-import appeng.api.storage.ObservableStorage;
+import appeng.api.storage.MountableStorage;
 import appeng.api.storage.StorageChangeListener;
 import appeng.api.storage.StorageChangeSink;
+import appeng.api.storage.StorageConnection;
 import appeng.api.storage.StorageFullChangeReason;
 import appeng.api.storage.StorageMountOptions;
+import appeng.api.storage.Subscription;
+import appeng.api.storage.TransferContext;
 import appeng.api.storage.data.IAEStackType;
-import appeng.me.storage.StorageGraphProjection.Branch;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
-import it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 
 @NullMarked
-public class NetworkStorage implements MEStorage, AmountIndexedStorage {
+public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.storage.StorageNetwork {
 
     private static final Comparator<Integer> PRIORITY_SORTER = (left, right) -> Integer.compare(right, left);
     private static final NotificationDispatcher NOTIFICATION_DISPATCHER = new NotificationDispatcher();
 
     private final NavigableMap<Integer, List<MountedStorage>> priorityInventory = new TreeMap<>(PRIORITY_SORTER);
     private final List<QueuedOperation> queuedOperations = new ArrayList<>();
-    private final ReferenceLinkedOpenHashSet<MEStorage> craftingOutputInterceptors = new ReferenceLinkedOpenHashSet<>();
-    private final ReferenceLinkedOpenHashSet<MEStorage> craftingOutputInterceptorAddQueue = new ReferenceLinkedOpenHashSet<>();
-    private final ReferenceOpenHashSet<MEStorage> craftingOutputInterceptorRemoveQueue = new ReferenceOpenHashSet<>();
-    // Reused during insert to avoid allocating a temporary list per priority group.
-    private final List<MountedStorage> secondPassStorages = new ArrayList<>();
-    private final ReferenceOpenHashSet<AEKeyType> reshuffleLockedTypes = new ReferenceOpenHashSet<>();
     private final IGrid grid;
+    private final LocalInventory localInventory = new LocalInventory(this);
+    private final InventoryView inventoryView = new InventoryView(this);
+    private final ReferenceOpenHashSet<StorageMonitor> readMonitors = new ReferenceOpenHashSet<>();
     private boolean mountsInUse;
-    private int projectionPlanRevision;
+    private long nextMountOrder;
     @Nullable
-    private StorageProjectionPlan projectionPlan;
-    @Nullable
-    private MEStorage craftingOutputInterceptor;
-    @Nullable
-    private Branch activeProjectionBranch;
+    private StorageMountOrder mountOrder;
+
     private final ListenerList<StorageChangeListener> changeListeners = new ListenerList<>();
-    private final PendingStorageChange currentMutationChange = new PendingStorageChange();
-    private int mountedStorageMutationDepth;
+    private @Nullable ListenerList<StorageChangeListener> sourceListeners;
+    private @Nullable StorageConnection storageAccess;
+
+    public StorageConnection getStorageAccess() {
+        if (storageAccess == null) storageAccess = new NetworkStorageEndpoint(this);
+        return storageAccess;
+    }
+
+    void addSourceListener(StorageChangeListener listener) {
+        if (sourceListeners == null) sourceListeners = new ListenerList<>();
+        sourceListeners.add(listener);
+    }
+
+    void removeSourceListener(StorageChangeListener listener) {
+        if (sourceListeners == null) return;
+        sourceListeners.remove(listener);
+        if (sourceListeners.isEmpty()) sourceListeners = null;
+    }
+
+    private void sourceKeyChanged(AEKey key) {
+        if (sourceListeners != null) sourceListeners.notifyEach(listener -> listener.onDirtyKey(key));
+    }
+
+    private void sourceTopologyChanged() {
+        if (sourceListeners != null) sourceListeners.notifyEach(StorageChangeListener::onFullChange);
+    }
+
+    private final TransferRouter router = new TransferRouter(this);
+
+    /** Resolve only identities issued by AE2; addon implementations are not supported. */
+    public static @Nullable NetworkStorage resolve(appeng.api.storage.@Nullable StorageNetwork identity) {
+        if (identity == null) return null;
+        if (identity instanceof NetworkStorage network) return network;
+        throw new IllegalArgumentException("Storage network identities must be obtained from AE2");
+    }
 
     public NetworkStorage(IGrid grid) {
         this.grid = Objects.requireNonNull(grid, "grid");
     }
 
+    LocalInventory localInventory() {
+        return this.localInventory;
+    }
+
+    boolean isInUse() {
+        return this.mountsInUse;
+    }
+
+    void viewAmountChanged(AEKey key, long delta) {
+        NOTIFICATION_DISPATCHER.enqueueExact(this, key, delta);
+    }
+
+    void viewFullChanged(StorageFullChangeReason reason, String source) {
+        notifyFullChanged(reason, source);
+    }
+
     public IGrid getGrid() {
         return this.grid;
+    }
+
+    public void attachReadMonitor(StorageMonitor monitor) {
+        readMonitors.add(monitor);
+    }
+
+    public void detachReadMonitor(StorageMonitor monitor) {
+        readMonitors.remove(monitor);
+    }
+
+    public void close() {
+        for (var monitor : new ArrayList<>(readMonitors)) monitor.close();
+        this.inventoryView.close();
+        for (MountedStorage mount : getMountedStorages()) unmount(mount.storage());
     }
 
     public void addChangeListener(StorageChangeListener listener) {
@@ -94,56 +144,56 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
     }
 
     public void notifyDirtyKeyChanged(AEKey key) {
-        notifyDirtyKeyChangedInternal(Objects.requireNonNull(key, "key"));
-    }
-
-    public void setCraftingOutputInterceptor(@Nullable MEStorage craftingOutputInterceptor) {
-        this.craftingOutputInterceptor = craftingOutputInterceptor;
-    }
-
-    public void addCraftingOutputInterceptor(MEStorage craftingOutputInterceptor) {
-        Objects.requireNonNull(craftingOutputInterceptor, "craftingOutputInterceptor");
-        if (this.mountsInUse) {
-            if (!this.craftingOutputInterceptorRemoveQueue.remove(craftingOutputInterceptor)) {
-                this.craftingOutputInterceptorAddQueue.add(craftingOutputInterceptor);
+        Objects.requireNonNull(key, "key");
+        ReferenceOpenHashSet<NetworkStorage> visited = new ReferenceOpenHashSet<>();
+        ArrayDeque<NetworkStorage> pending = new ArrayDeque<>();
+        pending.add(this);
+        while (!pending.isEmpty()) {
+            NetworkStorage network = pending.remove();
+            if (!visited.add(network)) continue;
+            network.localInventory.invalidateKey(key);
+            network.sourceKeyChanged(key);
+            for (MountedStorage mount : network.getMountedStorages()) {
+                NetworkStorage linked = mount.linkedNetwork();
+                if (linked != null) pending.add(linked);
             }
-        } else {
-            this.craftingOutputInterceptors.add(craftingOutputInterceptor);
         }
+        NOTIFICATION_DISPATCHER.enqueueDirtyKey(this, key);
     }
 
-    public void removeCraftingOutputInterceptor(MEStorage craftingOutputInterceptor) {
-        Objects.requireNonNull(craftingOutputInterceptor, "craftingOutputInterceptor");
-        if (this.mountsInUse) {
-            if (!this.craftingOutputInterceptorAddQueue.remove(craftingOutputInterceptor)
-                    && this.craftingOutputInterceptors.contains(craftingOutputInterceptor)) {
-                this.craftingOutputInterceptorRemoveQueue.add(craftingOutputInterceptor);
-            }
-        } else {
-            this.craftingOutputInterceptors.remove(craftingOutputInterceptor);
-        }
+    public void setCraftingOutputInterceptor(@Nullable MEStorage storage) {
+        this.router.setCraftingOutputInterceptor(storage);
+    }
+
+    public void addCraftingOutputInterceptor(MEStorage storage) {
+        this.router.addCraftingOutputInterceptor(storage);
+    }
+
+    public void removeCraftingOutputInterceptor(MEStorage storage) {
+        this.router.removeCraftingOutputInterceptor(storage);
     }
 
     public void setReshuffleLocked(IAEStackType<?> type, boolean locked) {
-        Objects.requireNonNull(type, "type");
-        if (locked) {
-            this.reshuffleLockedTypes.add(AEKeyTypeRegistry.get(type.getId()));
-        } else {
-            this.reshuffleLockedTypes.remove(AEKeyTypeRegistry.get(type.getId()));
-        }
+        this.router.setReshuffleLocked(type, locked);
     }
 
-    public void mount(ObservableStorage storage, StorageMountOptions options) {
+    public void mount(MountableStorage storage, StorageMountOptions options) {
         Objects.requireNonNull(storage, "storage");
         Objects.requireNonNull(options, "options");
         if (this.mountsInUse) {
             this.queuedOperations.add(new MountOperation(storage, options));
         } else {
-            NetworkBridge bridge = options.bridge();
-            MountedStorage mount = new MountedStorage(storage, options.sticky(), bridge);
+            StorageConnection connection = storage instanceof StorageConnection linked ? linked : null;
+            MountedStorage mount = new MountedStorage(
+                    storage,
+                    options.sticky(),
+                    connection,
+                    options.priority(),
+                    this.nextMountOrder++);
             this.priorityInventory.computeIfAbsent(options.priority(), ignored -> new ArrayList<>()).add(mount);
-            invalidateProjectionPlan();
+            invalidateMountOrder();
             mount.attachChangeSink();
+            sourceTopologyChanged();
             notifyFullChanged(StorageFullChangeReason.MOUNT_CHANGED, sourceName(storage));
         }
     }
@@ -154,6 +204,7 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
             this.queuedOperations.add(new UnmountOperation(storage));
         } else {
             unmountNow(storage);
+            sourceTopologyChanged();
             notifyFullChanged(StorageFullChangeReason.UNMOUNT_CHANGED, sourceName(storage));
         }
     }
@@ -170,342 +221,54 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         return result;
     }
 
-    @Override
-    public long getStoredAmount(AEKey key) {
-        return getStoredAmount(key, StorageAmountQueryContext.activeOrNew());
-    }
-
-    public long getStoredAmount(AEKey key, StorageAmountQueryContext context) {
-        StorageAmountQueryContext previousContext = StorageAmountQueryContext.activate(context);
-        try {
-            if (!context.enter(this)) {
-                return 0;
-            }
-
-            long amount = 0;
-            for (List<MountedStorage> priorityGroup : this.priorityInventory.values()) {
-                for (MountedStorage mount : priorityGroup) {
-                    if (isQueuedForRemoval(mount.storage)) {
-                        continue;
-                    }
-                    NetworkBridge bridge = mount.bridge;
-                    if (bridge != null) {
-                        NetworkStorage linkedNetwork = mount.linkedNetwork();
-                        if (linkedNetwork != null) {
-                            if (linkedNetwork != this) {
-                                amount += bridge.getStoredAmount(key, context);
-                            }
-                            continue;
-                        }
-                    }
-                    if (mount.isSelfNetworkLink()) {
-                        continue;
-                    }
-                    amount += mount.storage.getStoredAmount(key);
-                }
-            }
-            return amount;
-        } finally {
-            StorageAmountQueryContext.restore(previousContext);
-        }
+    /** Rechecks reachable external sources without publishing watcher callbacks. */
+    public void refresh() {
+        StorageUpdateCoordinator.refreshExternal(this);
     }
 
     @Override
-    public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-        MEStorage.checkPreconditions(what, amount, mode, source);
-        if (this.isPermissionDenied(source, SecurityPermissions.INJECT)) {
-            return 0;
-        }
-        if (this.isReshuffleLocked(what, source) || this.mountsInUse || amount == 0) {
-            return 0;
-        }
-
-        long inserted = 0;
-        this.currentMutationChange.clear();
-        this.mountsInUse = true;
-        try {
-            for (MEStorage interceptor : this.craftingOutputInterceptors) {
-                if (this.craftingOutputInterceptorRemoveQueue.contains(interceptor)) {
-                    continue;
-                }
-                long accepted = interceptor.insert(what, amount - inserted, mode, source);
-                inserted += accepted;
-                if (inserted >= amount) {
-                    break;
-                }
-            }
-
-            MEStorage interceptor = this.craftingOutputInterceptor;
-            if (interceptor != null && inserted < amount) {
-                long accepted = interceptor.insert(what, amount - inserted, mode, source);
-                inserted += accepted;
-            }
-
-            long remaining = amount - inserted;
-            boolean stickyAccepted = false;
-            if (remaining > 0) {
-                StickyInsertResult sticky = insertIntoStickyStorage(what, remaining, mode, source);
-                inserted += sticky.inserted;
-                stickyAccepted = sticky.accepted;
-            }
-
-            remaining = amount - inserted;
-            if (remaining > 0 && !stickyAccepted) {
-                inserted += insertIntoNormalStorage(what, remaining, mode, source);
-            }
-        } finally {
-            this.mountsInUse = false;
-            flushQueuedOperations();
-        }
-
-        if (inserted > 0 && mode == Actionable.MODULATE) {
-            notifyStorageChanged();
-        }
-        return inserted;
-    }
-
-    private StickyInsertResult insertIntoStickyStorage(AEKey what, long amount, Actionable mode,
-            BaseActionSource source) {
-        long inserted = 0;
-        boolean stickyAccepted = false;
-
-        for (List<MountedStorage> priorityGroup : this.priorityInventory.values()) {
-            for (MountedStorage mount : priorityGroup) {
-                if (!mount.sticky || isQueuedForRemoval(mount.storage)
-                        || !mount.storage.isPreferredStorageFor(what, source)) {
-                    continue;
-                }
-                stickyAccepted = true;
-                long accepted = insertIntoStorage(mount.storage, what, amount - inserted, mode, source);
-                if (accepted > 0) {
-                    inserted += accepted;
-                    if (inserted >= amount) {
-                        return new StickyInsertResult(inserted, true);
-                    }
-                }
-            }
-        }
-
-        return new StickyInsertResult(inserted, stickyAccepted);
-    }
-
-    private long insertIntoNormalStorage(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-        long inserted = 0;
-
-        for (List<MountedStorage> priorityGroup : this.priorityInventory.values()) {
-            this.secondPassStorages.clear();
-
-            for (MountedStorage mount : priorityGroup) {
-                if (inserted >= amount) {
-                    return inserted;
-                }
-                if (mount.sticky || isQueuedForRemoval(mount.storage)) {
-                    continue;
-                }
-                if (mount.storage.isPreferredStorageFor(what, source)) {
-                    inserted += insertIntoStorage(mount.storage, what, amount - inserted, mode, source);
-                } else {
-                    this.secondPassStorages.add(mount);
-                }
-            }
-
-            for (MountedStorage mount : this.secondPassStorages) {
-                if (inserted >= amount) {
-                    return inserted;
-                }
-                if (isQueuedForRemoval(mount.storage)) {
-                    continue;
-                }
-                inserted += insertIntoStorage(mount.storage, what, amount - inserted, mode, source);
-            }
-        }
-
-        return inserted;
-    }
-
-    private long insertIntoStorage(ObservableStorage storage, AEKey what, long amount, Actionable mode,
-            BaseActionSource source) {
-        this.mountedStorageMutationDepth++;
-        try {
-            return storage.insert(what, amount, mode, source);
-        } finally {
-            this.mountedStorageMutationDepth--;
-        }
+    public long readAmount(AEKey key) {
+        return inventoryView.amount(key);
     }
 
     @Override
-    public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-        MEStorage.checkPreconditions(what, amount, mode, source);
-        if (this.isPermissionDenied(source, SecurityPermissions.EXTRACT)) {
-            return 0;
-        }
-        if (this.isReshuffleLocked(what, source) || this.mountsInUse || amount == 0) {
-            return 0;
-        }
-
-        long extracted = 0;
-        this.currentMutationChange.clear();
-        this.mountsInUse = true;
-        try {
-            for (List<MountedStorage> priorityGroup : this.priorityInventory.descendingMap().values()) {
-                for (MountedStorage mount : priorityGroup) {
-                    if (extracted >= amount) {
-                        break;
-                    }
-                    if (!isQueuedForRemoval(mount.storage)) {
-                        extracted += extractFromStorage(mount.storage, what, amount - extracted, mode, source);
-                    }
-                }
-                if (extracted >= amount) {
-                    break;
-                }
-            }
-        } finally {
-            this.mountsInUse = false;
-            flushQueuedOperations();
-        }
-
-        if (extracted > 0 && mode == Actionable.MODULATE) {
-            notifyStorageChanged();
-        }
-        return extracted;
-    }
-
-    private long extractFromStorage(ObservableStorage storage, AEKey what, long amount, Actionable mode,
-            BaseActionSource source) {
-        this.mountedStorageMutationDepth++;
-        try {
-            return storage.extract(what, amount, mode, source);
-        } finally {
-            this.mountedStorageMutationDepth--;
-        }
-    }
-
-    private boolean isReshuffleLocked(AEKey what, BaseActionSource source) {
-        return !(source instanceof ReshuffleActionSource) && this.reshuffleLockedTypes.contains(what.getType());
-    }
-
-    private boolean isPermissionDenied(BaseActionSource source, SecurityPermissions permission) {
-        ISecurityGrid security = this.grid.getCache(ISecurityGrid.class);
-        if (security == null) {
-            return false;
-        }
-
-        if (source instanceof PlayerSource playerSource) {
-            return !security.hasPermission(playerSource.player, permission);
-        }
-
-        if (source instanceof MachineSource machineSource && security.isAvailable()) {
-            if (machineSource.via == null) {
-                return true;
-            }
-
-            IGridNode node = machineSource.via.getActionableNode();
-            if (node == null) {
-                return true;
-            }
-
-            IGrid sourceGrid = node.getGrid();
-            if (sourceGrid != this.grid) {
-                if (sourceGrid == null) {
-                    return true;
-                }
-
-                ISecurityGrid sourceSecurity = sourceGrid.getCache(ISecurityGrid.class);
-                int playerId = sourceSecurity != null && sourceSecurity.isAvailable() ? sourceSecurity.getOwner()
-                        : node.getPlayerID();
-                return !security.hasPermission(playerId, permission);
-            }
-        }
-
-        return false;
+    public void visitAmounts(AmountVisitor sink) {
+        inventoryView.visitAmounts(sink);
     }
 
     @Override
-    public void getAvailableStacks(KeyCounter out) {
-        Branch branch = this.activeProjectionBranch;
-        if (branch != null) {
-            StorageGraphProjection.projectAvailableStacksInBranch(this, out, branch);
-            return;
-        }
-
-        if (!hasExternalNetworkLinks()) {
-            this.getAvailableStacksDirect(out);
-            return;
-        }
-
-        StorageGraphProjection.projectAvailableStacks(this, out);
+    public boolean canExtract(AEKey key, BaseActionSource source, @Nullable TransferContext simulation) {
+        return router.canExtract(key, source, TransferAttempt.from(simulation));
     }
 
-    private boolean hasExternalNetworkLinks() {
-        for (List<MountedStorage> priorityGroup : this.priorityInventory.values()) {
-            for (MountedStorage mount : priorityGroup) {
-                if (!isQueuedForRemoval(mount.storage) && mount.isExternalNetworkLink()) {
-                    return true;
-                }
-            }
-        }
-        return false;
+    @Override
+    public long routeInsert(AEKey key, long amount, BaseActionSource source, TransferContext context) {
+        return this.router.insert(key, amount, source, TransferAttempt.from(context));
     }
 
-    private void getAvailableStacksDirect(KeyCounter out) {
-        boolean wasInUse = this.mountsInUse;
-        if (!wasInUse) {
-            this.mountsInUse = true;
-        }
-        try {
-            for (List<MountedStorage> priorityGroup : this.priorityInventory.values()) {
-                for (MountedStorage mount : priorityGroup) {
-                    if (isQueuedForRemoval(mount.storage)) {
-                        continue;
-                    }
-                    if (mount.isSelfNetworkLink()) {
-                        continue;
-                    }
-                    mount.storage.getAvailableStacks(out);
-                }
-            }
-        } finally {
-            if (!wasInUse) {
-                this.mountsInUse = false;
-                flushQueuedOperations();
-            }
-        }
+    @Override
+    public long routeExtract(AEKey key, long amount, BaseActionSource source, TransferContext context) {
+        return this.router.extract(key, amount, source, TransferAttempt.from(context));
     }
 
-    public void forEachAvailableStacksByPriority(boolean ascendingPriority,
-            StorageGraphProjection.EntryConsumer consumer) {
-        StorageGraphProjection.forEachAvailableStacksByPriority(this, ascendingPriority, consumer);
+    /**
+     * Captures quantities in nested priority order before invoking the consumer. A key may occur once per local
+     * priority group. Captured amounts do not reserve stock; callbacks may perform transfers.
+     */
+    public void forEachAvailableStacksByPriority(boolean ascendingPriority, AmountConsumer consumer) {
+        StorageUpdateCoordinator.flush();
+        PriorityInventoryTraversal.visit(this, ascendingPriority, consumer);
     }
 
-    StorageProjectionPlan getProjectionPlan() {
-        StorageProjectionPlan plan = this.projectionPlan;
-        if (plan != null && plan.revision == this.projectionPlanRevision) {
-            return plan;
-        }
-
-        List<StorageProjectionPlan.PriorityGroup> groups = new ArrayList<>(this.priorityInventory.size());
-        int mountOrder = 0;
-        for (Map.Entry<Integer, List<MountedStorage>> entry : this.priorityInventory.entrySet()) {
-            List<MountedStorage> mounts = entry.getValue();
-            MountedStorage[] mountArray = new MountedStorage[mounts.size()];
-            int[] mountOrders = new int[mounts.size()];
-            for (int i = 0; i < mounts.size(); i++) {
-                mountArray[i] = mounts.get(i);
-                mountOrders[i] = mountOrder++;
-            }
-            groups.add(new StorageProjectionPlan.PriorityGroup(entry.getKey(), mountArray, mountOrders));
-        }
-        plan = new StorageProjectionPlan(
-                this.projectionPlanRevision,
-                groups.toArray(new StorageProjectionPlan.PriorityGroup[0]));
-        this.projectionPlan = plan;
-        return plan;
+    StorageMountOrder getMountOrder() {
+        StorageMountOrder order = this.mountOrder;
+        if (order == null) this.mountOrder = order = new StorageMountOrder(this.priorityInventory);
+        return order;
     }
 
-    private void invalidateProjectionPlan() {
-        this.projectionPlanRevision++;
-        this.projectionPlan = null;
+    private void invalidateMountOrder() {
+        StorageUpdateCoordinator.routingChanged();
+        this.mountOrder = null;
     }
 
     @Override
@@ -524,60 +287,11 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
                 if (mount.storage == storage) {
                     mount.detachChangeSink();
                     mountIterator.remove();
-                    invalidateProjectionPlan();
+                    invalidateMountOrder();
                 }
             }
             if (entry.getValue().isEmpty()) {
                 priorityIterator.remove();
-            }
-        }
-    }
-
-    static final class StorageProjectionPlan {
-
-        private final int revision;
-        private final PriorityGroup[] priorityGroups;
-        private final PriorityGroup[] ascendingPriorityGroups;
-
-        private StorageProjectionPlan(int revision, PriorityGroup[] priorityGroups) {
-            this.revision = revision;
-            this.priorityGroups = priorityGroups;
-            this.ascendingPriorityGroups = new PriorityGroup[priorityGroups.length];
-            for (int i = 0; i < priorityGroups.length; i++) {
-                this.ascendingPriorityGroups[i] = priorityGroups[priorityGroups.length - 1 - i];
-            }
-        }
-
-        PriorityGroup[] priorityGroups(boolean ascendingPriority) {
-            return ascendingPriority ? this.ascendingPriorityGroups : this.priorityGroups;
-        }
-
-        PriorityGroup[] priorityGroups() {
-            return this.priorityGroups;
-        }
-
-        static final class PriorityGroup {
-
-            private final int priority;
-            private final MountedStorage[] mounts;
-            private final int[] mountOrders;
-
-            private PriorityGroup(int priority, MountedStorage[] mounts, int[] mountOrders) {
-                this.priority = priority;
-                this.mounts = mounts;
-                this.mountOrders = mountOrders;
-            }
-
-            int priority() {
-                return this.priority;
-            }
-
-            MountedStorage[] mounts() {
-                return this.mounts;
-            }
-
-            int mountOrder(int index) {
-                return this.mountOrders[index];
             }
         }
     }
@@ -606,25 +320,13 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         }
     }
 
-    @Nullable
-    Branch setActiveProjectionBranch(Branch branch) {
-        Branch previousBranch = this.activeProjectionBranch;
-        this.activeProjectionBranch = branch;
-        return previousBranch;
-    }
-
-    void restoreActiveProjectionBranch(@Nullable Branch previousBranch) {
-        this.activeProjectionBranch = previousBranch;
-    }
-
     private void flushQueuedOperations() {
         Preconditions.checkState(!this.mountsInUse);
-        if (this.queuedOperations.isEmpty() && this.craftingOutputInterceptorAddQueue.isEmpty()
-                && this.craftingOutputInterceptorRemoveQueue.isEmpty()) {
+        if (this.queuedOperations.isEmpty() && !this.router.hasQueuedOperations()) {
             return;
         }
 
-        flushQueuedCraftingOutputInterceptorOperations();
+        this.router.flushQueuedOperations();
 
         List<QueuedOperation> operations = new ArrayList<>(this.queuedOperations);
         this.queuedOperations.clear();
@@ -633,42 +335,18 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
                 mount(mount.storage, mount.options);
             } else if (operation instanceof UnmountOperation unmount) {
                 unmountNow(unmount.storage);
+                sourceTopologyChanged();
                 notifyFullChanged(StorageFullChangeReason.UNMOUNT_CHANGED, sourceName(unmount.storage));
             }
         }
     }
 
-    private void flushQueuedCraftingOutputInterceptorOperations() {
-        if (!this.craftingOutputInterceptorRemoveQueue.isEmpty()) {
-            for (MEStorage interceptor : this.craftingOutputInterceptorRemoveQueue) {
-                this.craftingOutputInterceptors.remove(interceptor);
-            }
-            this.craftingOutputInterceptorRemoveQueue.clear();
-        }
-
-        if (!this.craftingOutputInterceptorAddQueue.isEmpty()) {
-            for (MEStorage interceptor : this.craftingOutputInterceptorAddQueue) {
-                this.craftingOutputInterceptors.add(interceptor);
-            }
-            this.craftingOutputInterceptorAddQueue.clear();
-        }
-    }
-
     private static String sourceName(MEStorage storage) {
-        return storage instanceof StorageBusStorage storageBusStorage ? storageBusStorage.getDebugSource()
-                : storage.getClass().getName();
-    }
-
-    private void notifyExactChanged(AEKey key, long delta) {
-        NOTIFICATION_DISPATCHER.enqueueExact(this, key, delta);
+        return storage.getClass().getName();
     }
 
     private void notifyFullChanged(StorageFullChangeReason reason, String source) {
         NOTIFICATION_DISPATCHER.enqueueFull(this, reason, source);
-    }
-
-    private void notifyDirtyKeyChangedInternal(AEKey key) {
-        NOTIFICATION_DISPATCHER.enqueueDirtyKey(this, key);
     }
 
     private void dispatchExactChanged(AEKey key, long delta) {
@@ -683,82 +361,74 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
         this.changeListeners.notifyEach(listener -> listener.onDirtyKey(key));
     }
 
-    private void notifyStorageChanged() {
-        PendingStorageChange change = this.currentMutationChange;
-        if (change.full) {
-            notifyFullChanged(change.fullReason, change.fullSource);
-            change.clear();
-            return;
-        }
-
-        for (Object2LongMap.Entry<AEKey> exactDelta : change.exactDeltas.object2LongEntrySet()) {
-            notifyExactChanged(exactDelta.getKey(), exactDelta.getLongValue());
-        }
-        for (AEKey key : change.dirtyKeys) {
-            notifyDirtyKeyChangedInternal(key);
-        }
-        change.clear();
-    }
-
     public final class MountedStorage implements StorageChangeSink {
 
-        private final ObservableStorage storage;
+        private final MountableStorage storage;
         private final boolean sticky;
-        private final @Nullable NetworkBridge bridge;
+        long preferredAttempt;
+        private final int priority;
+        private final long order;
+        private final @Nullable StorageConnection connection;
         private boolean active = true;
+        private @Nullable NetworkStorage linkedNetwork;
+        private @Nullable Subscription subscription;
 
-        private MountedStorage(ObservableStorage storage, boolean sticky, @Nullable NetworkBridge bridge) {
+        private MountedStorage(MountableStorage storage, boolean sticky, @Nullable StorageConnection connection,
+                int priority, long order) {
+            this.priority = priority;
+            this.order = order;
             this.storage = storage;
             this.sticky = sticky;
-            this.bridge = bridge;
+            this.connection = connection;
+            this.linkedNetwork = resolveLinkedNetwork();
         }
 
-        public ObservableStorage storage() {
+        private @Nullable NetworkStorage resolveLinkedNetwork() {
+            return this.connection == null ? null : resolve(this.connection.getLinkedNetwork());
+        }
+
+        int priority() {
+            return this.priority;
+        }
+
+        long order() {
+            return this.order;
+        }
+
+        boolean sticky() {
+            return this.sticky;
+        }
+
+        public MountableStorage storage() {
             return this.storage;
         }
 
-        public @Nullable NetworkBridge bridge() {
-            return this.bridge;
+        public @Nullable StorageConnection connection() {
+            return this.connection;
         }
 
         @Nullable
         NetworkStorage linkedNetwork() {
-            return this.bridge == null ? null : this.bridge.getLinkedNetwork();
-        }
-
-        boolean isExternalNetworkLink() {
-            NetworkStorage linkedNetwork = linkedNetwork();
-            return linkedNetwork != null && linkedNetwork != NetworkStorage.this;
-        }
-
-        boolean isSelfNetworkLink() {
-            return linkedNetwork() == NetworkStorage.this;
+            return this.linkedNetwork;
         }
 
         private void attachChangeSink() {
-            if (this.storage instanceof StorageBusStorage storageBusStorage) {
-                storageBusStorage.setParentNetwork(NetworkStorage.this);
-            }
-            this.storage.setChangeSink(this);
+            NetworkStorage.this.router.mount(this);
+            NetworkStorage.this.localInventory.mount(this);
+            this.subscription = StorageUpdateCoordinator.subscribeSource(this.storage, this);
         }
 
         private void detachChangeSink() {
             this.active = false;
-            this.storage.setChangeSink(null);
-            if (this.storage instanceof StorageBusStorage storageBusStorage) {
-                storageBusStorage.setParentNetwork(null);
-            }
+            if (this.subscription != null) this.subscription.close();
+            NetworkStorage.this.router.unmount(this);
+            NetworkStorage.this.localInventory.unmount(this);
         }
 
         @Override
         public void recordExactDelta(AEKey key, long delta) {
-            if (!this.active || delta == 0) {
-                return;
-            }
-            if (NetworkStorage.this.mountedStorageMutationDepth > 0) {
-                NetworkStorage.this.currentMutationChange.recordExact(key, delta);
-            } else {
-                NetworkStorage.this.notifyExactChanged(key, delta);
+            if (delta != 0) {
+                recordDirtyKey(key);
             }
         }
 
@@ -767,11 +437,9 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
             if (!this.active) {
                 return;
             }
-            if (NetworkStorage.this.mountedStorageMutationDepth > 0) {
-                NetworkStorage.this.currentMutationChange.recordDirtyKey(key);
-            } else {
-                NetworkStorage.this.notifyDirtyKeyChangedInternal(key);
-            }
+            NetworkStorage.this.router.changed(this, key);
+            NetworkStorage.this.localInventory.changed(this, key);
+            if (this.linkedNetwork == null) NetworkStorage.this.sourceKeyChanged(key);
         }
 
         @Override
@@ -784,22 +452,11 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
             if (!this.active) {
                 return;
             }
-            if (NetworkStorage.this.mountedStorageMutationDepth > 0) {
-                NetworkStorage.this.currentMutationChange.recordFull(reason, source);
-            } else {
-                NetworkStorage.this.notifyFullChanged(reason, source);
-            }
-        }
-    }
-
-    private static final class StickyInsertResult {
-
-        private final long inserted;
-        private final boolean accepted;
-
-        private StickyInsertResult(long inserted, boolean accepted) {
-            this.inserted = inserted;
-            this.accepted = accepted;
+            this.linkedNetwork = resolveLinkedNetwork();
+            NetworkStorage.this.router.changed(this);
+            NetworkStorage.this.invalidateMountOrder();
+            NetworkStorage.this.localInventory.changed(this, reason, source);
+            NetworkStorage.this.sourceTopologyChanged();
         }
     }
 
@@ -942,14 +599,6 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
             this.exactDeltas.clear();
             this.dirtyKeys.clear();
         }
-
-        private void clear() {
-            this.exactDeltas.clear();
-            this.dirtyKeys.clear();
-            this.fullReason = StorageFullChangeReason.UNSPECIFIED;
-            this.fullSource = "";
-            this.full = false;
-        }
     }
 
     private interface QueuedOperation {
@@ -957,10 +606,10 @@ public class NetworkStorage implements MEStorage, AmountIndexedStorage {
 
     private static final class MountOperation implements QueuedOperation {
 
-        private final ObservableStorage storage;
+        private final MountableStorage storage;
         private final StorageMountOptions options;
 
-        private MountOperation(ObservableStorage storage, StorageMountOptions options) {
+        private MountOperation(MountableStorage storage, StorageMountOptions options) {
             this.storage = storage;
             this.options = options;
         }

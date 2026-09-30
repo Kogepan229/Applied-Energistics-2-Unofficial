@@ -13,6 +13,9 @@ package appeng.me.storage;
 import static appeng.util.item.AEFluidStackType.FLUID_STACK_TYPE;
 import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import javax.annotation.Nonnull;
 
 import net.minecraft.inventory.IInventory;
@@ -21,7 +24,6 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.IChatComponent;
-import net.minecraftforge.common.util.Constants.NBT;
 
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -38,32 +40,53 @@ import appeng.api.implementations.items.IUpgradeModule;
 import appeng.api.networking.security.BaseActionSource;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.CellState;
 import appeng.api.storage.ICellInventory;
 import appeng.api.storage.ISaveProvider;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageCell;
-import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.data.IAEStackType;
 import appeng.tile.inventory.IAEStackInventory;
 import appeng.util.prioritylist.DefaultPriorityList;
 import appeng.util.prioritylist.FuzzyPriorityList;
 import appeng.util.prioritylist.IPartitionList;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
-import it.unimi.dsi.fastutil.objects.Object2LongMaps;
-import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 
-public abstract class CellInventory implements ICellInventory {
+public abstract class CellInventory extends AbstractMountableStorage implements ICellInventory {
 
-    private static final String STACK_SLOT = "#";
-    private static final String STACK_SLOT_COUNT = "@";
     protected final NBTTagCompound tagCompound;
     protected final ISaveProvider container;
     private int maxTypes = 63;
-    protected short storedTypes = 0;
-    protected long storedCount = 0;
-    protected final Object2LongOpenHashMap<AEKey> cellStacks;
+    private final StoredCellContents contents;
+    private @Nullable List<PresenceListener> presenceListeners;
+
+    /** Internal routing invalidation only; listeners must not call storage or user callbacks. */
+    @NullMarked
+    interface PresenceListener {
+
+        void presenceChanged(AEKey key, boolean present);
+    }
+
+    @NullMarked
+    final void addPresenceListener(PresenceListener listener) {
+        if (presenceListeners == null) presenceListeners = new ArrayList<>(1);
+        presenceListeners.add(listener);
+    }
+
+    @NullMarked
+    final void removePresenceListener(PresenceListener listener) {
+        if (presenceListeners == null) return;
+        presenceListeners.remove(listener);
+        if (presenceListeners.isEmpty()) presenceListeners = null;
+    }
+
+    @NullMarked
+    private void updatePresence(AEKey key, long before, long after) {
+        if ((before > 0) == (after > 0) || presenceListeners == null) return;
+        for (int i = 0; i < presenceListeners.size(); i++) {
+            presenceListeners.get(i).presenceChanged(key, after > 0);
+        }
+    }
+
     private final ItemStack cellItem;
     private final IStorageCell cellType;
     private boolean cardVoidOverflow = false;
@@ -75,7 +98,6 @@ public abstract class CellInventory implements ICellInventory {
     private long restrictionLong = 0;
     private int typeWeight = 1;
     private final int distTypesCount;
-    private @Nullable StorageChangeSink changeSink;
 
     protected CellInventory(final ItemStack o, final ISaveProvider container) throws AppEngException {
         if (o == null) {
@@ -108,13 +130,10 @@ public abstract class CellInventory implements ICellInventory {
         this.container = container;
         this.tagCompound = ItemStackNBT.get(o);
 
-        this.storedTypes = this.tagCompound.getShort(getStackTypeTag());
-        this.storedCount = this.tagCompound.getLong(getStackCountTag());
         this.restrictionTypes = this.tagCompound.getByte("cellRestrictionTypes");
         this.restrictionLong = this.tagCompound.getLong("cellRestrictionAmount");
 
-        this.cellStacks = new Object2LongOpenHashMap<>();
-        this.loadCellStacks();
+        this.contents = new StoredCellContents(createCellContentsCodec(tagCompound), maxTypes);
 
         final IInventory upgrades = this.getUpgradesInventory();
         final IAEStackInventory config = this.getConfigAEInventory();
@@ -192,104 +211,36 @@ public abstract class CellInventory implements ICellInventory {
         return null;
     }
 
-    private void updateItemCount(final long delta) {
-        this.storedCount += delta;
-        this.tagCompound.setLong(getStackCountTag(), this.storedCount);
-    }
-
     protected void saveChanges() {
-        // cellItems.clean();
-        long itemCount = 0;
-
-        // add new pretty stuff...
-        int x = 0;
-
-        for (final Object2LongMap.Entry<AEKey> entry : Object2LongMaps.fastIterable(this.cellStacks)) {
-            final AEKey key = entry.getKey();
-            itemCount += entry.getLongValue();
-
-            this.tagCompound.setTag(STACK_SLOT + x, key.toNBT());
-            this.tagCompound.setLong(STACK_SLOT_COUNT + x, entry.getLongValue());
-
-            x++;
-        }
-
-        final short oldStoredItems = this.storedTypes;
-
-        this.storedTypes = (short) this.cellStacks.size();
-
-        if (this.cellStacks.isEmpty()) {
-            this.tagCompound.removeTag(getStackTypeTag());
-        } else {
-            this.tagCompound.setShort(getStackTypeTag(), this.storedTypes);
-        }
-
-        this.storedCount = itemCount;
-
-        if (itemCount == 0) {
-            this.tagCompound.removeTag(getStackCountTag());
-        } else {
-            this.tagCompound.setLong(getStackCountTag(), itemCount);
-        }
-
-        // clean any old crusty stuff...
-        for (; x < oldStoredItems && x < this.maxTypes; x++) {
-            this.tagCompound.removeTag(STACK_SLOT + x);
-            this.tagCompound.removeTag(STACK_SLOT_COUNT + x);
-        }
-
-        if (this.container != null) {
-            this.container.saveChanges();
-        }
+        if (this.container != null) this.container.saveChanges();
     }
 
-    protected void loadCellStacks() {
-        final int types = (int) this.getStoredItemTypes();
-
-        for (int x = 0; x < types; x++) {
-            final NBTTagCompound stackTag = this.tagCompound.getCompoundTag(STACK_SLOT + x);
-            final AEKey key = this.readKey(stackTag);
-            if (key != null && this.canStore(key)) {
-                final long amount = this.tagCompound.getLong(STACK_SLOT_COUNT + x);
-                if (amount > 0) {
-                    this.cellStacks.addTo(key, amount);
-                }
-            }
-        }
-
-        if (this.cellStacks.size() != types) {
-            // fix broken singularity cells
-            this.saveChanges();
-        }
-    }
-
-    private @Nullable AEKey readKey(final NBTTagCompound tag) {
-        if (tag.hasKey(AEKey.TYPE_FIELD, NBT.TAG_STRING)) {
-            return AEKey.fromNBT(tag);
-        }
-
-        final NBTTagCompound typedTag = (NBTTagCompound) tag.copy();
-        typedTag.setString(AEKey.TYPE_FIELD, this.getStackType().getId());
-        return AEKey.fromNBT(typedTag);
+    /** Called during construction; implementations must not depend on subclass instance initialization. */
+    protected appeng.api.storage.CellContentsCodec createCellContentsCodec(NBTTagCompound tag) {
+        return new CellNbtCodec(tag, getStackType().getId(), getStackTypeTag(), getStackCountTag());
     }
 
     @Override
     @NullMarked
-    public long getStoredAmount(AEKey key) {
-        return this.cellStacks.getLong(key);
+    protected long observedAmount(AEKey key) {
+        return this.contents.get(key);
     }
 
     @Override
-    public void setChangeSink(@Nullable StorageChangeSink sink) {
-        this.changeSink = sink;
+    public long insert(AEKey what, long amount, BaseActionSource source) {
+        return insertContents(what, amount, source, false);
     }
 
     @Override
+    public long simulateInsert(AEKey what, long amount, BaseActionSource source) {
+        return insertContents(what, amount, source, true);
+    }
+
     @NullMarked
-    public long insert(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-        MEStorage.checkPreconditions(what, amount, mode, source);
+    private long insertContents(AEKey what, long amount, BaseActionSource source, boolean simulate) {
+        MEStorage.checkPreconditions(what, amount, source);
 
-        if (!this.canStore(what)) {
+        if (!this.contents.isWritable() || !this.canStore(what)) {
             return 0;
         }
 
@@ -314,12 +265,16 @@ public abstract class CellInventory implements ICellInventory {
             }
         }
 
-        final long currentAmount = this.cellStacks.getLong(what);
-        final long inserted = Math.min(amount, this.getRemainingInsertableAmount(currentAmount));
+        final long currentAmount = this.contents.get(what);
+        final long total = contents.total();
+        final long types = contents.size();
+        final long inserted = Math.min(
+                amount,
+                Math.min(Long.MAX_VALUE - total, this.getRemainingInsertableAmount(currentAmount, total, types)));
 
-        if (inserted > 0 && mode == Actionable.MODULATE) {
-            this.cellStacks.addTo(what, inserted);
-            this.updateItemCount(inserted);
+        if (inserted > 0 && !simulate) {
+            this.contents.set(what, currentAmount + inserted);
+            updatePresence(what, currentAmount, currentAmount + inserted);
             this.saveChanges();
             this.reportExactDelta(what, inserted);
         }
@@ -328,27 +283,32 @@ public abstract class CellInventory implements ICellInventory {
     }
 
     @Override
-    @NullMarked
-    public long extract(AEKey what, long amount, Actionable mode, BaseActionSource source) {
-        MEStorage.checkPreconditions(what, amount, mode, source);
+    public long extract(AEKey what, long amount, BaseActionSource source) {
+        return extractContents(what, amount, source, false);
+    }
 
-        if (!this.canStore(what)) {
+    @Override
+    public long simulateExtract(AEKey what, long amount, BaseActionSource source) {
+        return extractContents(what, amount, source, true);
+    }
+
+    @NullMarked
+    private long extractContents(AEKey what, long amount, BaseActionSource source, boolean simulate) {
+        MEStorage.checkPreconditions(what, amount, source);
+
+        if (!this.contents.isWritable() || !this.canStore(what)) {
             return 0;
         }
 
-        final long currentAmount = this.cellStacks.getLong(what);
-        if (currentAmount <= 0) {
+        final long currentAmount = this.contents.get(what);
+        if (currentAmount <= 0 || amount == 0) {
             return 0;
         }
 
         final long extracted = Math.min(amount, currentAmount);
-        if (mode == Actionable.MODULATE) {
-            if (currentAmount <= amount) {
-                this.cellStacks.removeLong(what);
-            } else {
-                this.cellStacks.addTo(what, -amount);
-            }
-            this.updateItemCount(-extracted);
+        if (!simulate) {
+            this.contents.set(what, currentAmount - extracted);
+            updatePresence(what, currentAmount, currentAmount - extracted);
             this.saveChanges();
             this.reportExactDelta(what, -extracted);
         }
@@ -358,22 +318,42 @@ public abstract class CellInventory implements ICellInventory {
 
     @Override
     @NullMarked
-    public void getAvailableStacks(KeyCounter out) {
-        for (var entry : Object2LongMaps.fastIterable(this.cellStacks)) {
-            out.add(entry.getKey(), entry.getLongValue());
-        }
+    protected void visitObserved(appeng.api.storage.AmountVisitor out) {
+        this.contents.visit(out);
+    }
+
+    @Override
+    public boolean canExtract(AEKey key, BaseActionSource source) {
+        MEStorage.checkPreconditions(key, 1, Actionable.SIMULATE, source);
+        if (!contents.isWritable() || !canStore(key)) return false;
+        return contents.get(key) > 0;
     }
 
     @Override
     @NullMarked
     public boolean isPreferredStorageFor(AEKey what, BaseActionSource source) {
-        if (!this.canStore(what)) {
+        if (!this.contents.isWritable() || !this.canStore(what)) {
             return false;
         }
         if (this.partitionMode == IncludeExclude.WHITELIST && this.partitionList.isListed(what)) {
             return true;
         }
-        return this.cellStacks.getLong(what) > 0;
+        return this.contents.get(what) > 0;
+    }
+
+    @Override
+    public Object getTransferIdentity() {
+        return contents;
+    }
+
+    @Override
+    public boolean canExtractAfterInsert(AEKey key, BaseActionSource source) {
+        return true;
+    }
+
+    @Override
+    public boolean isPreferredAfterInsert(AEKey key, BaseActionSource source) {
+        return true;
     }
 
     @Override
@@ -384,6 +364,7 @@ public abstract class CellInventory implements ICellInventory {
 
     @Override
     public CellState getStatus() {
+        if (!this.contents.isWritable()) return CellState.FULL;
         if (this.getStoredItemCount() == 0) {
             return CellState.EMPTY;
         }
@@ -398,7 +379,7 @@ public abstract class CellInventory implements ICellInventory {
 
     @Override
     public boolean canFitInsideCell() {
-        return this.cellType.storableInStorageCell() || this.cellStacks.isEmpty();
+        return this.cellType.storableInStorageCell() || this.contents.isWritable() && this.contents.size() == 0;
     }
 
     @Override
@@ -412,10 +393,7 @@ public abstract class CellInventory implements ICellInventory {
     }
 
     private void reportExactDelta(AEKey key, long delta) {
-        StorageChangeSink sink = this.changeSink;
-        if (sink != null && delta != 0) {
-            sink.recordExactDelta(key, delta);
-        }
+        if (delta != 0) markChanged(key);
     }
 
     private boolean canStore(AEKey what) {
@@ -482,12 +460,17 @@ public abstract class CellInventory implements ICellInventory {
 
     @Override
     public boolean canHoldNewItem() {
-        final long bytesFree = this.getFreeBytes();
+        return canHoldNewItem(contents.total(), contents.size());
+    }
+
+    private boolean canHoldNewItem(long total, long types) {
+        if (!this.contents.isWritable()) return false;
+        final long bytesFree = this.getFreeBytes(total, types);
 
         return (bytesFree > this.getBytesPerType()
-                || (bytesFree == this.getBytesPerType() && this.getUnusedItemCount() > 0))
-                && (restrictionLong <= 0 || restrictionLong > getStoredItemCount())
-                && this.getRemainingItemTypes() > 0;
+                || (bytesFree == this.getBytesPerType() && this.getUnusedItemCount(total, types) > 0))
+                && (restrictionLong <= 0 || restrictionLong > total)
+                && this.getRemainingItemTypes(total, types) > 0;
     }
 
     @Override
@@ -497,14 +480,23 @@ public abstract class CellInventory implements ICellInventory {
 
     @Override
     public long getFreeBytes() {
-        return this.getTotalBytes() - this.getUsedBytes();
+        return getFreeBytes(contents.total(), contents.size());
+    }
+
+    private long getFreeBytes(long total, long types) {
+        return this.getTotalBytes() - this.getUsedBytes(total, types);
     }
 
     @Override
     public long getUsedBytes() {
-        final long bytesForItemCount = (this.getStoredItemCount() + this.getUnusedItemCount()) / this.typeWeight;
+        return getUsedBytes(contents.total(), contents.size());
+    }
 
-        return this.getStoredItemTypes() * this.getBytesPerType() + bytesForItemCount;
+    private long getUsedBytes(long total, long types) {
+        final long count = total;
+        final long bytesForItemCount = count / this.typeWeight + (count % this.typeWeight == 0 ? 0 : 1);
+
+        return types * this.getBytesPerType() + bytesForItemCount;
     }
 
     @Override
@@ -519,31 +511,36 @@ public abstract class CellInventory implements ICellInventory {
 
     @Override
     public long getStoredItemCount() {
-        return this.storedCount;
+        return this.contents.total();
     }
 
     @Override
     public long getStoredItemTypes() {
-        return this.storedTypes;
+        return this.contents.size();
     }
 
     @Override
     public long getRemainingItemTypes() {
+        return getRemainingItemTypes(contents.total(), contents.size());
+    }
+
+    private long getRemainingItemTypes(long total, long types) {
         final long bytesPerType = this.getBytesPerType();
 
-        final long basedOnStorage = bytesPerType > 0 ? this.getFreeBytes() / bytesPerType : this.getMaxTypes();
-        final long baseOnTotal = this.getTotalItemTypes() - this.getStoredItemTypes();
+        final long basedOnStorage = bytesPerType > 0 ? this.getFreeBytes(total, types) / bytesPerType
+                : this.getMaxTypes();
+        final long baseOnTotal = this.getTotalItemTypes() - types;
 
         return Math.min(basedOnStorage, baseOnTotal);
     }
 
-    private long getRemainingInsertableAmount(long currentAmount) {
+    private long getRemainingInsertableAmount(long currentAmount, long total, long types) {
         if (currentAmount > 0) {
-            return cardDistribution ? this.getRemainingItemsForExistingDistributedType(currentAmount)
-                    : this.getRemainingItemCount();
+            return cardDistribution ? this.getRemainingItemsForExistingDistributedType(currentAmount, total, types)
+                    : this.getRemainingItemCount(total, types);
         }
 
-        if (!this.canHoldNewItem()) {
+        if (!this.canHoldNewItem(total, types)) {
             return 0;
         }
 
@@ -552,10 +549,11 @@ public abstract class CellInventory implements ICellInventory {
         }
 
         if (restrictionLong > 0) {
-            return this.getRemainingItemCount();
+            return this.getRemainingItemCount(total, types);
         }
 
-        final long remaining = this.getRemainingItemCount() - this.getBytesPerType() * (long) this.typeWeight;
+        final long remaining = this.getRemainingItemCount(total, types)
+                - this.getBytesPerType() * (long) this.typeWeight;
         return remaining > 0 ? remaining : 0;
     }
 
@@ -563,11 +561,12 @@ public abstract class CellInventory implements ICellInventory {
         return cardVoidOverflow && (currentAmount > 0 || inserted > 0);
     }
 
-    private long getRemainingItemsForExistingDistributedType(long currentAmount) {
+    private long getRemainingItemsForExistingDistributedType(long currentAmount, long total, long types) {
         long remaining;
 
         if (restrictionLong > 0) {
-            remaining = Math.min((restrictionLong / this.distTypesCount) - currentAmount, getRemainingItemCount());
+            remaining = Math
+                    .min((restrictionLong / this.distTypesCount) - currentAmount, getRemainingItemCount(total, types));
         } else {
             remaining = (((getTotalBytes() / this.distTypesCount) - getBytesPerType()) * this.typeWeight)
                     - currentAmount;
@@ -591,19 +590,28 @@ public abstract class CellInventory implements ICellInventory {
 
     @Override
     public long getRemainingItemCount() {
+        return getRemainingItemCount(contents.total(), contents.size());
+    }
+
+    private long getRemainingItemCount(long total, long types) {
         if (restrictionLong > 0) {
             return Math.min(
-                    restrictionLong - this.getStoredItemCount(),
-                    this.getFreeBytes() * this.typeWeight + this.getUnusedItemCount());
+                    restrictionLong - total,
+                    this.getFreeBytes(total, types) * this.typeWeight + this.getUnusedItemCount(total, types));
         }
-        final long remaining = this.getFreeBytes() * this.typeWeight + this.getUnusedItemCount();
+        final long remaining = this.getFreeBytes(total, types) * this.typeWeight
+                + this.getUnusedItemCount(total, types);
 
         return remaining > 0 ? remaining : 0;
     }
 
     @Override
     public int getUnusedItemCount() {
-        final long div = this.getStoredItemCount() % this.typeWeight;
+        return getUnusedItemCount(contents.total(), contents.size());
+    }
+
+    private int getUnusedItemCount(long total, long types) {
+        final long div = total % this.typeWeight;
 
         if (div == 0) {
             return 0;
