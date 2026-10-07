@@ -117,6 +117,16 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
         notifyFullChanged(reason, source);
     }
 
+    /** Coalesces change notifications until the matching release. Pair every call with releaseNotifications. */
+    static void holdNotifications() {
+        NOTIFICATION_DISPATCHER.hold();
+    }
+
+    /** Delivers the notifications coalesced since the outermost hold. */
+    static void releaseNotifications() {
+        NOTIFICATION_DISPATCHER.release();
+    }
+
     public IGrid getGrid() {
         return this.grid;
     }
@@ -451,13 +461,34 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
         }
     }
 
+    /**
+     * Delivers network change notifications. Changes recorded while held are coalesced per network and delivered once
+     * on release. Change records and delivered-key sets are reused between dispatches; this is server-thread state.
+     */
     private static final class NotificationDispatcher {
+
+        /** Pooled collections keep at most this capacity, so clearing them stays cheap after a large dispatch. */
+        private static final int RETAINED_CAPACITY = 64;
 
         private final ArrayDeque<NetworkStorage> queue = new ArrayDeque<>();
         private final Map<NetworkStorage, PendingStorageChange> pending = new IdentityHashMap<>();
         private final Set<NetworkStorage> deliveredFull = Collections.newSetFromMap(new IdentityHashMap<>());
         private final Map<NetworkStorage, ObjectOpenHashSet<AEKey>> deliveredKeys = new IdentityHashMap<>();
+        private final ArrayDeque<PendingStorageChange> freeChanges = new ArrayDeque<>();
+        private final ArrayDeque<ObjectOpenHashSet<AEKey>> freeKeySets = new ArrayDeque<>();
         private boolean dispatching;
+        private int holds;
+
+        private void hold() {
+            this.holds++;
+        }
+
+        private void release() {
+            Preconditions.checkState(this.holds > 0, "Notification hold was not acquired");
+            if (--this.holds == 0) {
+                dispatch();
+            }
+        }
 
         private void enqueueExact(NetworkStorage network, AEKey key, long delta) {
             if (delta == 0 || hasDeliveredKey(network, key)) {
@@ -489,7 +520,8 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
         private PendingStorageChange pendingFor(NetworkStorage network) {
             PendingStorageChange change = this.pending.get(network);
             if (change == null) {
-                change = new PendingStorageChange();
+                change = this.freeChanges.poll();
+                if (change == null) change = new PendingStorageChange();
                 this.pending.put(network, change);
                 this.queue.add(network);
             }
@@ -507,14 +539,15 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
         private void markKeyDelivered(NetworkStorage network, AEKey key) {
             ObjectOpenHashSet<AEKey> keys = this.deliveredKeys.get(network);
             if (keys == null) {
-                keys = new ObjectOpenHashSet<>();
+                keys = this.freeKeySets.poll();
+                if (keys == null) keys = new ObjectOpenHashSet<>();
                 this.deliveredKeys.put(network, keys);
             }
             keys.add(key);
         }
 
         private void dispatch() {
-            if (this.dispatching) {
+            if (this.dispatching || this.holds > 0) {
                 return;
             }
             this.dispatching = true;
@@ -523,11 +556,18 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
                     NetworkStorage network = this.queue.remove();
                     PendingStorageChange change = this.pending.remove(network);
                     if (change != null) {
-                        dispatch(network, change);
+                        try {
+                            dispatch(network, change);
+                        } finally {
+                            recycle(change);
+                        }
                     }
                 }
             } finally {
                 this.dispatching = false;
+                // Normally empty; after a listener failure, undelivered changes are dropped as before.
+                for (PendingStorageChange change : this.pending.values()) recycle(change);
+                for (ObjectOpenHashSet<AEKey> keys : this.deliveredKeys.values()) recycle(keys);
                 this.queue.clear();
                 this.pending.clear();
                 this.deliveredFull.clear();
@@ -542,11 +582,16 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
                 return;
             }
 
-            for (Object2LongMap.Entry<AEKey> exactDelta : change.exactDeltas.object2LongEntrySet()) {
+            var exactDeltas = change.exactDeltas.object2LongEntrySet().fastIterator();
+            while (exactDeltas.hasNext()) {
+                Object2LongMap.Entry<AEKey> exactDelta = exactDeltas.next();
+                long delta = exactDelta.getLongValue();
+                // Coalesced deltas from several local batches may cancel out.
+                if (delta == 0) continue;
                 AEKey key = exactDelta.getKey();
                 if (!hasDeliveredKey(network, key)) {
                     markKeyDelivered(network, key);
-                    network.dispatchExactChanged(key, exactDelta.getLongValue());
+                    network.dispatchExactChanged(key, delta);
                 }
             }
             for (AEKey key : change.dirtyKeys) {
@@ -556,8 +601,21 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
                 }
             }
         }
+
+        private void recycle(PendingStorageChange change) {
+            change.reset();
+            this.freeChanges.push(change);
+        }
+
+        private void recycle(ObjectOpenHashSet<AEKey> keys) {
+            int size = keys.size();
+            keys.clear();
+            if (size > RETAINED_CAPACITY) keys.trim(RETAINED_CAPACITY);
+            this.freeKeySets.push(keys);
+        }
     }
 
+    /** Reusable pending change for one network. Only the dispatcher creates and recycles instances. */
     private static final class PendingStorageChange {
 
         private final Object2LongLinkedOpenHashMap<AEKey> exactDeltas = new Object2LongLinkedOpenHashMap<>();
@@ -587,8 +645,27 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
                 this.fullSource = source == null ? "" : source;
             }
             this.full = true;
+            clearKeys();
+        }
+
+        private void reset() {
+            this.full = false;
+            this.fullReason = StorageFullChangeReason.UNSPECIFIED;
+            this.fullSource = "";
+            clearKeys();
+        }
+
+        private void clearKeys() {
+            int exactSize = this.exactDeltas.size();
             this.exactDeltas.clear();
+            if (exactSize > NotificationDispatcher.RETAINED_CAPACITY) {
+                this.exactDeltas.trim(NotificationDispatcher.RETAINED_CAPACITY);
+            }
+            int dirtySize = this.dirtyKeys.size();
             this.dirtyKeys.clear();
+            if (dirtySize > NotificationDispatcher.RETAINED_CAPACITY) {
+                this.dirtyKeys.trim(NotificationDispatcher.RETAINED_CAPACITY);
+            }
         }
     }
 

@@ -689,6 +689,60 @@ public class NetworkStorageFunctionalTest {
     }
 
     @Test
+    public void oneCommitCoalescesViewNotificationsFromSeveralLocalBatches() {
+        NetworkStorage root = network();
+        NetworkStorage child = network();
+        AdjustableStorage local = new AdjustableStorage(0);
+        AdjustableStorage remote = new AdjustableStorage(0);
+        CountingChangeListener listener = new CountingChangeListener();
+
+        root.mount(local, StorageMountOptions.priority(0));
+        child.mount(remote, StorageMountOptions.priority(0));
+        mountBridge(root, new TestStorageConnection(child));
+        assertEquals(0, root.readAmount(KEY));
+        root.addChangeListener(listener);
+
+        local.setAmount(2);
+        remote.setAmount(3);
+        appeng.me.storage.StorageUpdateCoordinator.flush();
+
+        assertEquals(5, root.readAmount(KEY));
+        assertEquals(1, listener.exactChanges);
+        assertEquals(5, listener.exactDelta);
+    }
+
+    @Test
+    public void coalescedViewNotificationsSkipCancelledDeltasAndReuseState() {
+        NetworkStorage root = network();
+        NetworkStorage child = network();
+        AdjustableStorage local = new AdjustableStorage(4);
+        AdjustableStorage remote = new AdjustableStorage(0);
+        CountingChangeListener listener = new CountingChangeListener();
+
+        root.mount(local, StorageMountOptions.priority(0));
+        child.mount(remote, StorageMountOptions.priority(0));
+        mountBridge(root, new TestStorageConnection(child));
+        assertEquals(4, root.readAmount(KEY));
+        root.addChangeListener(listener);
+
+        local.setAmount(1);
+        remote.setAmount(3);
+        appeng.me.storage.StorageUpdateCoordinator.flush();
+
+        assertEquals(4, root.readAmount(KEY));
+        assertEquals(0, listener.exactChanges);
+
+        for (int amount = 1; amount <= 3; amount++) {
+            local.setAmount(1 + amount);
+            appeng.me.storage.StorageUpdateCoordinator.flush();
+            assertEquals(4 + amount, root.readAmount(KEY));
+            assertEquals(amount, listener.exactChanges);
+            assertEquals(amount, listener.exactDelta);
+        }
+        assertEquals(0, listener.fullChanges);
+    }
+
+    @Test
     public void storageBusDirtyKeyAmountResolutionAppliesAvailableContentFilter() {
         NetworkStorage root = network();
         NetworkStorage leaf = network();
@@ -1817,15 +1871,73 @@ public class NetworkStorageFunctionalTest {
         }
     }
 
+    /** Holds an amount of KEY that tests change directly, reporting each change as a dirty key. */
+    private static final class AdjustableStorage implements MountableStorage {
+
+        private long amount;
+        private @Nullable StorageChangeSink sink;
+
+        private AdjustableStorage(long amount) {
+            this.amount = amount;
+        }
+
+        void setAmount(long amount) {
+            this.amount = amount;
+            if (this.sink != null) this.sink.recordDirtyKey(KEY);
+        }
+
+        @Override
+        public long readAmount(AEKey key) {
+            return KEY.equals(key) ? this.amount : 0;
+        }
+
+        @Override
+        public void visitAmounts(appeng.api.storage.AmountVisitor out) {
+            if (this.amount > 0) out.visit(KEY, this.amount);
+        }
+
+        @Override
+        public long insert(AEKey key, long amount, BaseActionSource source) {
+            return 0;
+        }
+
+        @Override
+        public long extract(AEKey key, long amount, BaseActionSource source) {
+            return 0;
+        }
+
+        @Override
+        public long simulateInsert(AEKey key, long amount, BaseActionSource source) {
+            return 0;
+        }
+
+        @Override
+        public long simulateExtract(AEKey key, long amount, BaseActionSource source) {
+            return 0;
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Adjustable Storage");
+        }
+
+        @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
+        }
+    }
+
     private static final class CountingChangeListener implements StorageChangeListener {
 
         private int fullChanges;
         private int exactChanges;
         private int dirtyKeys;
+        private long exactDelta;
 
         @Override
         public void onExactChange(AEKey key, long delta) {
             this.exactChanges++;
+            this.exactDelta += delta;
         }
 
         @Override

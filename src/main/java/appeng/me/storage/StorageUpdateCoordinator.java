@@ -124,7 +124,13 @@ public final class StorageUpdateCoordinator {
                 locals.clear();
                 for (LocalInventory local : changed) batches.add(local.resolve());
             } while (!pending.isEmpty() || !locals.isEmpty());
-            for (LocalInventory.Batch batch : batches) batch.publish();
+            // Views report one network notification per key for the whole commit, not one per local batch.
+            NetworkStorage.holdNotifications();
+            try {
+                for (LocalInventory.Batch batch : batches) batch.publish();
+            } finally {
+                NetworkStorage.releaseNotifications();
+            }
         } finally {
             flushing = false;
         }
