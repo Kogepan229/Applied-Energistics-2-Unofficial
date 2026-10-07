@@ -140,18 +140,6 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
         readMonitors.remove(monitor);
     }
 
-    /** Server tick: releases complete quantities that no reader has used for a while. */
-    public void tick() {
-        boolean releasable = true;
-        for (StorageMonitor monitor : readMonitors) {
-            if (monitor.needsCompleteView()) {
-                releasable = false;
-                break;
-            }
-        }
-        this.inventoryView.tickIdle(releasable);
-    }
-
     public void close() {
         for (var monitor : new ArrayList<>(readMonitors)) monitor.close();
         this.inventoryView.close();

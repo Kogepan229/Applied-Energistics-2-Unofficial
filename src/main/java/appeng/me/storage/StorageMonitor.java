@@ -31,9 +31,6 @@ import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 @NullMarked
 public class StorageMonitor implements StorageChangeListener {
 
-    /** Server ticks without a complete-index use before an index no watcher needs is released. */
-    static final int RELEASE_AFTER_IDLE_TICKS = 1200;
-
     private final NetworkStorage storage;
     private final AmountIndex amountIndex = new AmountIndex();
     private final WatchRegistry watchRegistry = new WatchRegistry(
@@ -51,7 +48,6 @@ public class StorageMonitor implements StorageChangeListener {
     private boolean watchedKeysDirty = true;
     private boolean rebuilding;
     private boolean flushingPendingChanges;
-    private int idleTicks;
 
     public StorageMonitor(NetworkStorage storage) {
         this.storage = Objects.requireNonNull(storage, "storage");
@@ -122,40 +118,12 @@ public class StorageMonitor implements StorageChangeListener {
         }
     }
 
-    /**
-     * Whether this monitor holds a complete index, which stays valid only while the network view reports every changed
-     * key.
-     */
-    boolean needsCompleteView() {
-        return !this.fullDirty;
-    }
-
-    /** Releases the complete index once nothing has used it for a while and no watcher depends on it. */
-    public void tick() {
-        if (this.fullDirty || requiresCompleteIndex()
-                || this.watchRegistry.getWatchedKeyCount() >= InventoryView.MAX_TRACKED_KEYS) {
-            this.idleTicks = 0;
-            return;
-        }
-        if (++this.idleTicks < RELEASE_AFTER_IDLE_TICKS) return;
-        this.idleTicks = 0;
-        int count = copyWatchedKeys();
-        this.amountIndex.retainOnly(this.keyBuffer, count);
-        java.util.Arrays.fill(this.keyBuffer, 0, count, null);
-        // Watched keys are reread so that the network view tracks them again before it is released.
-        this.fullDirty = true;
-        this.watchedKeysDirty = true;
-        this.dirtyKeys.clear();
-        StorageUpdateCoordinator.schedulePublication(this);
-    }
-
     private boolean requiresCompleteIndex() {
         return this.watchRegistry.requiresCompleteIndex() || this.watchRegistry.hasWatchAllWatchers();
     }
 
     private void flushPendingChanges(boolean requireCompleteList) {
         StorageUpdateCoordinator.flush();
-        if (requireCompleteList) this.idleTicks = 0;
         if (this.flushingPendingChanges) {
             return;
         }

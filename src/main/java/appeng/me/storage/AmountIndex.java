@@ -105,20 +105,6 @@ final class AmountIndex {
         this.queryIndex.rebuild();
     }
 
-    /**
-     * Drops every cached quantity except the given keys, without reporting changes. The retained keys keep the
-     * last-known amounts that keyed watchers and exact aggregates were derived from; the caller must treat the rest of
-     * the index as invalid.
-     */
-    void retainOnly(AEKey[] keys, int count) {
-        KeyCounter retained = new KeyCounter();
-        for (int i = 0; i < count; i++) {
-            long amount = this.cachedStacks.get(keys[i]);
-            if (amount != 0) retained.set(keys[i], amount);
-        }
-        this.cachedStacks = retained;
-    }
-
     private static long addAmount(long current, long amount) {
         if (amount > 0 && current > Long.MAX_VALUE - amount) {
             return Long.MAX_VALUE;

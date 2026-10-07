@@ -12,7 +12,7 @@ import appeng.api.stacks.KeyCounter;
 @NullMarked
 interface StorageAmountQuery {
 
-    boolean matches(AEKey key, KeyCounter singleKey);
+    boolean matches(AEKey key);
 
     default boolean requiresCompleteIndex() {
         return exactKey() == null;
@@ -26,7 +26,7 @@ interface StorageAmountQuery {
     record Exact(AEKey key) implements StorageAmountQuery {
 
         @Override
-        public boolean matches(AEKey candidate, KeyCounter singleKey) {
+        public boolean matches(AEKey candidate) {
             return key.equals(candidate);
         }
 
@@ -40,9 +40,9 @@ interface StorageAmountQuery {
     record Fuzzy(AEKey key, FuzzyMode mode) implements StorageAmountQuery {
 
         @Override
-        public boolean matches(AEKey candidate, KeyCounter singleKey) {
-            // Use the established candidate lookup, including OreDictionary and 1.7 durability rules.
-            return !singleKey.findFuzzy(key, mode).isEmpty();
+        public boolean matches(AEKey candidate) {
+            // The candidate lookup's rules, including OreDictionary and 1.7 durability ranges.
+            return KeyCounter.matchesFuzzy(key, mode, candidate);
         }
     }
 
@@ -65,7 +65,7 @@ interface StorageAmountQuery {
         }
 
         @Override
-        public boolean matches(AEKey key, KeyCounter singleKey) {
+        public boolean matches(AEKey key) {
             return types.isEnabled(key.getType());
         }
     }

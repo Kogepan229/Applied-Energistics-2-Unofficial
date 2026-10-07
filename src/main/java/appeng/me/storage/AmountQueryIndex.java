@@ -9,7 +9,6 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
 import appeng.util.item.OreHelper;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 
@@ -22,7 +21,6 @@ final class AmountQueryIndex {
     private final Map<AEKey, Aggregate> exactAggregates = new HashMap<>();
     private final Map<StorageAmountQuery, Aggregate> filteredAggregates = new HashMap<>();
     private final ReferenceOpenHashSet<Aggregate> changedAggregates = new ReferenceOpenHashSet<>();
-    private final KeyCounter singleKey = new KeyCounter();
     private long matchingRevision = OreHelper.INSTANCE.getRevision();
 
     AmountQueryIndex(AmountIndex amounts) {
@@ -87,7 +85,7 @@ final class AmountQueryIndex {
                 aggregate.add(entry.getLongValue());
         } else {
             for (var entry : amounts.getCachedStacks()) {
-                if (aggregate.query.matches(entry.getKey(), singleKey)) aggregate.add(entry.getLongValue());
+                if (aggregate.query.matches(entry.getKey())) aggregate.add(entry.getLongValue());
             }
         }
         if (previous != aggregate.amount()) changedAggregates.add(aggregate);
@@ -100,12 +98,9 @@ final class AmountQueryIndex {
         Aggregate exact = exactAggregates.get(key);
         if (exact != null) updateAggregate(exact, newAmount - oldAmount);
         if (filteredAggregates.isEmpty()) return;
-        singleKey.clear();
-        singleKey.set(key, 1);
         for (Aggregate aggregate : filteredAggregates.values()) {
-            if (aggregate.query.matches(key, singleKey)) updateAggregate(aggregate, newAmount - oldAmount);
+            if (aggregate.query.matches(key)) updateAggregate(aggregate, newAmount - oldAmount);
         }
-        singleKey.clear();
     }
 
     private void updateAggregate(Aggregate aggregate, long delta) {

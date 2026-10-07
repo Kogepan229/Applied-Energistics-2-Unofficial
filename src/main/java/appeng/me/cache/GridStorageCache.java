@@ -78,8 +78,6 @@ public class GridStorageCache implements IStorageGrid {
 
     @Override
     public void onUpdateTick() {
-        this.storageMonitor.tick();
-        this.storage.tick();
         // update every 1s by default
         if (this.ticksCount < this.networkBytesUpdateFrequency) {
             this.ticksCount++;

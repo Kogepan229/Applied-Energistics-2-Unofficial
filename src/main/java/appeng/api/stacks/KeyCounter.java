@@ -55,6 +55,57 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         return counter == null ? Collections.emptyList() : counter.findFuzzy(key, fuzzy);
     }
 
+    /**
+     * Whether {@link #findFuzzy} with this filter would return {@code candidate} from a counter that holds it. Follows
+     * the same OreDictionary, metadata and durability rules without building a counter.
+     */
+    public static boolean matchesFuzzy(@NotNull AEKey filter, @NotNull FuzzyMode fuzzy, @NotNull AEKey candidate) {
+        Objects.requireNonNull(filter, "filter");
+        Objects.requireNonNull(fuzzy, "fuzzy");
+        Objects.requireNonNull(candidate, "candidate");
+
+        if (!(filter instanceof AEItemKey itemFilter)) {
+            // Non-item keys share one counter per primary key, and every entry of that counter matches.
+            return !(candidate instanceof AEItemKey) && candidate.getPrimaryKey() == filter.getPrimaryKey();
+        }
+        if (!(candidate instanceof AEItemKey itemCandidate)) {
+            return false;
+        }
+
+        OreReference oreReference = OreHelper.INSTANCE.getReference(itemFilter);
+        if (oreReference == null) {
+            return matchesFuzzyItem(itemFilter, fuzzy, false, itemCandidate);
+        }
+        for (AEItemKey equivalentKey : oreReference.getAEEquivalentKeys()) {
+            boolean ignoreMeta = equivalentKey.getItemDamage() == OreDictionary.WILDCARD_VALUE;
+            if (matchesFuzzyItem(equivalentKey, fuzzy, ignoreMeta, itemCandidate)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The per-candidate form of {@link ItemCounter#findFuzzy}. */
+    private static boolean matchesFuzzyItem(AEItemKey filter, FuzzyMode fuzzy, boolean ignoreMeta,
+            AEItemKey candidate) {
+        Item item = filter.getItem();
+        if (candidate.getItem() != item) {
+            return false;
+        }
+        if (item.isDamageable()) {
+            if (filter.getFuzzySearchMaxValue() <= 0) {
+                return candidate.getItemDamage() == filter.getItemDamage();
+            }
+            if (ignoreMeta) {
+                return true;
+            }
+            int value = candidate.getFuzzySearchValue();
+            return value >= AEKey.makeFuzzyLowerBound(filter, fuzzy)
+                    && value <= AEKey.makeFuzzyUpperBound(filter, fuzzy);
+        }
+        return ignoreMeta || candidate.getItemDamage() == filter.getItemDamage();
+    }
+
     public void removeZeros() {
         removeEmptySubmaps(true);
     }
