@@ -204,7 +204,10 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
             invalidateMountOrder();
             mount.attachChangeSink();
             sourceTopologyChanged();
-            notifyFullChanged(StorageFullChangeReason.MOUNT_CHANGED, sourceName(storage));
+            // Local contents are published as quantity changes by the inventory view.
+            if (mount.linkedNetwork() != null) {
+                notifyFullChanged(StorageFullChangeReason.MOUNT_CHANGED, sourceName(storage));
+            }
         }
     }
 
@@ -213,9 +216,9 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
         if (this.mountsInUse) {
             this.queuedOperations.add(new UnmountOperation(storage));
         } else {
-            unmountNow(storage);
+            boolean linked = unmountNow(storage);
             sourceTopologyChanged();
-            notifyFullChanged(StorageFullChangeReason.UNMOUNT_CHANGED, sourceName(storage));
+            if (linked) notifyFullChanged(StorageFullChangeReason.UNMOUNT_CHANGED, sourceName(storage));
         }
     }
 
@@ -286,7 +289,9 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
         return new ChatComponentText("ME Network Storage");
     }
 
-    private void unmountNow(MEStorage storage) {
+    /** Returns whether a removed mount was a network link; local removals are published as quantity changes. */
+    private boolean unmountNow(MEStorage storage) {
+        boolean linked = false;
         Iterator<Map.Entry<Integer, List<MountedStorage>>> priorityIterator = this.priorityInventory.entrySet()
                 .iterator();
         while (priorityIterator.hasNext()) {
@@ -295,6 +300,7 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
             while (mountIterator.hasNext()) {
                 MountedStorage mount = mountIterator.next();
                 if (mount.storage == storage) {
+                    linked |= mount.linkedNetwork != null;
                     mount.detachChangeSink();
                     mountIterator.remove();
                     invalidateMountOrder();
@@ -304,6 +310,7 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
                 priorityIterator.remove();
             }
         }
+        return linked;
     }
 
     boolean isQueuedForRemoval(MEStorage storage) {
@@ -344,9 +351,9 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
             if (operation instanceof MountOperation mount) {
                 mount(mount.storage, mount.options);
             } else if (operation instanceof UnmountOperation unmount) {
-                unmountNow(unmount.storage);
+                boolean linked = unmountNow(unmount.storage);
                 sourceTopologyChanged();
-                notifyFullChanged(StorageFullChangeReason.UNMOUNT_CHANGED, sourceName(unmount.storage));
+                if (linked) notifyFullChanged(StorageFullChangeReason.UNMOUNT_CHANGED, sourceName(unmount.storage));
             }
         }
     }
@@ -454,9 +461,12 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
             if (!this.active) {
                 return;
             }
+            NetworkStorage previous = this.linkedNetwork;
             this.linkedNetwork = resolveLinkedNetwork();
             NetworkStorage.this.invalidateMountOrder();
-            NetworkStorage.this.localInventory.changed(this, reason, source);
+            // Only a link's destination or visibility changes view reachability; local contents are rediffed.
+            boolean topologyChanged = previous != null || this.linkedNetwork != null;
+            NetworkStorage.this.localInventory.changed(this, reason, source, topologyChanged);
             NetworkStorage.this.sourceTopologyChanged();
         }
     }

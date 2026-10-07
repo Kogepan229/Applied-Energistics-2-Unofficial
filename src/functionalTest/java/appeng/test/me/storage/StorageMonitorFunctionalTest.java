@@ -884,7 +884,7 @@ public class StorageMonitorFunctionalTest {
     }
 
     @Test
-    public void mountedReportingStorageFullDirtyWithWatchAllTriggersFullRebuild() {
+    public void mountedReportingStorageFullDirtyWithWatchAllAppliesDiffWithoutFullRebuild() {
         ReportingStorage reportingStorage = new ReportingStorage(10, false);
         NetworkStorage network = networkWith(reportingStorage);
         StorageMonitor monitor = monitorFor(network);
@@ -900,14 +900,46 @@ public class StorageMonitorFunctionalTest {
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
+        // The local mount is rescanned once and its diff reaches the monitor as an exact change.
         assertEquals(2, reportingStorage.scans);
         assertEquals(15, snapshot(monitor).getAmount(KEY));
         assertEquals(15, host.lastAmount);
         assertEquals(1, host.notifications);
-        assertEquals(2, monitor.getFullRebuildCount());
-        assertEquals(1, monitor.getFullDirtyCount(StorageFullChangeReason.MOUNTED_STORAGE_FULL_DIRTY));
-        assertEquals(StorageFullChangeReason.MOUNTED_STORAGE_FULL_DIRTY, monitor.getLastFullDirtyReason());
-        assertEquals(ReportingStorage.class.getName(), monitor.getLastFullDirtySource());
+        assertEquals(1, monitor.getFullRebuildCount());
+        assertEquals(0, monitor.getFullDirtyCount(StorageFullChangeReason.MOUNTED_STORAGE_FULL_DIRTY));
+    }
+
+    @Test
+    public void localMountAndUnmountWithWatchAllApplyDiffWithoutFullRebuild() {
+        MutableStorage backingStorage = new MutableStorage(10);
+        MutableStorage mountedStorage = new MutableStorage(7);
+        NetworkStorage network = networkWith(backingStorage);
+        StorageMonitor monitor = monitorFor(network);
+        RecordingWatcherHost host = watchAll(monitor);
+
+        assertEquals(10, snapshot(monitor).getAmount(KEY));
+        appeng.me.storage.StorageUpdateCoordinator.publish();
+        host.resetNotifications();
+
+        network.mount(mountedStorage, StorageMountOptions.priority(0));
+        appeng.me.storage.StorageUpdateCoordinator.publish();
+
+        assertEquals(17, snapshot(monitor).getAmount(KEY));
+        assertEquals(17, host.lastAmount);
+        assertEquals(1, host.notifications);
+
+        host.resetNotifications();
+        network.unmount(mountedStorage);
+        appeng.me.storage.StorageUpdateCoordinator.publish();
+
+        assertEquals(10, snapshot(monitor).getAmount(KEY));
+        assertEquals(10, host.lastAmount);
+        assertEquals(1, host.notifications);
+        assertEquals(1, backingStorage.scans);
+        assertEquals(1, mountedStorage.scans);
+        assertEquals(1, monitor.getFullRebuildCount());
+        assertEquals(0, monitor.getFullDirtyCount(StorageFullChangeReason.MOUNT_CHANGED));
+        assertEquals(0, monitor.getFullDirtyCount(StorageFullChangeReason.UNMOUNT_CHANGED));
     }
 
     @Test

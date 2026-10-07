@@ -97,7 +97,8 @@ final class LocalInventory {
         mounts.put(storage, mount);
         dirty.add(mount);
         schedule();
-        invalidateViews();
+        // A local mount's contents reach views as an ordinary batch. Only a link adds a reachability edge.
+        if (storage.linkedNetwork() != null) invalidateViews();
     }
 
     void unmount(NetworkStorage.MountedStorage storage) {
@@ -111,7 +112,8 @@ final class LocalInventory {
                 schedule();
             }
         }
-        invalidateViews();
+        // Removed local contents are published as zero quantities by the next batch.
+        if (storage.linkedNetwork() != null) invalidateViews();
     }
 
     void changed(NetworkStorage.MountedStorage storage, AEKey key) {
@@ -123,16 +125,21 @@ final class LocalInventory {
         schedule();
     }
 
+    /**
+     * Rereads a whole mount. Its local contents reach views as a diff batch. Pass {@code topologyChanged} when the
+     * mount is or was a link, because its destination or visibility shapes view reachability.
+     */
     void changed(NetworkStorage.MountedStorage storage, appeng.api.storage.StorageFullChangeReason reason,
-            String source) {
+            String source, boolean topologyChanged) {
         Mount mount = mounts.get(storage);
         if (mount == null) return;
         mount.full = true;
         mount.keys.clear();
         dirty.add(mount);
         schedule();
-        // This also handles link destination, visibility and local/link transitions.
-        for (InventoryView view : new ArrayList<>(views)) view.invalidate(reason, source);
+        if (topologyChanged) {
+            for (InventoryView view : new ArrayList<>(views)) view.invalidate(reason, source);
+        }
     }
 
     private void invalidateViews() {
