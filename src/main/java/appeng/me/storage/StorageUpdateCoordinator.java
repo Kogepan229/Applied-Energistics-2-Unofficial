@@ -60,7 +60,7 @@ public final class StorageUpdateCoordinator {
         // A hook observes this endpoint only. The coordinator owns traversal and deduplicates every endpoint.
         pollExternal(storage);
         if (storage instanceof NetworkStorage network) {
-            for (NetworkStorage.MountedStorage mount : network.getMountedStorages()) {
+            for (NetworkStorage.MountedStorage mount : network.mountedStorages()) {
                 refreshExternal(mount.storage(), visited);
             }
         } else if (storage instanceof StorageConnection connection) {

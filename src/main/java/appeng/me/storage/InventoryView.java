@@ -120,7 +120,7 @@ final class InventoryView {
         add(root.localInventory());
         for (int i = 0; i < networks.size(); i++) {
             LocalInventory local = networks.get(i);
-            for (NetworkStorage.MountedStorage mount : local.network.getMountedStorages()) {
+            for (NetworkStorage.MountedStorage mount : local.network.mountedStorages()) {
                 NetworkStorage target = mount.linkedNetwork();
                 StorageConnection connection = mount.connection();
                 if (target != null && connection != null && connection.canListAvailableContents()) {

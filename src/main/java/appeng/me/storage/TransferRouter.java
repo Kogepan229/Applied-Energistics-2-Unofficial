@@ -187,7 +187,7 @@ final class TransferRouter {
         long inserted = 0;
         long attempt = ++attemptSequence;
         if (attempt == 0) {
-            for (MountedStorage mount : network.getMountedStorages()) mount.preferredAttempt = 0;
+            for (MountedStorage mount : network.mountedStorages()) mount.preferredAttempt = 0;
             attempt = ++attemptSequence;
         }
 

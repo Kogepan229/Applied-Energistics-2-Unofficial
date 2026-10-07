@@ -2,6 +2,7 @@ package appeng.me.storage;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
@@ -142,7 +143,7 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
     public void close() {
         for (var monitor : new ArrayList<>(readMonitors)) monitor.close();
         this.inventoryView.close();
-        for (MountedStorage mount : getMountedStorages()) unmount(mount.storage());
+        for (MountedStorage mount : mountedStorages()) unmount(mount.storage());
     }
 
     public void addChangeListener(StorageChangeListener listener) {
@@ -163,7 +164,7 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
             if (!visited.add(network)) continue;
             network.localInventory.invalidateKey(key);
             network.sourceKeyChanged(key);
-            for (MountedStorage mount : network.getMountedStorages()) {
+            for (MountedStorage mount : network.mountedStorages()) {
                 NetworkStorage linked = mount.linkedNetwork();
                 if (linked != null) pending.add(linked);
             }
@@ -222,16 +223,23 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
         }
     }
 
+    /** Mounts highest priority first, excluding queued removals. */
     public List<MountedStorage> getMountedStorages() {
-        List<MountedStorage> result = new ArrayList<>();
-        for (List<MountedStorage> priorityGroup : this.priorityInventory.values()) {
-            for (MountedStorage mount : priorityGroup) {
-                if (!isQueuedForRemoval(mount.storage)) {
-                    result.add(mount);
-                }
-            }
+        return Collections.unmodifiableList(Arrays.asList(mountedStorages()));
+    }
+
+    /**
+     * Mounts highest priority first, excluding queued removals. The array is a snapshot shared until the mounts change;
+     * never modify it.
+     */
+    MountedStorage[] mountedStorages() {
+        MountedStorage[] mounts = getMountOrder().mounts();
+        if (this.queuedOperations.isEmpty()) return mounts;
+        List<MountedStorage> result = new ArrayList<>(mounts.length);
+        for (MountedStorage mount : mounts) {
+            if (!isQueuedForRemoval(mount.storage)) result.add(mount);
         }
-        return result;
+        return result.toArray(new MountedStorage[0]);
     }
 
     /** Rechecks reachable external sources without publishing watcher callbacks. */

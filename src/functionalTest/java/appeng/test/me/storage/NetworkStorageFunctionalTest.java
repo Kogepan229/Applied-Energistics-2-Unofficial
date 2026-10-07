@@ -853,6 +853,34 @@ public class NetworkStorageFunctionalTest {
     }
 
     @Test
+    public void mountedStoragesFollowPriorityAndSkipQueuedRemovals() {
+        NetworkStorage root = network();
+        ScriptedStorage low = new ScriptedStorage();
+        AdjustableStorage high = new AdjustableStorage(0);
+        List<List<MountableStorage>> seen = new ArrayList<>();
+
+        root.mount(low, StorageMountOptions.priority(0));
+        root.mount(high, StorageMountOptions.priority(10));
+        assertEquals(Arrays.asList(high, low), storagesOf(root));
+
+        // Reading low happens while mounts are in use, so its removal is queued until the read ends.
+        low.onRead = () -> {
+            low.onRead = null;
+            root.unmount(low);
+            seen.add(storagesOf(root));
+        };
+        assertEquals(0, root.readAmount(KEY));
+        assertEquals(Collections.singletonList(Collections.singletonList(high)), seen);
+        assertEquals(Collections.singletonList(high), storagesOf(root));
+    }
+
+    private static List<MountableStorage> storagesOf(NetworkStorage network) {
+        List<MountableStorage> storages = new ArrayList<>();
+        for (NetworkStorage.MountedStorage mount : network.getMountedStorages()) storages.add(mount.storage());
+        return storages;
+    }
+
+    @Test
     public void storageBusDirtyKeyAmountResolutionAppliesAvailableContentFilter() {
         NetworkStorage root = network();
         NetworkStorage leaf = network();

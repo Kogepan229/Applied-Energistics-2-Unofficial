@@ -50,7 +50,7 @@ final class NetworkObservation implements Subscription {
         reached.add(root);
         edges.add(new ArrayList<>());
         for (int from = 0; from < reached.size(); from++) {
-            for (NetworkStorage.MountedStorage mount : reached.get(from).getMountedStorages()) {
+            for (NetworkStorage.MountedStorage mount : reached.get(from).mountedStorages()) {
                 StorageConnection connection = mount.connection();
                 NetworkStorage linked = mount.linkedNetwork();
                 if (linked == null || connection == null || !connection.canListAvailableContents()) continue;

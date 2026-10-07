@@ -13,6 +13,7 @@ final class StorageMountOrder {
 
     private final PriorityGroup[] descendingGroups;
     private final PriorityGroup[] ascendingGroups;
+    private final MountedStorage[] mounts;
 
     /** The network's map orders priorities from highest to lowest. */
     StorageMountOrder(NavigableMap<Integer, List<MountedStorage>> mountsByPriority) {
@@ -21,13 +22,24 @@ final class StorageMountOrder {
         int groupIndex = 0;
         int firstMountOrder = 0;
         for (var entry : mountsByPriority.entrySet()) {
-            MountedStorage[] mounts = entry.getValue().toArray(new MountedStorage[0]);
-            PriorityGroup group = new PriorityGroup(entry.getKey(), mounts, firstMountOrder);
+            MountedStorage[] groupMounts = entry.getValue().toArray(new MountedStorage[0]);
+            PriorityGroup group = new PriorityGroup(entry.getKey(), groupMounts, firstMountOrder);
             descendingGroups[groupIndex] = group;
             ascendingGroups[descendingGroups.length - 1 - groupIndex] = group;
-            firstMountOrder += mounts.length;
+            firstMountOrder += groupMounts.length;
             groupIndex++;
         }
+        mounts = new MountedStorage[firstMountOrder];
+        int next = 0;
+        for (PriorityGroup group : descendingGroups) {
+            System.arraycopy(group.mounts, 0, mounts, next, group.mounts.length);
+            next += group.mounts.length;
+        }
+    }
+
+    /** Every mount, highest priority first. Shared with every caller; never modify it. */
+    MountedStorage[] mounts() {
+        return mounts;
     }
 
     PriorityGroup[] priorityGroups(boolean ascending) {
