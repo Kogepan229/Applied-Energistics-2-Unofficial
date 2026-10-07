@@ -397,6 +397,40 @@ public class PublicStorageApiFunctionalTest {
     }
 
     @Test
+    void graphObservationKeepsPerKeyVisibilityAcrossRepeatedEventsAndFilterChanges() {
+        var root = network();
+        var child = network();
+        var leaf = new ExternalInventory();
+        child.mount(leaf, StorageMountOptions.priority(0));
+        var bus = link(root, child, 0, false);
+        bus.filters(key -> true, key -> true, KEY::equals);
+        int[] changes = { 0 };
+        try (var subscription = StorageObservation.subscribe(access(root), counter(changes))) {
+            StorageObservation.refresh(access(root));
+            StorageChangeSink source = java.util.Objects.requireNonNull(leaf.sink);
+            for (int round = 0; round < 2; round++) {
+                changes[0] = 0;
+                source.recordDirtyKey(KEY);
+                StorageObservation.refresh(access(root));
+                assertEquals(1, changes[0]);
+                changes[0] = 0;
+                source.recordDirtyKey(OTHER);
+                StorageObservation.refresh(access(root));
+                assertEquals(0, changes[0]);
+            }
+            bus.filters(key -> true, key -> true, OTHER::equals);
+            StorageObservation.refresh(access(root));
+            changes[0] = 0;
+            source.recordDirtyKey(KEY);
+            StorageObservation.refresh(access(root));
+            assertEquals(0, changes[0], "a filter change replaces the cached visibility");
+            source.recordDirtyKey(OTHER);
+            StorageObservation.refresh(access(root));
+            assertEquals(1, changes[0]);
+        }
+    }
+
+    @Test
     void explicitRefreshObservesWrappersBeforeFollowingSharedDelegates() {
         var leaf = new ExternalInventory();
         class PolledWrapper extends DelegatingMountableStorage implements TickingMEStorage {
