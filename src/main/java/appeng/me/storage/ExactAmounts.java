@@ -2,14 +2,19 @@ package appeng.me.storage;
 
 import java.math.BigInteger;
 import java.util.function.BiConsumer;
+import java.util.function.ObjLongConsumer;
 
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import appeng.api.stacks.AEKey;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 
-/** Long fast path, retaining overflow until quantities are exposed through the long API. */
+/**
+ * Long fast path, retaining overflow until quantities are exposed through the long API. A key's exact quantity is
+ * {@link #large} when that is present, otherwise {@link #small}.
+ */
 @NullMarked
 final class ExactAmounts {
 
@@ -23,29 +28,31 @@ final class ExactAmounts {
         large.clear();
     }
 
-    Number exact(AEKey key) {
-        BigInteger value = large.get(key);
-        return value == null ? Long.valueOf(small.getLong(key)) : value;
+    /** The exact quantity when it fits a long; 0 when it is {@link #large}. */
+    long small(AEKey key) {
+        return small.getLong(key);
+    }
+
+    /** The exact quantity when it exceeds {@link Long#MAX_VALUE}, otherwise null. */
+    @Nullable
+    BigInteger large(AEKey key) {
+        return large.isEmpty() ? null : large.get(key);
+    }
+
+    private boolean isLarge(AEKey key) {
+        return !large.isEmpty() && large.containsKey(key);
     }
 
     private BigInteger big(AEKey key) {
-        BigInteger value = large.get(key);
+        BigInteger value = large(key);
         return value == null ? BigInteger.valueOf(small.getLong(key)) : value;
     }
 
-    void add(AEKey key, Number delta) {
-        if (delta instanceof BigInteger value) add(key, value);
-        else add(key, delta.longValue());
-    }
-
-    void apply(AEKey key, Number before, Number after) {
-        if (before instanceof Long && after instanceof Long) {
-            add(key, after.longValue() - before.longValue());
-        } else {
-            BigInteger old = before instanceof BigInteger value ? value : BigInteger.valueOf(before.longValue());
-            BigInteger next = after instanceof BigInteger value ? value : BigInteger.valueOf(after.longValue());
-            add(key, next.subtract(old));
-        }
+    /** Adds another instance's exact quantity of a key. */
+    void addExact(ExactAmounts source, AEKey key) {
+        BigInteger value = source.large(key);
+        if (value == null) add(key, source.small(key));
+        else add(key, value);
     }
 
     void visitAmounts(appeng.api.storage.AmountVisitor sink) {
@@ -59,17 +66,12 @@ final class ExactAmounts {
         }
     }
 
-    /** The quantity the long API exposes for an exact value: saturated at {@link Long#MAX_VALUE}. */
-    static long exposed(Number exact) {
-        return exact instanceof BigInteger ? Long.MAX_VALUE : exact.longValue();
-    }
-
     long amount(AEKey key) {
-        return large.containsKey(key) ? Long.MAX_VALUE : small.getLong(key);
+        return isLarge(key) ? Long.MAX_VALUE : small.getLong(key);
     }
 
     void add(AEKey key, long delta) {
-        if (!large.containsKey(key)) {
+        if (!isLarge(key)) {
             long old = small.getLong(key);
             try {
                 long value = Math.addExact(old, delta);
@@ -97,8 +99,8 @@ final class ExactAmounts {
         }
     }
 
-    void forEach(BiConsumer<AEKey, Number> consumer) {
-        small.object2LongEntrySet().fastForEach(e -> consumer.accept(e.getKey(), Long.valueOf(e.getLongValue())));
-        large.forEach(consumer);
+    void forEach(ObjLongConsumer<AEKey> smallConsumer, BiConsumer<AEKey, BigInteger> largeConsumer) {
+        small.object2LongEntrySet().fastForEach(e -> smallConsumer.accept(e.getKey(), e.getLongValue()));
+        large.forEach(largeConsumer);
     }
 }

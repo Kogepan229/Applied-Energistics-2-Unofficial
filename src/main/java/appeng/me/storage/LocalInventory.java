@@ -1,10 +1,13 @@
 package appeng.me.storage;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import appeng.api.stacks.AEKey;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
@@ -24,9 +27,14 @@ final class LocalInventory {
     private long revision;
     private int completeDemands;
     private final it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap<AEKey> keyDemands = new it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap<>();
+    // Exact quantities before the batch being resolved, for its first change of each key.
+    private static final long UNRECORDED = -1;
+    private final Object2LongOpenHashMap<AEKey> before = new Object2LongOpenHashMap<>();
+    private final Object2ObjectOpenHashMap<AEKey, BigInteger> largeBefore = new Object2ObjectOpenHashMap<>();
 
     LocalInventory(NetworkStorage network) {
         this.network = network;
+        before.defaultReturnValue(UNRECORDED);
     }
 
     long revision() {
@@ -147,7 +155,6 @@ final class LocalInventory {
     }
 
     Batch resolve() {
-        Object2ObjectOpenHashMap<AEKey, Number> before = new Object2ObjectOpenHashMap<>();
         Mount[] changes = dirty.toArray(new Mount[0]);
         dirty.clear();
         boolean inUse = network.enterMountedStorageUse();
@@ -166,45 +173,78 @@ final class LocalInventory {
                             snapshot.put(key, mount.storage.storage().readAmount(key));
                         }
                     }
-                    replaceAll(mount, snapshot, before);
+                    replaceAll(mount, snapshot);
                 } else {
                     for (AEKey key : keys) {
                         replace(
                                 mount,
                                 key,
                                 mount.removed || mount.storage.linkedNetwork() != null ? 0
-                                        : mount.storage.storage().readAmount(key),
-                                before);
+                                        : mount.storage.storage().readAmount(key));
                     }
                 }
             }
+            return collectChanges();
         } finally {
             network.exitMountedStorageUse(inUse);
+            // Keep small maps for reuse, but release the table of an unusually large batch.
+            before.clear();
+            before.trim(64);
+            largeBefore.clear();
         }
-        Object2ObjectOpenHashMap<AEKey, Change> changesByKey = new Object2ObjectOpenHashMap<>();
-        before.forEach((key, old) -> {
-            Number value = amounts.exact(key);
-            if (!old.equals(value)) changesByKey.put(key, new Change(old, value));
-        });
-        long from = revision;
-        if (!changesByKey.isEmpty()) revision++;
-        return new Batch(this, from, revision, changesByKey);
     }
 
-    private void replace(Mount mount, AEKey key, long value, Map<AEKey, Number> before) {
+    private Batch collectChanges() {
+        long from = revision;
+        int capacity = before.size();
+        AEKey[] keys = new AEKey[capacity];
+        long[] olds = new long[capacity];
+        long[] values = new long[capacity];
+        @Nullable
+        BigInteger @Nullable [] largeOlds = null;
+        @Nullable
+        BigInteger @Nullable [] largeValues = null;
+        int size = 0;
+        var entries = before.object2LongEntrySet().fastIterator();
+        while (entries.hasNext()) {
+            var entry = entries.next();
+            AEKey key = entry.getKey();
+            long old = entry.getLongValue();
+            long value = amounts.small(key);
+            BigInteger largeOld = largeBefore.isEmpty() ? null : largeBefore.get(key);
+            BigInteger largeValue = amounts.large(key);
+            if (old == value && Objects.equals(largeOld, largeValue)) continue;
+            if (largeOlds == null && (largeOld != null || largeValue != null)) {
+                largeOlds = new BigInteger[capacity];
+                largeValues = new BigInteger[capacity];
+            }
+            keys[size] = key;
+            olds[size] = old;
+            values[size] = value;
+            if (largeOlds != null) {
+                largeOlds[size] = largeOld;
+                largeValues[size] = largeValue;
+            }
+            size++;
+        }
+        if (size > 0) revision++;
+        return new Batch(this, from, revision, keys, olds, values, largeOlds, largeValues, size);
+    }
+
+    private void replace(Mount mount, AEKey key, long value) {
         long old = mount.amounts.getLong(key);
-        updateAmount(key, old, value, before);
+        updateAmount(key, old, value);
         if (old == value) return;
         if (value == 0) mount.amounts.removeLong(key);
         else mount.amounts.put(key, value);
     }
 
-    private void replaceAll(Mount mount, Object2LongOpenHashMap<AEKey> snapshot, Map<AEKey, Number> before) {
+    private void replaceAll(Mount mount, Object2LongOpenHashMap<AEKey> snapshot) {
         var previous = mount.amounts.object2LongEntrySet().fastIterator();
         while (previous.hasNext()) {
             var entry = previous.next();
             if (!snapshot.containsKey(entry.getKey())) {
-                updateAmount(entry.getKey(), entry.getLongValue(), 0, before);
+                updateAmount(entry.getKey(), entry.getLongValue(), 0);
             }
         }
         var current = snapshot.object2LongEntrySet().fastIterator();
@@ -212,24 +252,88 @@ final class LocalInventory {
             var entry = current.next();
             AEKey key = entry.getKey();
             long value = entry.getLongValue();
-            updateAmount(key, mount.amounts.getLong(key), value, before);
+            updateAmount(key, mount.amounts.getLong(key), value);
             if (value == 0) current.remove();
         }
         mount.amounts = snapshot;
     }
 
-    private void updateAmount(AEKey key, long old, long value, Map<AEKey, Number> before) {
+    private void updateAmount(AEKey key, long old, long value) {
         if (value < 0) throw new IllegalStateException("Negative observed storage quantity");
         if (old == value) return;
-        before.computeIfAbsent(key, amounts::exact);
+        // The first change of a key in this batch records its exact quantity before the batch.
+        if (before.putIfAbsent(key, amounts.small(key)) == UNRECORDED) {
+            BigInteger large = amounts.large(key);
+            if (large != null) largeBefore.put(key, large);
+        }
         amounts.add(key, value - old);
     }
 
-    @com.github.bsideup.jabel.Desugar
-    record Change(Number before, Number after) {}
+    /** Changed keys with exact quantities before and after. Quantities above a long are in the large arrays. */
+    static final class Batch {
 
-    @com.github.bsideup.jabel.Desugar
-    record Batch(LocalInventory source, long from, long to, Map<AEKey, Change> changes) {
+        private final LocalInventory source;
+        private final long from;
+        private final long to;
+        private final AEKey[] keys;
+        private final long[] before;
+        private final long[] after;
+        private final @Nullable BigInteger @Nullable [] largeBefore;
+        private final @Nullable BigInteger @Nullable [] largeAfter;
+        private final int size;
+
+        private Batch(LocalInventory source, long from, long to, AEKey[] keys, long[] before, long[] after,
+                @Nullable BigInteger @Nullable [] largeBefore, @Nullable BigInteger @Nullable [] largeAfter, int size) {
+            this.source = source;
+            this.from = from;
+            this.to = to;
+            this.keys = keys;
+            this.before = before;
+            this.after = after;
+            this.largeBefore = largeBefore;
+            this.largeAfter = largeAfter;
+            this.size = size;
+        }
+
+        LocalInventory source() {
+            return source;
+        }
+
+        long from() {
+            return from;
+        }
+
+        long to() {
+            return to;
+        }
+
+        int size() {
+            return size;
+        }
+
+        AEKey key(int index) {
+            return keys[index];
+        }
+
+        /** The change of the quantity the long API exposes, which saturates at {@link Long#MAX_VALUE}. */
+        long exposedDelta(int index) {
+            long next = largeAfter != null && largeAfter[index] != null ? Long.MAX_VALUE : after[index];
+            long previous = largeBefore != null && largeBefore[index] != null ? Long.MAX_VALUE : before[index];
+            return next - previous;
+        }
+
+        /** Adds this change's exact difference to the key's quantity in {@code target}. */
+        void applyTo(ExactAmounts target, int index) {
+            BigInteger previous = largeBefore == null ? null : largeBefore[index];
+            BigInteger next = largeAfter == null ? null : largeAfter[index];
+            if (previous == null && next == null) {
+                target.add(keys[index], after[index] - before[index]);
+            } else {
+                if (previous == null) previous = BigInteger.valueOf(before[index]);
+                if (next == null) next = BigInteger.valueOf(after[index]);
+                target.add(keys[index], next.subtract(previous));
+            }
+        }
 
         void publish() {
             if (from == to) return;

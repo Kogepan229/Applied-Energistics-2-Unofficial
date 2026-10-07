@@ -789,6 +789,44 @@ public class NetworkStorageFunctionalTest {
     }
 
     @Test
+    public void linkedViewAppliesLocalOverflowAndItsReturn() {
+        NetworkStorage root = network();
+        NetworkStorage child = network();
+        AdjustableStorage first = new AdjustableStorage(Long.MAX_VALUE);
+        AdjustableStorage second = new AdjustableStorage(0);
+        AdjustableStorage remote = new AdjustableStorage(3);
+        CountingChangeListener listener = new CountingChangeListener();
+
+        root.mount(first, StorageMountOptions.priority(0));
+        root.mount(second, StorageMountOptions.priority(0));
+        child.mount(remote, StorageMountOptions.priority(0));
+        mountBridge(root, new TestStorageConnection(child));
+        assertEquals(Long.MAX_VALUE, root.readAmount(KEY));
+        root.addChangeListener(listener);
+
+        second.setAmount(5);
+        appeng.me.storage.StorageUpdateCoordinator.flush();
+        assertEquals(Long.MAX_VALUE, root.readAmount(KEY));
+        assertEquals(0, listener.exactChanges);
+
+        first.setAmount(1);
+        appeng.me.storage.StorageUpdateCoordinator.flush();
+        assertInventoryAmounts(root, 9, 0);
+        assertEquals(1, listener.exactChanges);
+        assertEquals(9 - Long.MAX_VALUE, listener.exactDelta);
+
+        // The complete view rebuilt by the last read also applies an overflow and its return.
+        first.setAmount(Long.MAX_VALUE);
+        appeng.me.storage.StorageUpdateCoordinator.flush();
+        assertInventoryAmounts(root, Long.MAX_VALUE, 0);
+        remote.setAmount(0);
+        first.setAmount(2);
+        appeng.me.storage.StorageUpdateCoordinator.flush();
+        assertInventoryAmounts(root, 7, 0);
+        assertEquals(0, listener.fullChanges);
+    }
+
+    @Test
     public void storageBusDirtyKeyAmountResolutionAppliesAvailableContentFilter() {
         NetworkStorage root = network();
         NetworkStorage leaf = network();

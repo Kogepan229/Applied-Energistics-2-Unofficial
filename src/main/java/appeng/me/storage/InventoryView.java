@@ -78,7 +78,7 @@ final class InventoryView {
             // This is a new read demand outside batch application, with an atomic snapshot position.
             if (direct == null) {
                 for (int i = 0; i < networks.size(); i++) {
-                    if (isReachable(key, i)) amounts.add(key, networks.get(i).amounts.exact(key));
+                    if (isReachable(key, i)) amounts.addExact(networks.get(i).amounts, key);
                 }
             }
             trackedKeys.add(key);
@@ -153,9 +153,8 @@ final class InventoryView {
             positions[i] = local.revision();
             // Enumerate real local entries, including previously unseen keys behind filtered edges.
             local.amounts.forEach(
-                    (key, value) -> {
-                        if ((complete || trackedKeys.contains(key)) && isReachable(key, index)) amounts.add(key, value);
-                    });
+                    (key, value) -> { if (includes(key, index)) amounts.add(key, value); },
+                    (key, value) -> { if (includes(key, index)) amounts.add(key, value); });
         }
         valid = true;
     }
@@ -168,6 +167,11 @@ final class InventoryView {
         outgoing.add(new ArrayList<>());
         indices.put(network, index);
         return index;
+    }
+
+    /** Whether this view counts the key's quantity in the network at {@code index}. */
+    private boolean includes(AEKey key, int index) {
+        return (complete || trackedKeys.contains(key)) && isReachable(key, index);
     }
 
     private boolean isReachable(AEKey key, int index) {
@@ -217,27 +221,32 @@ final class InventoryView {
             invalidate();
             return;
         }
+        int size = batch.size();
         if (direct != null) {
             // The local quantities are already updated, so forward the batch's own exposed differences.
-            batch.changes().forEach((key, change) -> {
+            for (int i = 0; i < size; i++) {
+                AEKey key = batch.key(i);
                 if (complete || trackedKeys.contains(key)) {
-                    long delta = ExactAmounts.exposed(change.after()) - ExactAmounts.exposed(change.before());
+                    long delta = batch.exposedDelta(i);
                     if (delta != 0) root.viewAmountChanged(key, delta);
                 }
-            });
+            }
             positions[index] = batch.to();
             return;
         }
-        batch.changes().forEach((key, change) -> {
+        for (int i = 0; i < size; i++) {
+            AEKey key = batch.key(i);
             // New classes derive reachability only; other networks may already contain later batch quantities.
-            if ((complete || trackedKeys.contains(key)) && isReachable(key, index)) {
+            if (includes(key, index)) {
                 long before = amounts.amount(key);
-                amounts.apply(key, change.before(), change.after());
-                if (before != amounts.amount(key)) root.viewAmountChanged(key, amounts.amount(key) - before);
+                batch.applyTo(amounts, i);
+                long after = amounts.amount(key);
+                if (before != after) root.viewAmountChanged(key, after - before);
             }
-        });
+        }
         positions[index] = batch.to();
-        for (AEKey key : batch.changes().keySet()) {
+        for (int i = 0; i < size; i++) {
+            AEKey key = batch.key(i);
             if (amounts.amount(key) == 0) {
                 Reachability group = keyClasses.remove(key);
                 if (group != null && --group.keys == 0) classes.remove(group.signature);
