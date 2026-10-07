@@ -78,6 +78,40 @@ public class LocalRoutingIndexFunctionalTest {
     }
 
     @Test
+    void presentCellsArePreferredOnlyWithinTheirOwnPriority() {
+        NetworkStorage network = new NetworkStorage(new MockGrid());
+        ExampleRoutingCell highEmpty = new ExampleRoutingCell(100);
+        ExampleRoutingCell highHolder = new ExampleRoutingCell(100);
+        ExampleRoutingCell middleHolder = new ExampleRoutingCell(100);
+        ExampleRoutingCell lowHolder = new ExampleRoutingCell(100);
+        highHolder.set(A, 1);
+        middleHolder.set(A, 1);
+        lowHolder.set(A, 1);
+        network.mount(highEmpty, StorageMountOptions.priority(10));
+        network.mount(highHolder, StorageMountOptions.priority(10));
+        network.mount(middleHolder, StorageMountOptions.priority(5));
+        network.mount(lowHolder, StorageMountOptions.priority(0));
+        try {
+            assertEquals(2, network.insert(A, 2, SOURCE));
+            assertEquals(3, highHolder.readAmount(A));
+            assertEquals(0, highEmpty.readAmount(A));
+
+            network.unmount(highEmpty);
+            network.unmount(highHolder);
+            assertEquals(2, network.insert(A, 2, SOURCE));
+            assertEquals(3, middleHolder.readAmount(A));
+            assertEquals(1, lowHolder.readAmount(A));
+
+            middleHolder.set(A, 0);
+            network.unmount(middleHolder);
+            assertEquals(2, network.insert(A, 2, SOURCE));
+            assertEquals(3, lowHolder.readAmount(A));
+        } finally {
+            network.close();
+        }
+    }
+
+    @Test
     void skipsUnrelatedCellsAndTracksRelocationWithUnchangedNetworkTotal() throws Exception {
         NetworkStorage network = new NetworkStorage(new MockGrid());
         List<CountingCell> unrelated = new ArrayList<>();

@@ -1,6 +1,7 @@
 package appeng.me.storage;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
@@ -30,11 +31,13 @@ final class LocalRoutingIndex {
 
     private static final Comparator<MountedStorage> ORDER = Comparator.comparingInt(MountedStorage::priority)
             .thenComparingLong(MountedStorage::order);
+    private static final MountedStorage[] NO_MOUNTS = new MountedStorage[0];
     private final Map<MountedStorage, State> cells = new IdentityHashMap<>();
     private final Map<StorageCell, List<MountedStorage>> cellMounts = new IdentityHashMap<>();
     private final NavigableSet<MountedStorage> dynamic = new IndexedMountSet();
-    private final Object2ObjectOpenHashMap<AEKey, NavigableSet<MountedStorage>> present = new Object2ObjectOpenHashMap<>();
-    private final Object2ObjectOpenHashMap<AEKey, Int2ObjectOpenHashMap<NavigableSet<MountedStorage>>> preferredPresent = new Object2ObjectOpenHashMap<>();
+    // Most keys are in one cell, so each key keeps an immutable array in ORDER, replaced when its cells change.
+    private final Object2ObjectOpenHashMap<AEKey, MountedStorage[]> present = new Object2ObjectOpenHashMap<>();
+    private final Object2ObjectOpenHashMap<AEKey, MountedStorage[]> preferredPresent = new Object2ObjectOpenHashMap<>();
     private final Int2ObjectOpenHashMap<NavigableSet<MountedStorage>> preferredDynamic = new Int2ObjectOpenHashMap<>();
     private @Nullable State pendingHead;
     private @Nullable State pendingTail;
@@ -125,34 +128,52 @@ final class LocalRoutingIndex {
         if (!state.active) return;
         if (available) {
             if (state.keys.add(key)) {
-                present.computeIfAbsent(key, ignored -> new IndexedMountSet()).add(state.mount);
-                if (preferenceRequiresContents(state.mount)) {
-                    preferredPresent.computeIfAbsent(key, ignored -> new Int2ObjectOpenHashMap<>())
-                            .computeIfAbsent(state.mount.priority(), ignored -> new IndexedMountSet()).add(state.mount);
-                }
+                add(present, key, state.mount);
+                if (preferenceRequiresContents(state.mount)) add(preferredPresent, key, state.mount);
             }
         } else if (state.keys.remove(key)) remove(key, state.mount);
     }
 
     private void remove(AEKey key, MountedStorage mount) {
-        NavigableSet<MountedStorage> mounts = present.get(key);
-        if (mounts != null) {
-            mounts.remove(mount);
-            if (mounts.isEmpty()) present.remove(key);
+        remove(present, key, mount);
+        remove(preferredPresent, key, mount);
+    }
+
+    private static void add(Object2ObjectOpenHashMap<AEKey, MountedStorage[]> index, AEKey key, MountedStorage mount) {
+        MountedStorage[] mounts = index.get(key);
+        if (mounts == null) {
+            index.put(key, new MountedStorage[] { mount });
+            return;
         }
-        var priorities = preferredPresent.get(key);
-        if (priorities != null) {
-            NavigableSet<MountedStorage> group = priorities.get(mount.priority());
-            if (group != null) {
-                group.remove(mount);
-                if (group.isEmpty()) priorities.remove(mount.priority());
-            }
-            if (priorities.isEmpty()) preferredPresent.remove(key);
+        int found = Arrays.binarySearch(mounts, mount, ORDER);
+        if (found >= 0) return;
+        int at = -found - 1;
+        MountedStorage[] next = new MountedStorage[mounts.length + 1];
+        System.arraycopy(mounts, 0, next, 0, at);
+        next[at] = mount;
+        System.arraycopy(mounts, at, next, at + 1, mounts.length - at);
+        index.put(key, next);
+    }
+
+    private static void remove(Object2ObjectOpenHashMap<AEKey, MountedStorage[]> index, AEKey key,
+            MountedStorage mount) {
+        MountedStorage[] mounts = index.get(key);
+        if (mounts == null) return;
+        int at = Arrays.binarySearch(mounts, mount, ORDER);
+        if (at < 0) return;
+        if (mounts.length == 1) {
+            index.remove(key);
+            return;
         }
+        MountedStorage[] next = new MountedStorage[mounts.length - 1];
+        System.arraycopy(mounts, 0, next, 0, at);
+        System.arraycopy(mounts, at + 1, next, at, next.length - at);
+        index.put(key, next);
     }
 
     Iterable<MountedStorage> extractionCandidates(AEKey key, @Nullable TransferAttempt context) {
-        Iterable<MountedStorage> candidates = merge(present.get(key), dynamic);
+        MountedStorage[] known = present.get(key);
+        Iterable<MountedStorage> candidates = merge(known == null ? null : Arrays.asList(known), dynamic);
         if (context == null) return candidates;
         NavigableSet<MountedStorage> added = null;
         for (StorageCell cell : context.insertedCells()) {
@@ -168,8 +189,11 @@ final class LocalRoutingIndex {
     }
 
     void preferredCandidates(AEKey key, int priority, @Nullable TransferAttempt simulation, PreferredCursor cursor) {
-        var priorities = preferredPresent.get(key);
-        var known = priorities == null ? null : priorities.get(priority);
+        MountedStorage[] known = preferredPresent.get(key);
+        if (known == null) known = NO_MOUNTS;
+        // ORDER sorts by priority first, so this priority's mounts are one contiguous range.
+        int knownFrom = firstAtLeast(known, priority);
+        int knownTo = firstAtLeast(known, priority + 1L);
         var opaque = preferredDynamic.get(priority);
         IndexedMountSet added = null;
         if (simulation != null) {
@@ -184,41 +208,58 @@ final class LocalRoutingIndex {
                 }
             }
         }
-        cursor.reset(array(known), array(opaque), array(added));
+        cursor.reset(known, knownFrom, knownTo, array(opaque), array(added));
+    }
+
+    /** The first index whose priority is at least {@code priority}, in an array sorted by ORDER. */
+    private static int firstAtLeast(MountedStorage[] mounts, long priority) {
+        int low = 0;
+        int high = mounts.length;
+        while (low < high) {
+            int middle = (low + high) >>> 1;
+            if (mounts[middle].priority() < priority) low = middle + 1;
+            else high = middle;
+        }
+        return low;
     }
 
     private static MountedStorage[] array(@Nullable NavigableSet<MountedStorage> mounts) {
-        return mounts == null ? IndexedMountSet.EMPTY : ((IndexedMountSet) mounts).array();
+        return mounts == null ? NO_MOUNTS : ((IndexedMountSet) mounts).array();
     }
 
     /** One cursor per guarded router, retaining no candidates between operations. */
     static final class PreferredCursor {
 
-        private MountedStorage[] known = IndexedMountSet.EMPTY;
-        private MountedStorage[] dynamic = IndexedMountSet.EMPTY;
-        private MountedStorage[] added = IndexedMountSet.EMPTY;
+        private MountedStorage[] known = NO_MOUNTS;
+        private MountedStorage[] dynamic = NO_MOUNTS;
+        private MountedStorage[] added = NO_MOUNTS;
         private int k;
+        private int knownEnd;
         private int d;
         private int a;
 
-        void reset(MountedStorage[] known, MountedStorage[] dynamic, MountedStorage[] added) {
+        /** Iterates {@code known[knownFrom, knownTo)} merged with the other two arrays, each sorted by ORDER. */
+        void reset(MountedStorage[] known, int knownFrom, int knownTo, MountedStorage[] dynamic,
+                MountedStorage[] added) {
             this.known = known;
             this.dynamic = dynamic;
             this.added = added;
-            k = d = a = 0;
+            k = knownFrom;
+            knownEnd = knownTo;
+            d = a = 0;
         }
 
         void clear() {
-            reset(IndexedMountSet.EMPTY, IndexedMountSet.EMPTY, IndexedMountSet.EMPTY);
+            reset(NO_MOUNTS, 0, 0, NO_MOUNTS, NO_MOUNTS);
         }
 
         @Nullable
         MountedStorage next() {
-            MountedStorage result = k < known.length ? known[k] : null;
+            MountedStorage result = k < knownEnd ? known[k] : null;
             if (d < dynamic.length && (result == null || ORDER.compare(dynamic[d], result) < 0)) result = dynamic[d];
             if (a < added.length && (result == null || ORDER.compare(added[a], result) < 0)) result = added[a];
             if (result == null) return null;
-            if (k < known.length && known[k] == result) k++;
+            if (k < knownEnd && known[k] == result) k++;
             if (d < dynamic.length && dynamic[d] == result) d++;
             if (a < added.length && added[a] == result) a++;
             return result;
@@ -227,9 +268,8 @@ final class LocalRoutingIndex {
 
     boolean canExtract(AEKey key, appeng.api.networking.security.BaseActionSource source,
             @Nullable TransferAttempt simulation, NetworkStorage network) {
-        var known = present.get(key);
-        if (known != null && canExtract(((IndexedMountSet) known).array(), key, source, simulation, network))
-            return true;
+        MountedStorage[] known = present.get(key);
+        if (known != null && canExtract(known, key, source, simulation, network)) return true;
         if (canExtract(((IndexedMountSet) dynamic).array(), key, source, simulation, network)) return true;
         if (simulation != null) {
             for (StorageCell cell : simulation.insertedCells()) {
@@ -263,8 +303,7 @@ final class LocalRoutingIndex {
     /** A stable query array is rebuilt only after membership changes, never on each canExtract call. */
     private static final class IndexedMountSet extends TreeSet<MountedStorage> {
 
-        private static final MountedStorage[] EMPTY = new MountedStorage[0];
-        private @Nullable MountedStorage[] cached = EMPTY;
+        private MountedStorage @Nullable [] cached = NO_MOUNTS;
 
         IndexedMountSet() {
             super(ORDER);
@@ -285,7 +324,7 @@ final class LocalRoutingIndex {
         }
 
         MountedStorage[] array() {
-            if (cached == null) cached = toArray(EMPTY);
+            if (cached == null) cached = toArray(NO_MOUNTS);
             return cached;
         }
     }
