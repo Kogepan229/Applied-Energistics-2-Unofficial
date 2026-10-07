@@ -88,24 +88,25 @@ public class ExternalFluidStorageFunctionalTest {
     }
 
     @Test
-    public void tankAmountChangesReportExactDelta() {
+    public void tankAmountChangesNotifyEachKeyOnce() {
         MutableFluidHandler handler = new MutableFluidHandler();
         ExternalFluidStorage storage = new ExternalFluidStorage(handler, SIDE);
         CountingChangeSink sink = new CountingChangeSink();
+        storage.setChangeSink(sink);
 
         handler.setTanks(new FluidStack(FluidRegistry.WATER, 1000));
-        assertEquals(TickRateModulation.URGENT, storage.onTick(sink));
-        assertDelta(sink, WATER, 1000);
+        assertEquals(TickRateModulation.URGENT, storage.onTick());
+        assertKeyNotifications(sink, WATER, 1);
 
         handler.setTanks(new FluidStack(FluidRegistry.WATER, 1500));
         sink.clear();
-        assertEquals(TickRateModulation.URGENT, storage.onTick(sink));
-        assertDelta(sink, WATER, 500);
+        assertEquals(TickRateModulation.URGENT, storage.onTick());
+        assertKeyNotifications(sink, WATER, 1);
 
         handler.setTanks(new FluidStack(FluidRegistry.WATER, 1500));
         sink.clear();
-        assertEquals(TickRateModulation.SLOWER, storage.onTick(sink));
-        assertDelta(sink, WATER, 0);
+        assertEquals(TickRateModulation.SLOWER, storage.onTick());
+        assertKeyNotifications(sink, WATER, 0);
     }
 
     @Test
@@ -113,15 +114,16 @@ public class ExternalFluidStorageFunctionalTest {
         MutableFluidHandler handler = new MutableFluidHandler();
         ExternalFluidStorage storage = new ExternalFluidStorage(handler, SIDE);
         CountingChangeSink sink = new CountingChangeSink();
+        storage.setChangeSink(sink);
 
         handler.setTanks(new FluidStack(FluidRegistry.WATER, 1000));
-        assertEquals(TickRateModulation.URGENT, storage.onTick(sink));
+        assertEquals(TickRateModulation.URGENT, storage.onTick());
 
         handler.setTanks(new FluidStack(FluidRegistry.LAVA, 250));
         sink.clear();
-        assertEquals(TickRateModulation.URGENT, storage.onTick(sink));
-        assertDelta(sink, WATER, -1000);
-        assertDelta(sink, LAVA, 250);
+        assertEquals(TickRateModulation.URGENT, storage.onTick());
+        assertKeyNotifications(sink, WATER, 1);
+        assertKeyNotifications(sink, LAVA, 1);
     }
 
     private static AEFluidKey fluidKey(Fluid fluid) {
@@ -130,8 +132,8 @@ public class ExternalFluidStorageFunctionalTest {
         return key;
     }
 
-    private static void assertDelta(CountingChangeSink sink, AEKey key, long amount) {
-        assertEquals(amount, sink.exactDeltas.get(key));
+    private static void assertKeyNotifications(CountingChangeSink sink, AEKey key, long amount) {
+        assertEquals(amount, sink.keyNotifications.get(key));
     }
 
     private static final class SelectiveFluidHandler implements IFluidHandler {
@@ -228,21 +230,18 @@ public class ExternalFluidStorageFunctionalTest {
 
     private static final class CountingChangeSink implements StorageChangeSink {
 
-        private final KeyCounter exactDeltas = new KeyCounter();
+        private final KeyCounter keyNotifications = new KeyCounter();
 
         @Override
-        public void recordExactDelta(AEKey key, long delta) {
-            this.exactDeltas.add(key, delta);
+        public void recordDirtyKey(AEKey key) {
+            this.keyNotifications.add(key, 1);
         }
-
-        @Override
-        public void recordDirtyKey(AEKey key) {}
 
         @Override
         public void recordFullDirty() {}
 
         private void clear() {
-            this.exactDeltas.clear();
+            this.keyNotifications.clear();
         }
     }
 }

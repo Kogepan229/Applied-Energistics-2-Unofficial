@@ -70,11 +70,6 @@ public class DelegatingMountableStorage extends DelegatingMEStorage implements S
         return sink == null ? null : new StorageChangeSink() {
 
             @Override
-            public void recordExactDelta(AEKey key, long delta) {
-                if (delta != 0 && canListAvailableContents() && isVisible(key)) sink.recordExactDelta(key, delta);
-            }
-
-            @Override
             public void recordDirtyKey(AEKey key) {
                 if (canListAvailableContents() && isVisible(key)) sink.recordDirtyKey(key);
             }

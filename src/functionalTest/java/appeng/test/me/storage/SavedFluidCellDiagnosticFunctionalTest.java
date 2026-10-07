@@ -1,5 +1,6 @@
 package appeng.test.me.storage;
 
+import static appeng.test.me.storage.MonitorTestSupport.snapshot;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.File;
@@ -37,7 +38,7 @@ public class SavedFluidCellDiagnosticFunctionalTest {
         NetworkStorage network = new NetworkStorage(new MockGrid());
         NetworkStorage peer = new NetworkStorage(new MockGrid());
         var peerMonitor = new StorageMonitor(peer);
-        peer.addChangeListener(peerMonitor);
+
         var outward = new appeng.api.storage.StorageBusStorage();
         outward.setConnectedStorage(peer.getStorageAccess());
         network.mount(outward, StorageMountOptions.builder().build());
@@ -45,7 +46,7 @@ public class SavedFluidCellDiagnosticFunctionalTest {
         inward.setConnectedStorage(network.getStorageAccess());
         peer.mount(inward, StorageMountOptions.builder().build());
         StorageMonitor monitor = new StorageMonitor(network);
-        network.addChangeListener(monitor);
+
         KeyCounter expected = new KeyCounter();
         var source = new BaseActionSource();
         var cells = new ArrayList<FluidCellInventory>();
@@ -78,7 +79,7 @@ public class SavedFluidCellDiagnosticFunctionalTest {
                     assertEquals(entry.getLongValue(), monitor.readAmount(entry.getKey()), "monitor mount " + file);
                     assertEquals(entry.getLongValue(), peerMonitor.readAmount(entry.getKey()), "peer monitor " + file);
                 }
-                if (cells.size() % 7 == 0) monitor.copySnapshot();
+                if (cells.size() % 7 == 0) snapshot(monitor);
                 if (cells.size() % 11 == 0) StorageUpdateCoordinator.publish();
             }
             System.out.println(
@@ -86,7 +87,7 @@ public class SavedFluidCellDiagnosticFunctionalTest {
             assertTrue(cells.size() > 300);
             for (var entry : expected) {
                 long amount = entry.getLongValue();
-                assertEquals(amount, monitor.copySnapshot().getAmount(entry.getKey()), "initial listing");
+                assertEquals(amount, snapshot(monitor).getAmount(entry.getKey()), "initial listing");
                 assertEquals(amount, network.simulateExtract(entry.getKey(), Long.MAX_VALUE, source));
                 assertEquals(amount / 2, network.extract(entry.getKey(), amount / 2, source));
                 assertEquals(amount - amount / 2, network.extract(entry.getKey(), Long.MAX_VALUE, source));

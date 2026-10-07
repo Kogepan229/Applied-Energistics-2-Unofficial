@@ -19,11 +19,6 @@ public final class StorageAmounts {
     }
 
     public static void forEachStoredCandidate(MEStorage storage, StorageCandidateQuery query, AmountVisitor sink) {
-        if (storage instanceof StorageMonitor monitor) {
-            monitor.forEachStoredCandidate(query, sink);
-            return;
-        }
-
         AEKey fuzzyKey = query.fuzzyKey();
         var fuzzyMode = query.fuzzyMode();
         if (fuzzyKey == null || fuzzyMode == null) {

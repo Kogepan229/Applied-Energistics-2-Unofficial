@@ -17,6 +17,7 @@ import net.minecraft.util.ChatComponentText;
 import net.minecraft.util.IChatComponent;
 
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import appeng.api.config.CraftingAllow;
@@ -34,6 +35,7 @@ import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.CraftingIndex;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.IAEStack;
@@ -55,13 +57,13 @@ public class ContainerMEMonitorableFunctionalTest {
         TerminalSession index = new TerminalSession(backing, key -> true);
         index.attachToStorageGrid(storageGrid);
 
-        TerminalSession.Update fullUpdate = index.poll(Collections.emptySet());
+        Update fullUpdate = poll(index, CraftingIndex.EMPTY);
         assertNotNull(fullUpdate);
         assertTrue(fullUpdate.fullUpdate());
         assertEquals(1, fullUpdate.entries().size());
         assertEquals(0, backing.availableStackScans);
 
-        TerminalSession.Update idleUpdate = index.poll(Collections.emptySet());
+        Update idleUpdate = poll(index, CraftingIndex.EMPTY);
         assertNull(idleUpdate);
         assertEquals(0, backing.availableStackScans);
     }
@@ -74,11 +76,11 @@ public class ContainerMEMonitorableFunctionalTest {
 
         TerminalSession index = new TerminalSession(backing, key -> true);
         index.attachToStorageGrid(storageGrid);
-        index.poll(Collections.emptySet());
+        poll(index, CraftingIndex.EMPTY);
 
         storageGrid.changeCached(STICK, 7);
 
-        TerminalSession.Update update = index.poll(Collections.emptySet());
+        Update update = poll(index, CraftingIndex.EMPTY);
         assertNotNull(update);
         assertFalse(update.fullUpdate());
         assertEquals(0, backing.availableStackScans);
@@ -98,12 +100,12 @@ public class ContainerMEMonitorableFunctionalTest {
         storageGrid.setCached(DIAMOND, 20);
         TerminalSession session = new TerminalSession(backing, key -> true);
         session.attachToStorageGrid(storageGrid);
-        session.poll(Collections.emptySet());
+        poll(session, CraftingIndex.EMPTY);
         assertEquals(1, storageGrid.snapshotCopies);
 
         storageGrid.changeCached(STICK, 7);
         List<TerminalInventoryEntry> entries = new java.util.ArrayList<>();
-        assertTrue(session.emitUpdate(Collections.emptySet(), new TerminalSession.EntrySink() {
+        assertTrue(session.emitUpdate(CraftingIndex.EMPTY, new TerminalSession.EntrySink() {
 
             @Override
             public void begin(boolean full) {
@@ -124,10 +126,45 @@ public class ContainerMEMonitorableFunctionalTest {
         assertEquals(1, storageGrid.snapshotCopies, "Delta packets must not copy the complete inventory");
         assertEquals(0, backing.availableStackScans);
 
-        TerminalSession.Update next = session.poll(Collections.emptySet());
+        Update next = poll(session, CraftingIndex.EMPTY);
         assertNotNull(next);
         assertEquals(9, next.entries().get(0).storedAmount());
         assertEquals(1, storageGrid.snapshotCopies);
+    }
+
+    @Test
+    public void terminalFullUpdateFreezesQuantitiesAndCraftabilityBeforeSending() {
+        CountingStorage backing = new CountingStorage();
+        backing.setStored(STICK, 4);
+        TerminalSession session = new TerminalSession(backing, key -> true);
+        CraftingIndex crafting = new CraftingIndex();
+        crafting.replace(Collections.singleton(DIAMOND), Collections.emptySet());
+        List<TerminalInventoryEntry> entries = new ArrayList<>();
+        assertTrue(session.emitUpdate(crafting.snapshot(), new TerminalSession.EntrySink() {
+
+            @Override
+            public void begin(boolean fullUpdate) {
+                assertTrue(fullUpdate);
+                backing.setStored(STICK, 9);
+                crafting.replace(Collections.emptySet(), Collections.emptySet());
+            }
+
+            @Override
+            public void accept(TerminalInventoryEntry entry) {
+                entries.add(entry);
+            }
+
+            @Override
+            public void finish() {}
+        }));
+        assertEquals(2, entries.size());
+        assertEquals(4, entries.stream().filter(entry -> STICK.equals(entry.what())).findFirst().get().storedAmount());
+        assertTrue(entries.stream().filter(entry -> DIAMOND.equals(entry.what())).findFirst().get().craftable());
+        Update next = poll(session, crafting.snapshot());
+        assertNotNull(next);
+        assertEquals(2, next.entries().size());
+        assertTrue(next.entries().stream().anyMatch(entry -> entry.storedAmount() == 9));
+        assertTrue(next.entries().stream().noneMatch(TerminalInventoryEntry::craftable));
     }
 
     @Test
@@ -137,9 +174,9 @@ public class ContainerMEMonitorableFunctionalTest {
 
         TerminalSession index = new TerminalSession(backing, key -> true);
         index.attachToStorageGrid(storageGrid);
-        index.poll(Collections.emptySet());
+        poll(index, CraftingIndex.EMPTY);
 
-        TerminalSession.Update craftableUpdate = index.poll(Collections.singleton(STICK));
+        Update craftableUpdate = poll(index, craftables(STICK));
         assertNotNull(craftableUpdate);
         assertFalse(craftableUpdate.fullUpdate());
         assertEquals(1, craftableUpdate.entries().size());
@@ -148,7 +185,7 @@ public class ContainerMEMonitorableFunctionalTest {
         assertEquals(0, craftableEntry.storedAmount());
         assertTrue(craftableEntry.craftable());
 
-        TerminalSession.Update removalUpdate = index.poll(Collections.emptySet());
+        Update removalUpdate = poll(index, CraftingIndex.EMPTY);
         assertNotNull(removalUpdate);
         assertFalse(removalUpdate.fullUpdate());
         assertEquals(1, removalUpdate.entries().size());
@@ -165,18 +202,18 @@ public class ContainerMEMonitorableFunctionalTest {
 
         TerminalSession index = new TerminalSession(backing, key -> true);
 
-        TerminalSession.Update fullUpdate = index.poll(Collections.emptySet());
+        Update fullUpdate = poll(index, CraftingIndex.EMPTY);
         assertNotNull(fullUpdate);
         assertTrue(fullUpdate.fullUpdate());
         assertEquals(1, backing.availableStackScans);
 
-        TerminalSession.Update idleUpdate = index.poll(Collections.emptySet());
+        Update idleUpdate = poll(index, CraftingIndex.EMPTY);
         assertNull(idleUpdate);
         assertEquals(2, backing.availableStackScans);
 
         backing.setStored(STICK, 5);
 
-        TerminalSession.Update update = index.poll(Collections.emptySet());
+        Update update = poll(index, CraftingIndex.EMPTY);
         assertNotNull(update);
         assertFalse(update.fullUpdate());
         assertEquals(3, backing.availableStackScans);
@@ -194,7 +231,7 @@ public class ContainerMEMonitorableFunctionalTest {
 
         TerminalSession index = new TerminalSession(backing, key -> true);
         index.attachToStorageGrid(firstGrid);
-        index.poll(Collections.emptySet());
+        poll(index, CraftingIndex.EMPTY);
 
         assertNotNull(firstGrid.watcher);
         index.attachToStorageGrid(secondGrid);
@@ -202,7 +239,7 @@ public class ContainerMEMonitorableFunctionalTest {
         assertNull(firstGrid.watcher);
         assertNotNull(secondGrid.watcher);
 
-        TerminalSession.Update update = index.poll(Collections.emptySet());
+        Update update = poll(index, CraftingIndex.EMPTY);
         assertNotNull(update);
         assertTrue(update.fullUpdate());
         assertEquals(1, update.entries().size());
@@ -220,10 +257,10 @@ public class ContainerMEMonitorableFunctionalTest {
 
         TerminalSession index = new TerminalSession(backing, key -> true);
         index.attachToStorageGrid(storageGrid);
-        index.poll(Collections.emptySet());
+        poll(index, CraftingIndex.EMPTY);
 
         RecordingSink sink = new RecordingSink();
-        assertFalse(index.emitUpdate(Collections.emptySet(), sink));
+        assertFalse(index.emitUpdate(CraftingIndex.EMPTY, sink));
         assertEquals(0, sink.beginCount);
         assertEquals(0, sink.finishCount);
         assertEquals(0, sink.entries.size());
@@ -320,14 +357,46 @@ public class ContainerMEMonitorableFunctionalTest {
         assertFalse(onlyNonplayerCpu.reset);
     }
 
+    private static CraftingIndex.Snapshot craftables(AEKey... keys) {
+        CraftingIndex index = new CraftingIndex();
+        index.replace(Arrays.asList(keys), Collections.emptySet());
+        return index.snapshot();
+    }
+
+    private static @Nullable Update poll(TerminalSession session, CraftingIndex.Snapshot craftables) {
+        RecordingSink sink = new RecordingSink();
+        return session.emitUpdate(craftables, sink) ? new Update(sink.fullUpdate, sink.entries) : null;
+    }
+
+    private static final class Update {
+
+        private final boolean fullUpdate;
+        private final List<TerminalInventoryEntry> entries;
+
+        private Update(boolean fullUpdate, List<TerminalInventoryEntry> entries) {
+            this.fullUpdate = fullUpdate;
+            this.entries = entries;
+        }
+
+        boolean fullUpdate() {
+            return fullUpdate;
+        }
+
+        List<TerminalInventoryEntry> entries() {
+            return entries;
+        }
+    }
+
     private static final class RecordingSink implements TerminalSession.EntrySink {
 
+        private boolean fullUpdate;
         private int beginCount;
         private int finishCount;
         private final List<TerminalInventoryEntry> entries = new ArrayList<>();
 
         @Override
         public void begin(boolean fullUpdate) {
+            this.fullUpdate = fullUpdate;
             this.beginCount++;
         }
 

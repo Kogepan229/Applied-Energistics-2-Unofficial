@@ -52,14 +52,6 @@ final class TransferRouter {
         if (mount.sticky()) stickyMounts--;
     }
 
-    void changed(MountedStorage mount, AEKey key) {
-        routingIndex.changed(mount, key);
-    }
-
-    void changed(MountedStorage mount) {
-        routingIndex.changed(mount);
-    }
-
     boolean hasQueuedOperations() {
         return !this.craftingOutputInterceptorAddQueue.isEmpty()
                 || !this.craftingOutputInterceptorRemoveQueue.isEmpty();

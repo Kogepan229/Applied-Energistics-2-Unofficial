@@ -1,5 +1,6 @@
 package appeng.test.me.storage;
 
+import static appeng.test.me.storage.MonitorTestSupport.snapshot;
 import static org.junit.jupiter.api.Assertions.*;
 
 import net.minecraft.init.Items;
@@ -140,27 +141,22 @@ public class AddonStorageCompatibilityFunctionalTest {
             root.mount(bus, StorageMountOptions.builder().build());
         }
         var monitor = new appeng.me.storage.StorageMonitor(root);
-        root.addChangeListener(monitor);
+
         try {
             assertEquals(10000, monitor.readAmount(water));
-            assertEquals(10000, monitor.copySnapshot().getAmount(water));
+            assertEquals(10000, snapshot(monitor).getAmount(water));
             appeng.api.networking.energy.IEnergySource energy = (amount, mode, multiplier) -> amount;
             for (int i = 0; i < 2; i++) {
                 assertEquals(
                         10000,
-                        appeng.util.Platform.poweredExtraction(
-                                energy,
-                                monitor,
-                                water,
-                                Long.MAX_VALUE,
-                                SOURCE,
-                                Actionable.SIMULATE));
+                        appeng.util.Platform
+                                .poweredExtraction(energy, root, water, Long.MAX_VALUE, SOURCE, Actionable.SIMULATE));
                 assertEquals(10000, cell.readAmount(water));
             }
             assertEquals(
                     10000,
                     appeng.util.Platform
-                            .poweredExtraction(energy, monitor, water, Long.MAX_VALUE, SOURCE, Actionable.MODULATE));
+                            .poweredExtraction(energy, root, water, Long.MAX_VALUE, SOURCE, Actionable.MODULATE));
             assertEquals(0, cell.readAmount(water));
             assertEquals(0, monitor.readAmount(water));
         } finally {
@@ -178,29 +174,29 @@ public class AddonStorageCompatibilityFunctionalTest {
         NetworkStorage root = new NetworkStorage(new MockGrid());
         subnet.mount(cell, StorageMountOptions.priority(0));
         var subMonitor = new appeng.me.storage.StorageMonitor(subnet);
-        subnet.addChangeListener(subMonitor);
+
         for (int i = 0; i < 2; i++) {
             var bus = new appeng.api.storage.StorageBusStorage();
             bus.setConnectedStorage(subnet.getStorageAccess());
             root.mount(bus, StorageMountOptions.builder().build());
         }
         var monitor = new appeng.me.storage.StorageMonitor(root);
-        root.addChangeListener(monitor);
+
         try {
             assertEquals(0, subMonitor.readAmount(water));
-            assertEquals(0, monitor.copySnapshot().getAmount(water));
+            assertEquals(0, snapshot(monitor).getAmount(water));
             for (int cycle = 0; cycle < 3; cycle++) {
-                assertEquals(10000, monitor.insert(water, 10000, SOURCE));
-                assertEquals(10000, monitor.copySnapshot().getAmount(water), "root refill " + cycle);
-                assertEquals(10000, subMonitor.copySnapshot().getAmount(water), "subnet refill " + cycle);
+                assertEquals(10000, root.insert(water, 10000, SOURCE));
+                assertEquals(10000, snapshot(monitor).getAmount(water), "root refill " + cycle);
+                assertEquals(10000, snapshot(subMonitor).getAmount(water), "subnet refill " + cycle);
                 for (int remaining = 9000; remaining >= 0; remaining -= 1000) {
-                    assertEquals(1000, monitor.simulateExtract(water, 1000, SOURCE));
-                    assertEquals(1000, monitor.extract(water, 1000, SOURCE));
+                    assertEquals(1000, root.simulateExtract(water, 1000, SOURCE));
+                    assertEquals(1000, root.extract(water, 1000, SOURCE));
                     assertEquals(remaining, cell.readAmount(water), "cell remaining");
                     assertEquals(remaining, subnet.readAmount(water), "subnet remaining");
                     assertEquals(remaining, root.readAmount(water), "root remaining");
-                    assertEquals(remaining, monitor.copySnapshot().getAmount(water), "root monitor remaining");
-                    assertEquals(remaining, subMonitor.copySnapshot().getAmount(water), "subnet monitor remaining");
+                    assertEquals(remaining, snapshot(monitor).getAmount(water), "root monitor remaining");
+                    assertEquals(remaining, snapshot(subMonitor).getAmount(water), "subnet monitor remaining");
                     StorageUpdateCoordinator.publish();
                 }
             }
@@ -220,25 +216,20 @@ public class AddonStorageCompatibilityFunctionalTest {
         var adapter = new appeng.api.storage.KeyTypeStorageView(
                 type -> type == AEKeyType.items() || type == AEKeyType.fluids() ? cell : null,
                 new net.minecraft.util.ChatComponentText("Fluid Interface channels"));
-        var monitor = new appeng.me.storage.StorageMonitor(adapter);
-        try {
-            long listed = monitor.copySnapshot().getAmount(water);
-            long extracted = monitor.extract(water, listed, SOURCE);
-            long remaining = monitor.readAmount(water);
-            assertAll(
-                    () -> assertEquals(10000, listed, "listed quantity"),
-                    () -> assertEquals(listed, extracted, "extract full displayed quantity"),
-                    () -> assertEquals(0, remaining, "no phantom remainder"));
-        } finally {
-            monitor.close();
-        }
+        long listed = adapter.copySnapshot().getAmount(water);
+        long extracted = adapter.extract(water, listed, SOURCE);
+        long remaining = adapter.readAmount(water);
+        assertAll(
+                () -> assertEquals(10000, listed, "listed quantity"),
+                () -> assertEquals(listed, extracted, "extract full displayed quantity"),
+                () -> assertEquals(0, remaining, "no phantom remainder"));
     }
 
     @Test
     void mainNetworkFluidCellsRemainExtractableAfterHalfIsRemoved() throws Exception {
         NetworkStorage network = new NetworkStorage(new MockGrid());
         var monitor = new appeng.me.storage.StorageMonitor(network);
-        network.addChangeListener(monitor);
+
         AEKey water = AEFluidKey.of(new FluidStack(FluidRegistry.WATER, 1));
         java.util.List<appeng.me.storage.FluidCellInventory> cells = new java.util.ArrayList<>();
         for (int i = 0; i < 2; i++) {
@@ -250,10 +241,10 @@ public class AddonStorageCompatibilityFunctionalTest {
             network.mount(cell, StorageMountOptions.priority(i));
         }
         try {
-            assertEquals(20000, monitor.copySnapshot().getAmount(water));
+            assertEquals(20000, snapshot(monitor).getAmount(water));
             assertEquals(10000, network.simulateExtract(water, 10000, SOURCE));
             assertEquals(10000, network.extract(water, 10000, SOURCE));
-            assertEquals(10000, monitor.copySnapshot().getAmount(water));
+            assertEquals(10000, snapshot(monitor).getAmount(water));
             StorageUpdateCoordinator.publish();
             assertEquals(10000, network.simulateExtract(water, Long.MAX_VALUE, SOURCE));
             appeng.api.networking.energy.IEnergySource energy = (amount, mode, multiplier) -> amount;
@@ -261,7 +252,7 @@ public class AddonStorageCompatibilityFunctionalTest {
                     10000,
                     appeng.util.Platform
                             .poweredExtraction(energy, network, water, Long.MAX_VALUE, SOURCE, Actionable.MODULATE));
-            assertEquals(0, monitor.copySnapshot().getAmount(water));
+            assertEquals(0, snapshot(monitor).getAmount(water));
             for (var cell : cells) assertEquals(0, cell.readAmount(water));
         } finally {
             monitor.close();
@@ -288,21 +279,21 @@ public class AddonStorageCompatibilityFunctionalTest {
             assertEquals(original, tag, "read must preserve saved NBT");
             NetworkStorage network = new NetworkStorage(new MockGrid());
             var monitor = new appeng.me.storage.StorageMonitor(network);
-            network.addChangeListener(monitor);
+
             try {
-                assertEquals(0, monitor.copySnapshot().getAmount(water));
+                assertEquals(0, snapshot(monitor).getAmount(water));
                 network.mount(cell, StorageMountOptions.priority(0));
                 assertEquals(stored, cell.readAmount(water), "initial cell quantity");
-                assertEquals(stored, monitor.copySnapshot().getAmount(water), "initial listing");
+                assertEquals(stored, snapshot(monitor).getAmount(water), "initial listing");
                 assertEquals(stored / 2, network.extract(water, stored / 2, SOURCE));
-                assertEquals(stored / 2, monitor.copySnapshot().getAmount(water), "half left");
+                assertEquals(stored / 2, snapshot(monitor).getAmount(water), "half left");
                 assertEquals(stored / 2, network.simulateExtract(water, Long.MAX_VALUE, SOURCE));
                 assertEquals(stored / 2, network.extract(water, Long.MAX_VALUE, SOURCE));
-                assertEquals(0, monitor.copySnapshot().getAmount(water));
+                assertEquals(0, snapshot(monitor).getAmount(water));
                 assertEquals(12345, network.insert(water, 12345, SOURCE));
-                assertEquals(12345, monitor.copySnapshot().getAmount(water), "newly inserted quantity");
+                assertEquals(12345, snapshot(monitor).getAmount(water), "newly inserted quantity");
                 assertEquals(12345, network.extract(water, Long.MAX_VALUE, SOURCE));
-                assertEquals(0, monitor.copySnapshot().getAmount(water));
+                assertEquals(0, snapshot(monitor).getAmount(water));
             } finally {
                 monitor.close();
                 network.close();

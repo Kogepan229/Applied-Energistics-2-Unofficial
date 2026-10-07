@@ -1,5 +1,6 @@
 package appeng.test.me.storage;
 
+import static appeng.test.me.storage.MonitorTestSupport.snapshot;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.ArrayList;
@@ -188,7 +189,7 @@ public class ManagedStorageFunctionalTest {
         NetworkStorage network = network();
         network.mount(cell, StorageMountOptions.priority(0));
         StorageMonitor monitor = new StorageMonitor(network);
-        network.addChangeListener(monitor);
+
         List<Long> updates = new ArrayList<>();
         monitor.createStackWatcher(new appeng.api.networking.storage.IStackWatcherHost() {
 
@@ -204,7 +205,7 @@ public class ManagedStorageFunctionalTest {
                 }
             }
         }).watch(A);
-        monitor.copySnapshot();
+        snapshot(monitor);
         cell.insert(A, 5, SOURCE);
         assertEquals(5, monitor.readAmount(A));
         assertTrue(updates.isEmpty());

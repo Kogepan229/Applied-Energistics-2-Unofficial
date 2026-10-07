@@ -208,6 +208,11 @@ public class TileChest extends AENetworkPowerTile
         return storage == null ? null : storage.exposedStorage;
     }
 
+    public @Nullable StorageCell getStorageCell() {
+        CachedCellStorage storage = this.getCachedStorage();
+        return storage == null ? null : storage.cell;
+    }
+
     public StorageCell getStorageCell(final IAEStackType<?> type) throws ChestNoHandler {
         CachedCellStorage storage = this.getCachedStorage();
         if (storage != null && storage.type == type) {
@@ -760,9 +765,9 @@ public class TileChest extends AENetworkPowerTile
         this.recordMonitorableFullDirty();
     }
 
-    private void recordMonitorableExactDelta(AEKey key, long delta) {
-        if (!this.suppressMonitorableStorageChanges && delta != 0) {
-            ((ChestMonitorableStorage) this.monitorableStorage).recordExactDelta(key, delta);
+    private void recordMonitorableKeyChange(AEKey key) {
+        if (!this.suppressMonitorableStorageChanges) {
+            ((ChestMonitorableStorage) this.monitorableStorage).recordDirtyKey(key);
         }
     }
 
@@ -797,7 +802,7 @@ public class TileChest extends AENetworkPowerTile
                 TileChest.this.suppressMonitorableStorageChanges = false;
             }
             if (!context.isSimulation() && inserted > 0) {
-                recordExactDelta(what, inserted);
+                recordDirtyKey(what);
             }
             return inserted;
         }
@@ -818,7 +823,7 @@ public class TileChest extends AENetworkPowerTile
                 TileChest.this.suppressMonitorableStorageChanges = false;
             }
             if (!context.isSimulation() && extracted > 0) {
-                recordExactDelta(what, -extracted);
+                recordDirtyKey(what);
             }
             return extracted;
         }
@@ -847,10 +852,10 @@ public class TileChest extends AENetworkPowerTile
             return new ChatComponentText("ME Chest");
         }
 
-        private void recordExactDelta(AEKey key, long delta) {
+        private void recordDirtyKey(AEKey key) {
             StorageChangeSink sink = this.changeSink;
-            if (sink != null && delta != 0) {
-                sink.recordExactDelta(key, delta);
+            if (sink != null) {
+                sink.recordDirtyKey(key);
             }
         }
 
@@ -931,7 +936,7 @@ public class TileChest extends AENetworkPowerTile
             long inserted = super.routeInsert(what, amount, src, context);
             if (!context.isSimulation() && inserted > 0) {
                 TileChest.this.postCellChange();
-                TileChest.this.recordMonitorableExactDelta(what, inserted);
+                TileChest.this.recordMonitorableKeyChange(what);
             }
             return inserted;
         }
@@ -944,7 +949,7 @@ public class TileChest extends AENetworkPowerTile
             long extracted = super.routeExtract(what, amount, src, context);
             if (!context.isSimulation() && extracted > 0) {
                 TileChest.this.postCellChange();
-                TileChest.this.recordMonitorableExactDelta(what, -extracted);
+                TileChest.this.recordMonitorableKeyChange(what);
             }
             return extracted;
         }

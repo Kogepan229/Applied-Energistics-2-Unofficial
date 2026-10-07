@@ -1,7 +1,5 @@
 package appeng.container.implementations;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -12,6 +10,9 @@ import appeng.api.networking.storage.IStackWatcher;
 import appeng.api.networking.storage.IStackWatcherHost;
 import appeng.api.networking.storage.IStorageGrid;
 import appeng.api.stacks.AEKey;
+import appeng.api.stacks.KeyCounter;
+import appeng.api.storage.CraftingIndex;
+import appeng.api.storage.InventorySnapshot;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.data.TerminalInventoryEntry;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
@@ -23,12 +24,11 @@ final class TerminalSession implements IStackWatcherHost {
     private final Predicate<AEKey> isVisible;
     private final IncrementalUpdateHelper updateHelper = new IncrementalUpdateHelper();
     private final ObjectOpenHashSet<AEKey> dirtyKeys = new ObjectOpenHashSet<>();
-    private Set<AEKey> previousCraftables = java.util.Collections.emptySet();
 
     private @Nullable IStorageGrid storageGrid;
-    private appeng.api.storage.CraftingIndex.@Nullable Snapshot lastCraftingSnapshot;
+    private CraftingIndex.Snapshot lastCraftingSnapshot = CraftingIndex.EMPTY;
     private @Nullable IStackWatcher watcher;
-    private appeng.api.storage.InventorySnapshot previousAvailableStacks = appeng.api.storage.InventorySnapshot.empty();
+    private InventorySnapshot previousAvailableStacks = InventorySnapshot.empty();
 
     TerminalSession(MEStorage inventory, Predicate<AEKey> isVisible) {
         this.inventory = inventory;
@@ -55,84 +55,53 @@ final class TerminalSession implements IStackWatcherHost {
 
     void reset() {
         this.updateHelper.reset();
-        this.lastCraftingSnapshot = null;
-        this.previousAvailableStacks = appeng.api.storage.InventorySnapshot.empty();
-        this.previousCraftables = java.util.Collections.emptySet();
+        this.lastCraftingSnapshot = CraftingIndex.EMPTY;
+        this.previousAvailableStacks = InventorySnapshot.empty();
         this.dirtyKeys.clear();
     }
 
-    @Nullable
-    Update poll(Set<AEKey> craftables) {
-        TerminalEntryCollector collector = new TerminalEntryCollector();
-        return this.emitUpdate(craftables, collector) ? new Update(collector.fullUpdate, collector.entries) : null;
-    }
-
-    boolean emitUpdate(appeng.api.storage.CraftingIndex.Snapshot snapshot, EntrySink sink) {
-        boolean changed = this.lastCraftingSnapshot != snapshot;
-        boolean emitted = emitUpdate(snapshot.keys(), sink, changed, true);
-        this.lastCraftingSnapshot = snapshot;
-        return emitted;
-    }
-
-    boolean emitUpdate(Set<AEKey> craftables, EntrySink sink) {
-        this.lastCraftingSnapshot = null;
-        return emitUpdate(craftables, sink, true, false);
-    }
-
-    private boolean emitUpdate(Set<AEKey> craftables, EntrySink sink, boolean craftingChanged,
-            boolean immutableCraftables) {
+    boolean emitUpdate(CraftingIndex.Snapshot snapshot, EntrySink sink) {
         boolean fullUpdate = this.updateHelper.isFullUpdate();
-        appeng.api.storage.InventorySnapshot availableStacks = null;
+        Set<AEKey> craftables = snapshot.keys();
 
-        if (fullUpdate) {
-            availableStacks = this.usesCachedInventory() ? null : this.inventory.copySnapshot();
-        } else if (this.usesCachedInventory()) {
+        if (this.storageGrid == null) {
+            InventorySnapshot current = this.inventory.copySnapshot();
+            if (!fullUpdate) {
+                this.queueCounterChanges(current, this.previousAvailableStacks);
+                this.queueCounterChanges(this.previousAvailableStacks, current);
+            }
+            this.previousAvailableStacks = current;
+        } else if (!fullUpdate) {
             this.queueDirtyKeyChanges();
-            if (craftingChanged) this.queueCraftableChanges(craftables);
-            if (this.updateHelper.hasChanges()) {
-                availableStacks = this.usesCachedInventory() ? null : this.inventory.copySnapshot();
-            }
-        } else {
-            availableStacks = this.usesCachedInventory() ? null : this.inventory.copySnapshot();
-            this.queueCounterChanges(availableStacks, this.previousAvailableStacks);
-            this.queueCounterChanges(this.previousAvailableStacks, availableStacks);
-            if (craftingChanged) this.queueCraftableChanges(craftables);
         }
-
+        if (!fullUpdate && this.lastCraftingSnapshot != snapshot) {
+            this.queueSetChanges(craftables, this.lastCraftingSnapshot.keys());
+            this.queueSetChanges(this.lastCraftingSnapshot.keys(), craftables);
+        }
         this.dirtyKeys.clear();
-        if (!fullUpdate && !this.updateHelper.hasChanges()) {
-            if (craftingChanged) this.rememberCraftables(craftables, immutableCraftables);
-            if (!this.usesCachedInventory() && availableStacks != null) {
-                this.previousAvailableStacks = availableStacks;
-            }
-            return false;
-        }
+        this.lastCraftingSnapshot = snapshot;
+        if (!fullUpdate && !this.updateHelper.hasChanges()) return false;
 
-        if (availableStacks == null) {
-            availableStacks = this.usesCachedInventory() ? null : this.inventory.copySnapshot();
-        }
-
-        this.emitBatch(fullUpdate, availableStacks, craftables, sink);
+        InventorySnapshot amounts = this.storageGrid == null ? this.previousAvailableStacks
+                : this.captureNetworkAmounts(this.storageGrid, fullUpdate);
+        this.emitBatch(fullUpdate, amounts, craftables, sink);
         this.updateHelper.commitChanges();
-        if (craftingChanged) this.rememberCraftables(craftables, immutableCraftables);
-        if (!this.usesCachedInventory()) {
-            this.previousAvailableStacks = availableStacks;
-        }
         return true;
     }
 
-    List<TerminalInventoryEntry> createFullEntries(Set<AEKey> craftables) {
-        TerminalEntryCollector collector = new TerminalEntryCollector();
-        this.emitFullEntries(craftables, collector);
-        return collector.entries;
+    void emitFullEntries(CraftingIndex.Snapshot snapshot, EntrySink sink) {
+        InventorySnapshot amounts = this.storageGrid == null ? this.inventory.copySnapshot()
+                : this.storageGrid.copySnapshot();
+        this.emitBatch(true, amounts, snapshot.keys(), sink);
     }
 
-    void emitFullEntries(appeng.api.storage.CraftingIndex.Snapshot snapshot, EntrySink sink) {
-        emitFullEntries(snapshot.keys(), sink);
-    }
-
-    void emitFullEntries(Set<AEKey> craftables, EntrySink sink) {
-        this.emitBatch(true, this.getAvailableStacks(), craftables, sink);
+    private InventorySnapshot captureNetworkAmounts(IStorageGrid grid, boolean fullUpdate) {
+        if (fullUpdate) return grid.copySnapshot();
+        KeyCounter changed = new KeyCounter();
+        for (AEKey key : this.updateHelper) {
+            if (this.isVisible.test(key)) changed.set(key, grid.readAmount(key));
+        }
+        return new InventorySnapshot(changed);
     }
 
     @Override
@@ -154,14 +123,6 @@ final class TerminalSession implements IStackWatcherHost {
         }
     }
 
-    private boolean usesCachedInventory() {
-        return this.storageGrid != null;
-    }
-
-    private appeng.api.storage.@Nullable InventorySnapshot getAvailableStacks() {
-        return usesCachedInventory() ? null : inventory.copySnapshot();
-    }
-
     private void queueDirtyKeyChanges() {
         for (AEKey key : this.dirtyKeys) {
             if (this.isVisible.test(key)) {
@@ -170,17 +131,11 @@ final class TerminalSession implements IStackWatcherHost {
         }
     }
 
-    private void queueCounterChanges(appeng.api.storage.InventorySnapshot left,
-            appeng.api.storage.InventorySnapshot right) {
+    private void queueCounterChanges(InventorySnapshot left, InventorySnapshot right) {
         left.visitAmounts(
                 (key, amount) -> {
                     if (this.isVisible.test(key) && amount != right.getAmount(key)) this.updateHelper.addChange(key);
                 });
-    }
-
-    private void queueCraftableChanges(Set<AEKey> craftables) {
-        this.queueSetChanges(craftables, this.previousCraftables);
-        this.queueSetChanges(this.previousCraftables, craftables);
     }
 
     private void queueSetChanges(Set<AEKey> left, Set<AEKey> right) {
@@ -191,27 +146,16 @@ final class TerminalSession implements IStackWatcherHost {
         }
     }
 
-    private void emitBatch(boolean fullUpdate, appeng.api.storage.@Nullable InventorySnapshot availableStacks,
-            Set<AEKey> craftables, EntrySink sink) {
-        // Capture quantities before invoking the sink, which may itself change storage.
-        if (availableStacks == null) {
-            IStorageGrid grid = java.util.Objects.requireNonNull(storageGrid);
-            if (fullUpdate) availableStacks = grid.copySnapshot();
-            else {
-                appeng.api.stacks.KeyCounter changed = new appeng.api.stacks.KeyCounter();
-                for (AEKey key : this.updateHelper) {
-                    if (this.isVisible.test(key)) changed.set(key, grid.readAmount(key));
-                }
-                availableStacks = new appeng.api.storage.InventorySnapshot(changed);
-            }
-        }
+    private void emitBatch(boolean fullUpdate, InventorySnapshot availableStacks, Set<AEKey> craftables,
+            EntrySink sink) {
+        // Quantities and craftability are frozen before the sink can mutate storage or the crafting index.
         sink.begin(fullUpdate);
         emitTerminalEntries(fullUpdate, availableStacks, craftables, sink);
         sink.finish();
     }
 
-    private void emitTerminalEntries(boolean fullUpdate, appeng.api.storage.InventorySnapshot availableStacks,
-            Set<AEKey> craftables, EntrySink sink) {
+    private void emitTerminalEntries(boolean fullUpdate, InventorySnapshot availableStacks, Set<AEKey> craftables,
+            EntrySink sink) {
         if (fullUpdate) {
             availableStacks.visitAmounts(
                     (key, amount) -> {
@@ -232,7 +176,7 @@ final class TerminalSession implements IStackWatcherHost {
         }
     }
 
-    private TerminalInventoryEntry createTerminalEntry(AEKey key, appeng.api.storage.InventorySnapshot availableStacks,
+    private TerminalInventoryEntry createTerminalEntry(AEKey key, InventorySnapshot availableStacks,
             Set<AEKey> craftables, boolean forceKey) {
         long storedAmount = availableStacks.getAmount(key);
         boolean craftable = craftables.contains(key);
@@ -245,29 +189,6 @@ final class TerminalSession implements IStackWatcherHost {
         return new TerminalInventoryEntry(serial, sentKey, Math.max(0, storedAmount), craftable);
     }
 
-    private void rememberCraftables(Set<AEKey> craftables, boolean immutable) {
-        this.previousCraftables = immutable ? craftables : new ObjectOpenHashSet<>(craftables);
-    }
-
-    static final class Update {
-
-        private final boolean fullUpdate;
-        private final List<TerminalInventoryEntry> entries;
-
-        private Update(boolean fullUpdate, List<TerminalInventoryEntry> entries) {
-            this.fullUpdate = fullUpdate;
-            this.entries = entries;
-        }
-
-        boolean fullUpdate() {
-            return this.fullUpdate;
-        }
-
-        List<TerminalInventoryEntry> entries() {
-            return this.entries;
-        }
-    }
-
     interface EntrySink {
 
         void begin(boolean fullUpdate);
@@ -277,22 +198,4 @@ final class TerminalSession implements IStackWatcherHost {
         void finish();
     }
 
-    private static final class TerminalEntryCollector implements EntrySink {
-
-        private boolean fullUpdate;
-        private final List<TerminalInventoryEntry> entries = new ArrayList<>();
-
-        @Override
-        public void begin(boolean fullUpdate) {
-            this.fullUpdate = fullUpdate;
-        }
-
-        @Override
-        public void accept(TerminalInventoryEntry entry) {
-            this.entries.add(entry);
-        }
-
-        @Override
-        public void finish() {}
-    }
 }

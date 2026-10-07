@@ -24,7 +24,7 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 
-/** Local cell presence only. Opaque ports and network links always remain eligible for a live transfer. */
+/** Only opt-in cell presence is indexed. Other storage always remains eligible for a live transfer. */
 @NullMarked
 final class LocalRoutingIndex {
 
@@ -36,17 +36,13 @@ final class LocalRoutingIndex {
     private final Object2ObjectOpenHashMap<AEKey, NavigableSet<MountedStorage>> present = new Object2ObjectOpenHashMap<>();
     private final Object2ObjectOpenHashMap<AEKey, Int2ObjectOpenHashMap<NavigableSet<MountedStorage>>> preferredPresent = new Object2ObjectOpenHashMap<>();
     private final Int2ObjectOpenHashMap<NavigableSet<MountedStorage>> preferredDynamic = new Int2ObjectOpenHashMap<>();
-    private int deferredCells;
     private @Nullable State pendingHead;
     private @Nullable State pendingTail;
 
     void mount(MountedStorage mount) {
-        if (mount.storage() instanceof StorageCell cell) {
-            State state = new State(mount);
+        if (mount.storage() instanceof StorageCellRouting cell) {
+            State state = new State(mount, cell);
             cells.put(mount, state);
-            if (cell instanceof StorageCellRouting routing)
-                state.presenceSubscription = routing.subscribePresence(state);
-            else deferredCells++;
             cellMounts.computeIfAbsent(cell, ignored -> new ArrayList<>(1)).add(mount);
             enqueue(state);
         } else dynamic.add(mount);
@@ -70,33 +66,12 @@ final class LocalRoutingIndex {
         State state = cells.remove(mount);
         if (state == null) return;
         state.active = false;
-        if (state.presenceSubscription != null) state.presenceSubscription.close();
-        else deferredCells--;
+        state.presenceSubscription.close();
         removePending(state);
         List<MountedStorage> mounts = cellMounts.get((StorageCell) mount.storage());
         mounts.remove(mount);
         if (mounts.isEmpty()) cellMounts.remove((StorageCell) mount.storage());
         for (AEKey key : state.keys) remove(key, mount);
-    }
-
-    void changed(MountedStorage mount, AEKey key) {
-        State state = cells.get(mount);
-        if (state != null && state.presenceSubscription == null) {
-            if (!state.full) {
-                if (state.dirty == null) state.dirty = new ObjectOpenHashSet<>();
-                state.dirty.add(key);
-            }
-            enqueue(state);
-        }
-    }
-
-    void changed(MountedStorage mount) {
-        State state = cells.get(mount);
-        if (state != null && state.presenceSubscription == null) {
-            state.full = true;
-            state.dirty = null;
-            enqueue(state);
-        }
     }
 
     private void enqueue(State state) {
@@ -121,9 +96,8 @@ final class LocalRoutingIndex {
 
     void resolve() {
         if (cells.isEmpty()) return;
-        // Opt-in cells synchronously maintain presence, independently of quantity publication.
-        // Other cell implementations still use the deferred MountableStorage contract.
-        if (deferredCells > 0) StorageUpdateCoordinator.flush();
+        // Synchronous presence notifications keep candidates current without committing quantity changes.
+        // Cells without that capability are queried live through the dynamic candidate sets.
         while (pendingHead != null) {
             State state = pendingHead;
             removePending(state);
@@ -355,7 +329,7 @@ final class LocalRoutingIndex {
 
     private final class State implements StorageCellRouting.PresenceListener {
 
-        private @Nullable Subscription presenceSubscription;
+        private final Subscription presenceSubscription;
         final MountedStorage mount;
         final ObjectOpenHashSet<AEKey> keys = new ObjectOpenHashSet<>();
         @Nullable
@@ -379,8 +353,9 @@ final class LocalRoutingIndex {
             enqueue(this);
         }
 
-        State(MountedStorage mount) {
+        State(MountedStorage mount, StorageCellRouting cell) {
             this.mount = mount;
+            this.presenceSubscription = cell.subscribePresence(this);
         }
     }
 }

@@ -1,5 +1,6 @@
 package appeng.test.me.storage;
 
+import static appeng.test.me.storage.MonitorTestSupport.snapshot;
 import static org.junit.jupiter.api.Assertions.*;
 
 import net.minecraft.init.Items;
@@ -155,18 +156,19 @@ class ExternalPollingFunctionalTest {
     }
 
     @Test
-    void standaloneMonitorExplicitPollingAndInvalidationUpdatesCachedQuantities() {
+    void networkMonitorTracksExplicitExternalPolling() {
         InventoryBasic inventory = new InventoryBasic("standalone", false, 1);
         inventory.setInventorySlotContents(0, new ItemStack(Items.stick, 4));
         var source = new CountingStorage(inventory);
-        var monitor = new appeng.me.storage.StorageMonitor(source);
+        NetworkStorage network = network();
+        network.mount(source, StorageMountOptions.priority(0));
+        var monitor = new appeng.me.storage.StorageMonitor(network);
         try {
-            assertEquals(4, monitor.copySnapshot().getAmount(KEY));
+            assertEquals(4, snapshot(monitor).getAmount(KEY));
             inventory.setInventorySlotContents(0, new ItemStack(Items.stick, 9));
             StorageUpdateCoordinator.pollExternal(source);
-            monitor.invalidateCache();
             assertEquals(9, monitor.readAmount(KEY));
-            assertEquals(9, monitor.copySnapshot().getAmount(KEY));
+            assertEquals(9, snapshot(monitor).getAmount(KEY));
         } finally {
             monitor.close();
         }
@@ -224,9 +226,9 @@ class ExternalPollingFunctionalTest {
         }
 
         @Override
-        public TickRateModulation onTick(StorageChangeSink changes) {
+        public TickRateModulation onTick() {
             polls++;
-            TickRateModulation result = delegate.onTick(changes);
+            TickRateModulation result = delegate.onTick();
             return result;
         }
     }

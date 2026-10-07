@@ -1,5 +1,6 @@
 package appeng.test.me.storage;
 
+import static appeng.test.me.storage.MonitorTestSupport.snapshot;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.HashSet;
@@ -27,7 +28,6 @@ import appeng.api.networking.storage.IStorageAmountWatcherHost;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
-import appeng.api.storage.DelegatingMEStorage;
 import appeng.api.storage.DelegatingMountableStorage;
 import appeng.api.storage.MEStorage;
 import appeng.api.storage.MountableStorage;
@@ -44,7 +44,6 @@ import appeng.items.storage.ItemVoidStorageCell;
 import appeng.me.storage.CellInventory;
 import appeng.me.storage.CreativeCellInventory;
 import appeng.me.storage.NetworkStorage;
-import appeng.me.storage.NullMEStorage;
 import appeng.me.storage.StorageMonitor;
 import appeng.me.storage.VoidCellInventory;
 import appeng.test.mockme.MockGrid;
@@ -64,7 +63,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        assertEquals(10, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(10, snapshot(monitor).getAmount(KEY));
         assertEquals(1, backingStorage.scans);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         assertEquals(10, host.lastAmount);
@@ -88,7 +87,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -106,11 +105,11 @@ public class StorageMonitorFunctionalTest {
     @Test
     public void cancelledExactDeltasDoNotNotifyAndAllowTheNextUpdate() {
         MutableStorage backingStorage = new MutableStorage(10);
-        StorageMonitor monitor = new StorageMonitor(backingStorage);
+        StorageMonitor monitor = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(backingStorage));
         RecordingWatcherHost host = watchKey(monitor, KEY);
         RecordingAmountWatcherHost amountHost = new RecordingAmountWatcherHost();
         monitor.createAmountWatcher(amountHost).watchExactAmount(KEY);
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
         amountHost.resetNotifications();
@@ -143,7 +142,7 @@ public class StorageMonitorFunctionalTest {
         MutableStorage backingStorage = new MutableStorage(10);
         StorageMonitor[] monitor = new StorageMonitor[1];
         boolean[] invalidateOnRead = { false };
-        monitor[0] = new StorageMonitor(new DelegatingMEStorage(backingStorage) {
+        monitor[0] = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(backingStorage) {
 
             @Override
             public long readAmount(AEKey key) {
@@ -154,13 +153,13 @@ public class StorageMonitorFunctionalTest {
                 return super.readAmount(key);
             }
         });
-        monitor[0].copySnapshot();
+        snapshot(monitor[0]);
 
         backingStorage.amount = 20;
         monitor[0].onDirtyKey(KEY);
         invalidateOnRead[0] = true;
 
-        assertEquals(20, monitor[0].copySnapshot().getAmount(KEY));
+        assertEquals(20, snapshot(monitor[0]).getAmount(KEY));
         assertEquals(2, backingStorage.scans);
         assertEquals(2, monitor[0].getFullRebuildCount());
         assertEquals(0, monitor[0].getPendingDirtyKeyCount());
@@ -171,7 +170,7 @@ public class StorageMonitorFunctionalTest {
         MutableStorage backingStorage = new MutableStorage(10);
         StorageMonitor[] monitor = new StorageMonitor[1];
         boolean[] changeAfterVisit = { false };
-        monitor[0] = new StorageMonitor(new DelegatingMEStorage(backingStorage) {
+        monitor[0] = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(backingStorage) {
 
             @Override
             public void visitAmounts(appeng.api.storage.AmountVisitor sink) {
@@ -183,11 +182,11 @@ public class StorageMonitorFunctionalTest {
                 }
             }
         });
-        monitor[0].copySnapshot();
+        snapshot(monitor[0]);
         monitor[0].invalidateCache();
         changeAfterVisit[0] = true;
 
-        assertEquals(10, monitor[0].copySnapshot().getAmount(KEY));
+        assertEquals(10, snapshot(monitor[0]).getAmount(KEY));
         assertEquals(1, monitor[0].getPendingExactDeltaKeyCount());
         assertEquals(20, monitor[0].readAmount(KEY));
         assertEquals(0, monitor[0].getPendingExactDeltaKeyCount());
@@ -201,7 +200,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -221,13 +220,13 @@ public class StorageMonitorFunctionalTest {
 
     @Test
     public void singleWatcherCanWatchMultipleStackKeys() {
-        StorageMonitor monitor = new StorageMonitor(new MutableStorage(0));
+        StorageMonitor monitor = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(new MutableStorage(0)));
         RecordingWatcherHost host = new RecordingWatcherHost();
         IStackWatcher watcher = monitor.createStackWatcher(host);
         watcher.watch(KEY);
         watcher.watch(OTHER_KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -243,14 +242,14 @@ public class StorageMonitorFunctionalTest {
 
     @Test
     public void unwatchRemovesOnlyThatKeySubscription() {
-        StorageMonitor monitor = new StorageMonitor(new MutableStorage(0));
+        StorageMonitor monitor = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(new MutableStorage(0)));
         RecordingWatcherHost host = new RecordingWatcherHost();
         IStackWatcher watcher = monitor.createStackWatcher(host);
         watcher.watch(KEY);
         watcher.watch(OTHER_KEY);
         watcher.unwatch(OTHER_KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -267,7 +266,7 @@ public class StorageMonitorFunctionalTest {
     @Test
     public void fullDirtyKeyedWatcherInitialTickResolvesIndexedStorageWithoutFullRescan() {
         MutableStorage backingStorage = new MutableStorage(10);
-        StorageMonitor monitor = new StorageMonitor(backingStorage);
+        StorageMonitor monitor = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(backingStorage));
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
@@ -293,14 +292,14 @@ public class StorageMonitorFunctionalTest {
     @Test
     public void fullDirtyKeyedWatcherDemandReadStillBuildsCompleteList() {
         MutableStorage backingStorage = new MutableStorage(10);
-        StorageMonitor monitor = new StorageMonitor(backingStorage);
+        StorageMonitor monitor = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(backingStorage));
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
-        assertEquals(10, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(10, snapshot(monitor).getAmount(KEY));
 
         assertEquals(1, backingStorage.scans);
         assertEquals(0, host.notifications);
@@ -311,7 +310,7 @@ public class StorageMonitorFunctionalTest {
     @Test
     public void fullDirtyExactAmountDemandReadResolvesOnlyRequestedKey() {
         MutableStorage backingStorage = new MutableStorage(10);
-        StorageMonitor monitor = new StorageMonitor(backingStorage);
+        StorageMonitor monitor = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(backingStorage));
 
         assertEquals(10, monitor.readAmount(KEY));
 
@@ -322,7 +321,7 @@ public class StorageMonitorFunctionalTest {
     @Test
     public void fullDirtyKeyedWatcherOnIndexedStorageResolvesWatchedKey() {
         NonIndexedMutableStorage backingStorage = new NonIndexedMutableStorage(10);
-        StorageMonitor monitor = new StorageMonitor(backingStorage);
+        StorageMonitor monitor = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(backingStorage));
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
@@ -336,7 +335,7 @@ public class StorageMonitorFunctionalTest {
     @Test
     public void fullDirtyExactAmountWatcherResolvesIndexedStorageWithoutFullRescan() {
         MutableStorage backingStorage = new MutableStorage(10);
-        StorageMonitor monitor = new StorageMonitor(backingStorage);
+        StorageMonitor monitor = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(backingStorage));
         RecordingAmountWatcherHost host = new RecordingAmountWatcherHost();
         IStorageAmountWatcher watcher = monitor.createAmountWatcher(host);
         watcher.watchExactAmount(KEY);
@@ -360,7 +359,7 @@ public class StorageMonitorFunctionalTest {
         IStorageAmountWatcher watcher = monitor.createAmountWatcher(host);
         watcher.watchExactAmount(KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -377,7 +376,7 @@ public class StorageMonitorFunctionalTest {
     @Test
     public void fullDirtyAmountWatcherRebuildsCompleteIndex() {
         MutableStorage backingStorage = new MutableStorage(10);
-        StorageMonitor monitor = new StorageMonitor(backingStorage);
+        StorageMonitor monitor = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(backingStorage));
         RecordingAmountWatcherHost host = new RecordingAmountWatcherHost();
         IStorageAmountWatcher watcher = monitor.createAmountWatcher(host);
         watcher.watchTypeAmount(new appeng.util.AEStackTypeFilter(), Long.MAX_VALUE);
@@ -407,7 +406,7 @@ public class StorageMonitorFunctionalTest {
     @Test
     public void amountSubscriptionOverwriteRemovesOldAggregateWatch() {
         MutableStorage backingStorage = new MutableStorage(10);
-        StorageMonitor monitor = new StorageMonitor(backingStorage);
+        StorageMonitor monitor = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(backingStorage));
         RecordingAmountWatcherHost host = new RecordingAmountWatcherHost();
         IStorageAmountWatcher watcher = monitor.createAmountWatcher(host);
         watcher.watchTypeAmount(new appeng.util.AEStackTypeFilter(), Long.MAX_VALUE);
@@ -436,7 +435,7 @@ public class StorageMonitorFunctionalTest {
     @Test
     public void fullDirtyExactChangeReprobesWatchedKeyWithoutFullRescan() {
         MutableStorage backingStorage = new MutableStorage(10);
-        StorageMonitor monitor = new StorageMonitor(backingStorage);
+        StorageMonitor monitor = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(backingStorage));
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
         backingStorage.amount = 12;
@@ -492,7 +491,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        assertEquals(10, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(10, snapshot(monitor).getAmount(KEY));
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -518,7 +517,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -540,7 +539,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         watchAll(monitor);
 
-        assertEquals(10, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(10, snapshot(monitor).getAmount(KEY));
 
         assertEquals(1, monitor.getFullRebuildCount());
         assertEquals(1, monitor.getLastFullRebuildKeyCount());
@@ -559,10 +558,10 @@ public class StorageMonitorFunctionalTest {
     @Test
     public void dirtyKeyResolvesIndexedStorageWithoutFullRescan() {
         MutableStorage backingStorage = new MutableStorage(10);
-        StorageMonitor monitor = new StorageMonitor(backingStorage);
+        StorageMonitor monitor = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(backingStorage));
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        assertEquals(10, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(10, snapshot(monitor).getAmount(KEY));
         assertEquals(1, backingStorage.scans);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
@@ -576,7 +575,7 @@ public class StorageMonitorFunctionalTest {
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
         assertEquals(1, backingStorage.scans);
-        assertEquals(15, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(15, snapshot(monitor).getAmount(KEY));
         assertEquals(15, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(1, monitor.getLastDirtyKeyFlushPendingKeyCount());
@@ -587,10 +586,10 @@ public class StorageMonitorFunctionalTest {
     @Test
     public void dirtyKeySupersedesPendingExactDeltaForSameKey() {
         MutableStorage backingStorage = new MutableStorage(10);
-        StorageMonitor monitor = new StorageMonitor(backingStorage);
+        StorageMonitor monitor = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(backingStorage));
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -603,7 +602,7 @@ public class StorageMonitorFunctionalTest {
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
-        assertEquals(20, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(20, snapshot(monitor).getAmount(KEY));
         assertEquals(20, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(1, monitor.getLastDirtyKeyFlushChangedKeyCount());
@@ -613,10 +612,10 @@ public class StorageMonitorFunctionalTest {
     @Test
     public void dirtyKeyOnIndexedStorageResolvesWithoutFullRebuild() {
         NonIndexedMutableStorage backingStorage = new NonIndexedMutableStorage(10);
-        StorageMonitor monitor = new StorageMonitor(backingStorage);
+        StorageMonitor monitor = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(backingStorage));
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        assertEquals(10, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(10, snapshot(monitor).getAmount(KEY));
         assertEquals(1, backingStorage.scans);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
@@ -627,7 +626,7 @@ public class StorageMonitorFunctionalTest {
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
         assertEquals(1, backingStorage.scans);
-        assertEquals(14, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(14, snapshot(monitor).getAmount(KEY));
         assertEquals(14, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(1, monitor.getFullRebuildCount());
@@ -643,7 +642,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        assertEquals(17, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(17, snapshot(monitor).getAmount(KEY));
         assertEquals(1, first.scans);
         assertEquals(1, second.scans);
         appeng.me.storage.StorageUpdateCoordinator.publish();
@@ -659,7 +658,7 @@ public class StorageMonitorFunctionalTest {
 
         assertEquals(1, first.scans);
         assertEquals(1, second.scans);
-        assertEquals(20, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(20, snapshot(monitor).getAmount(KEY));
         assertEquals(20, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(1, monitor.getLastDirtyKeyFlushPendingKeyCount());
@@ -676,7 +675,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        assertEquals(17, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(17, snapshot(monitor).getAmount(KEY));
         assertEquals(1, indexed.scans);
         assertEquals(1, nonIndexed.scans);
         appeng.me.storage.StorageUpdateCoordinator.publish();
@@ -690,7 +689,7 @@ public class StorageMonitorFunctionalTest {
 
         assertEquals(1, indexed.scans);
         assertEquals(1, nonIndexed.scans);
-        assertEquals(20, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(20, snapshot(monitor).getAmount(KEY));
         assertEquals(20, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(1, monitor.getFullRebuildCount());
@@ -708,7 +707,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(root);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        assertEquals(17, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(17, snapshot(monitor).getAmount(KEY));
         assertEquals(1, rootStorage.scans);
         assertEquals(1, childStorage.scans);
         appeng.me.storage.StorageUpdateCoordinator.publish();
@@ -722,7 +721,7 @@ public class StorageMonitorFunctionalTest {
 
         assertEquals(1, rootStorage.scans);
         assertEquals(1, childStorage.scans);
-        assertEquals(20, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(20, snapshot(monitor).getAmount(KEY));
         assertEquals(20, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(1, monitor.getFullRebuildCount());
@@ -742,7 +741,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(root);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        assertEquals(17, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(17, snapshot(monitor).getAmount(KEY));
         assertEquals(1, rootStorage.scans);
         assertEquals(1, childStorage.scans);
         appeng.me.storage.StorageUpdateCoordinator.publish();
@@ -754,7 +753,7 @@ public class StorageMonitorFunctionalTest {
 
         assertEquals(1, rootStorage.scans);
         assertEquals(1, childStorage.scans);
-        assertEquals(20, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(20, snapshot(monitor).getAmount(KEY));
         assertEquals(20, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(1, monitor.getFullRebuildCount());
@@ -776,7 +775,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(root);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        assertEquals(17, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(17, snapshot(monitor).getAmount(KEY));
         assertEquals(1, rootStorage.scans);
         assertEquals(1, oldChildStorage.scans);
         assertEquals(0, newChildStorage.scans);
@@ -819,7 +818,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        assertEquals(10, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(10, snapshot(monitor).getAmount(KEY));
         assertEquals(1, reportingStorage.scans);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
@@ -829,7 +828,7 @@ public class StorageMonitorFunctionalTest {
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
         assertEquals(1, reportingStorage.scans);
-        assertEquals(15, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(15, snapshot(monitor).getAmount(KEY));
         assertEquals(15, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(1, monitor.getLastExactFlushPendingKeyCount());
@@ -844,7 +843,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        assertEquals(10, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(10, snapshot(monitor).getAmount(KEY));
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -853,7 +852,7 @@ public class StorageMonitorFunctionalTest {
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
         assertEquals(15, reportingStorage.amount);
-        assertEquals(15, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(15, snapshot(monitor).getAmount(KEY));
         assertEquals(15, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(1, monitor.getExactFlushCount());
@@ -869,8 +868,8 @@ public class StorageMonitorFunctionalTest {
         RecordingWatcherHost keyHost = watchKey(monitor, KEY);
         RecordingWatcherHost otherHost = watchKey(monitor, OTHER_KEY);
 
-        assertEquals(10, monitor.copySnapshot().getAmount(KEY));
-        assertEquals(20, monitor.copySnapshot().getAmount(OTHER_KEY));
+        assertEquals(10, snapshot(monitor).getAmount(KEY));
+        assertEquals(20, snapshot(monitor).getAmount(OTHER_KEY));
         keyHost.resetNotifications();
         otherHost.resetNotifications();
 
@@ -891,7 +890,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchAll(monitor);
 
-        assertEquals(10, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(10, snapshot(monitor).getAmount(KEY));
         assertEquals(1, reportingStorage.scans);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
@@ -902,7 +901,7 @@ public class StorageMonitorFunctionalTest {
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
         assertEquals(2, reportingStorage.scans);
-        assertEquals(15, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(15, snapshot(monitor).getAmount(KEY));
         assertEquals(15, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(2, monitor.getFullRebuildCount());
@@ -918,7 +917,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        assertEquals(10, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(10, snapshot(monitor).getAmount(KEY));
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -926,7 +925,7 @@ public class StorageMonitorFunctionalTest {
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
-        assertEquals(0, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(0, snapshot(monitor).getAmount(KEY));
         assertEquals(1, host.notifications);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
@@ -936,7 +935,7 @@ public class StorageMonitorFunctionalTest {
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
         assertEquals(0, monitor.getPendingDirtyKeyCount());
-        assertEquals(0, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(0, snapshot(monitor).getAmount(KEY));
         assertEquals(0, host.notifications);
     }
 
@@ -947,7 +946,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -958,7 +957,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(1, backingStorage.scans);
         assertEquals(0, host.lastAmount);
         assertEquals(1, host.notifications);
-        assertEquals(0, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(0, snapshot(monitor).getAmount(KEY));
     }
 
     @Test
@@ -970,7 +969,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -996,7 +995,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        assertEquals(11, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(11, snapshot(monitor).getAmount(KEY));
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1022,7 +1021,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1048,7 +1047,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1074,7 +1073,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1098,7 +1097,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchAll(monitor);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1124,7 +1123,7 @@ public class StorageMonitorFunctionalTest {
         removingWatcher.watch(KEY);
         RecordingWatcherHost remainingHost = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
         assertEquals(1, removingHost.notifications);
@@ -1149,7 +1148,7 @@ public class StorageMonitorFunctionalTest {
         IStackWatcher watcher = monitor.createStackWatcher(host);
         watcher.watch(KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1170,14 +1169,14 @@ public class StorageMonitorFunctionalTest {
         NetworkStorage network = networkWith(backingStorage);
         StorageMonitor monitor = monitorFor(network);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
 
         assertEquals(5, network.insert(KEY, 5, SOURCE));
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
         KeyCounter available = new KeyCounter();
-        monitor.visitAmounts(available::add);
+        snapshot(monitor).visitAmounts(available::add);
 
         assertEquals(1, backingStorage.scans);
         assertEquals(15, available.get(KEY));
@@ -1191,7 +1190,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1212,7 +1211,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchAll(monitor);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1235,7 +1234,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1257,7 +1256,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1279,7 +1278,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1301,7 +1300,7 @@ public class StorageMonitorFunctionalTest {
         RecordingWatcherHost host = watchKey(monitor, KEY);
         long creativeAmount = creativeCell.readAmount(KEY);
 
-        assertEquals(creativeAmount, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(creativeAmount, snapshot(monitor).getAmount(KEY));
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1309,7 +1308,7 @@ public class StorageMonitorFunctionalTest {
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
-        assertEquals(creativeAmount, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(creativeAmount, snapshot(monitor).getAmount(KEY));
         assertEquals(0, host.notifications);
         assertEquals(0, monitor.getExactFlushCount());
     }
@@ -1322,7 +1321,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1330,7 +1329,7 @@ public class StorageMonitorFunctionalTest {
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
-        assertEquals(0, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(0, snapshot(monitor).getAmount(KEY));
         assertEquals(0, host.notifications);
         assertEquals(0, monitor.getExactFlushCount());
     }
@@ -1348,7 +1347,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1357,7 +1356,7 @@ public class StorageMonitorFunctionalTest {
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
-        assertEquals(storedAmount, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(storedAmount, snapshot(monitor).getAmount(KEY));
         assertEquals(storedAmount, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(1, monitor.getExactFlushCount());
@@ -1371,7 +1370,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1379,7 +1378,7 @@ public class StorageMonitorFunctionalTest {
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
-        assertEquals(5, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(5, snapshot(monitor).getAmount(KEY));
         assertEquals(5, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(1, monitor.getExactFlushCount());
@@ -1394,7 +1393,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1402,7 +1401,7 @@ public class StorageMonitorFunctionalTest {
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
-        assertEquals(5, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(5, snapshot(monitor).getAmount(KEY));
         assertEquals(5, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(1, monitor.getExactFlushCount());
@@ -1419,7 +1418,7 @@ public class StorageMonitorFunctionalTest {
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
 
-        assertEquals(10, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(10, snapshot(monitor).getAmount(KEY));
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1428,7 +1427,7 @@ public class StorageMonitorFunctionalTest {
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
-        assertEquals(7, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(7, snapshot(monitor).getAmount(KEY));
         assertEquals(1, host.notifications);
         host.resetNotifications();
 
@@ -1436,7 +1435,7 @@ public class StorageMonitorFunctionalTest {
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
-        assertEquals(9, monitor.copySnapshot().getAmount(KEY));
+        assertEquals(9, snapshot(monitor).getAmount(KEY));
         assertEquals(9, host.lastAmount);
         assertEquals(1, host.notifications);
     }
@@ -1446,7 +1445,7 @@ public class StorageMonitorFunctionalTest {
         NetworkStorage network = networkWith(new MutableStorage(10));
         StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchAll(monitor);
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         host.resetNotifications();
 
@@ -1487,7 +1486,7 @@ public class StorageMonitorFunctionalTest {
                 amounts.add(amount);
             }
         }).watchAll(true);
-        monitor.copySnapshot();
+        snapshot(monitor);
         appeng.me.storage.StorageUpdateCoordinator.publish();
         keys.clear();
         amounts.clear();
@@ -1515,7 +1514,7 @@ public class StorageMonitorFunctionalTest {
                 super.preparePublication();
             }
         };
-        network.addChangeListener(monitor);
+
         watchKey(monitor, KEY);
         for (int i = 0; i < 3; i++) appeng.me.storage.StorageUpdateCoordinator.publish();
         int settled = preparations[0];
@@ -1555,7 +1554,7 @@ public class StorageMonitorFunctionalTest {
         boolean[] trigger = { false };
         for (int i = 0; i < 2; i++) {
             final int own = i;
-            pair[i] = new StorageMonitor(NullMEStorage.INSTANCE) {
+            pair[i] = new StorageMonitor(new NetworkStorage(new MockGrid())) {
 
                 @Override
                 public void preparePublication() {
@@ -1588,7 +1587,7 @@ public class StorageMonitorFunctionalTest {
 
     private static StorageMonitor monitorFor(NetworkStorage network) {
         StorageMonitor monitor = new StorageMonitor(network);
-        network.addChangeListener(monitor);
+
         return monitor;
     }
 
@@ -1645,7 +1644,7 @@ public class StorageMonitorFunctionalTest {
             if (mode == Actionable.MODULATE) {
                 this.amount += amount;
                 if (this.sink != null) {
-                    this.sink.recordExactDelta(what, amount);
+                    this.sink.recordDirtyKey(what);
                 }
             }
             return amount;
@@ -1671,7 +1670,7 @@ public class StorageMonitorFunctionalTest {
             if (mode == Actionable.MODULATE) {
                 this.amount -= extracted;
                 if (this.sink != null) {
-                    this.sink.recordExactDelta(what, -extracted);
+                    this.sink.recordDirtyKey(what);
                 }
             }
             return extracted;
@@ -1740,7 +1739,7 @@ public class StorageMonitorFunctionalTest {
             if (mode == Actionable.MODULATE) {
                 this.amount += inserted;
                 if (this.sink != null) {
-                    this.sink.recordExactDelta(what, inserted);
+                    this.sink.recordDirtyKey(what);
                 }
             }
             return inserted;
@@ -1766,7 +1765,7 @@ public class StorageMonitorFunctionalTest {
             if (mode == Actionable.MODULATE) {
                 this.amount -= extracted;
                 if (this.sink != null) {
-                    this.sink.recordExactDelta(what, -extracted);
+                    this.sink.recordDirtyKey(what);
                 }
             }
             return extracted;
@@ -1920,7 +1919,7 @@ public class StorageMonitorFunctionalTest {
             if (mode == Actionable.MODULATE) {
                 this.amount += amount;
                 if (this.reportExactDeltaDuringMutation && this.sink != null) {
-                    this.sink.recordExactDelta(what, amount);
+                    this.sink.recordDirtyKey(what);
                 }
             }
             return amount;
@@ -2017,8 +2016,8 @@ public class StorageMonitorFunctionalTest {
                 this.keyAmount += amount;
                 this.otherAmount += 3;
                 if (this.sink != null) {
-                    this.sink.recordExactDelta(KEY, amount);
-                    this.sink.recordExactDelta(OTHER_KEY, 3);
+                    this.sink.recordDirtyKey(KEY);
+                    this.sink.recordDirtyKey(OTHER_KEY);
                 }
             }
             return amount;
@@ -2280,7 +2279,7 @@ public class StorageMonitorFunctionalTest {
         @Override
         public void onStackChange(AEKey what, long amount) {
             this.lastAmount = amount;
-            this.cachedAmountDuringNotification = this.monitor.copySnapshot().getAmount(what);
+            this.cachedAmountDuringNotification = snapshot(this.monitor).getAmount(what);
             this.notifications++;
         }
 

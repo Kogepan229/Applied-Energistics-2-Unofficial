@@ -22,8 +22,6 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraftforge.common.util.ForgeDirection;
 
-import com.gtnewhorizon.gtnhlib.util.map.ItemStackMap;
-
 import appeng.api.AEApi;
 import appeng.api.config.CellType;
 import appeng.api.config.PowerMultiplier;
@@ -34,6 +32,8 @@ import appeng.api.networking.IGridHost;
 import appeng.api.networking.IGridNode;
 import appeng.api.networking.energy.IEnergyGrid;
 import appeng.api.networking.storage.IStorageGrid;
+import appeng.api.stacks.AEKeyType;
+import appeng.api.storage.CellState;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.api.storage.data.IItemList;
 import appeng.api.util.NamedDimensionalCoord;
@@ -227,14 +227,15 @@ public class ContainerNetworkStatus extends AEBaseContainer {
                     }
 
                 } else {
-                    // Networ Cells
+                    // Network cells
                     final GridStorageCache sg = this.network.getCache(IStorageGrid.class);
                     CellType selectedCellType = AEConfig.instance.selectedCellType();
-                    ItemStackMap<Integer> cells = switch (selectedCellType) {
-                        case ITEM -> sg.getItemCells();
-                        case FLUID -> sg.getFluidCells();
-                        case ESSENTIA -> sg.getEssentiaCells();
+                    AEKeyType type = switch (selectedCellType) {
+                        case ITEM -> AEKeyType.items();
+                        case FLUID -> AEKeyType.fluids();
+                        case ESSENTIA -> AEKeyType.fromId("essentia");
                     };
+                    var cells = sg.getCellStatistics(type).cells();
 
                     for (Entry<ItemStack, Integer> set : cells.entrySet()) {
                         final IAEItemStack ais = AEItemStack.create(set.getKey());
@@ -268,35 +269,38 @@ public class ContainerNetworkStatus extends AEBaseContainer {
 
             final GridStorageCache sg = this.network.getCache(IStorageGrid.class);
             if (sg != null) {
-                this.itemBytesUsed = Double.doubleToLongBits(sg.getItemBytesUsed());
-                this.itemBytesTotal = Double.doubleToLongBits(sg.getItemBytesTotal());
-                this.itemCellG = sg.getItemCellG();
-                this.itemCellB = sg.getItemCellB();
-                this.itemCellO = sg.getItemCellO();
-                this.itemCellR = sg.getItemCellR();
-                this.itemCellCount = sg.getItemCellCount();
-                this.itemTypesUsed = sg.getItemTypesUsed();
-                this.itemTypesTotal = sg.getItemTypesTotal();
+                var item = sg.getCellStatistics(AEKeyType.items());
+                this.itemBytesUsed = Double.doubleToLongBits(item.bytesUsed());
+                this.itemBytesTotal = Double.doubleToLongBits(item.bytesTotal());
+                this.itemCellG = item.cellCount(CellState.EMPTY);
+                this.itemCellB = item.cellCount(CellState.NOT_EMPTY);
+                this.itemCellO = item.cellCount(CellState.TYPES_FULL);
+                this.itemCellR = item.cellCount(CellState.FULL);
+                this.itemCellCount = item.cellCount();
+                this.itemTypesUsed = item.typesUsed();
+                this.itemTypesTotal = item.typesTotal();
 
-                this.fluidBytesUsed = Double.doubleToLongBits(sg.getFluidBytesUsed());
-                this.fluidBytesTotal = Double.doubleToLongBits(sg.getFluidBytesTotal());
-                this.fluidCellG = sg.getFluidCellG();
-                this.fluidCellB = sg.getFluidCellB();
-                this.fluidCellO = sg.getFluidCellO();
-                this.fluidCellR = sg.getFluidCellR();
-                this.fluidCellCount = sg.getFluidCellCount();
-                this.fluidTypesUsed = sg.getFluidTypesUsed();
-                this.fluidTypesTotal = sg.getFluidTypesTotal();
+                var fluid = sg.getCellStatistics(AEKeyType.fluids());
+                this.fluidBytesUsed = Double.doubleToLongBits(fluid.bytesUsed());
+                this.fluidBytesTotal = Double.doubleToLongBits(fluid.bytesTotal());
+                this.fluidCellG = fluid.cellCount(CellState.EMPTY);
+                this.fluidCellB = fluid.cellCount(CellState.NOT_EMPTY);
+                this.fluidCellO = fluid.cellCount(CellState.TYPES_FULL);
+                this.fluidCellR = fluid.cellCount(CellState.FULL);
+                this.fluidCellCount = fluid.cellCount();
+                this.fluidTypesUsed = fluid.typesUsed();
+                this.fluidTypesTotal = fluid.typesTotal();
 
-                this.essentiaBytesUsed = Double.doubleToLongBits(sg.getEssentiaBytesUsed());
-                this.essentiaBytesTotal = Double.doubleToLongBits(sg.getEssentiaBytesTotal());
-                this.essentiaCellG = sg.getEssentiaCellG();
-                this.essentiaCellB = sg.getEssentiaCellB();
-                this.essentiaCellO = sg.getEssentiaCellO();
-                this.essentiaCellR = sg.getEssentiaCellR();
-                this.essentiaCellCount = sg.getEssentiaCellCount();
-                this.essentiaTypesUsed = sg.getEssentiaTypesUsed();
-                this.essentiaTypesTotal = sg.getEssentiaTypesTotal();
+                var essentia = sg.getCellStatistics(AEKeyType.fromId("essentia"));
+                this.essentiaBytesUsed = Double.doubleToLongBits(essentia.bytesUsed());
+                this.essentiaBytesTotal = Double.doubleToLongBits(essentia.bytesTotal());
+                this.essentiaCellG = essentia.cellCount(CellState.EMPTY);
+                this.essentiaCellB = essentia.cellCount(CellState.NOT_EMPTY);
+                this.essentiaCellO = essentia.cellCount(CellState.TYPES_FULL);
+                this.essentiaCellR = essentia.cellCount(CellState.FULL);
+                this.essentiaCellCount = essentia.cellCount();
+                this.essentiaTypesUsed = essentia.typesUsed();
+                this.essentiaTypesTotal = essentia.typesTotal();
             }
 
             this.reshufflePresent = this.network.getMachines(TileStorageReshuffle.class).iterator().hasNext();

@@ -134,11 +134,6 @@ public final class ExampleStorageBus extends AbstractRoutedStorage implements St
             localSubscription = StorageObservation.subscribeSource(target, new StorageChangeSink() {
 
                 @Override
-                public void recordExactDelta(AEKey key, long delta) {
-                    recordDirtyKey(key);
-                }
-
-                @Override
                 public void recordDirtyKey(AEKey key) {
                     if (sink != null && isVisible(key)) sink.recordDirtyKey(key);
                 }

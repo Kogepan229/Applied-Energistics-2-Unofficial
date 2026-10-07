@@ -56,26 +56,33 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     }
 
     public void removeZeros() {
-        for (ItemCounter counter : this.itemCounters.values()) {
-            counter.removeZeros();
-        }
-        for (VariantCounter counter : this.simpleCounters.values()) {
-            counter.removeZeros();
-        }
-        removeEmptySubmaps();
+        removeEmptySubmaps(true);
     }
 
     public void removeEmptySubmaps() {
+        removeEmptySubmaps(false);
+    }
+
+    private void removeEmptySubmaps(boolean removeZeros) {
         Iterator<ItemCounter> itemIterator = this.itemCounters.values().iterator();
         while (itemIterator.hasNext()) {
             ItemCounter counter = itemIterator.next();
-            counter.removeEmptySubmaps();
+            counter.removeEmptySubmaps(removeZeros);
             if (counter.isEmpty()) {
                 itemIterator.remove();
             }
         }
 
-        this.simpleCounters.values().removeIf(VariantCounter::isEmpty);
+        Iterator<VariantCounter> simpleIterator = this.simpleCounters.values().iterator();
+        while (simpleIterator.hasNext()) {
+            VariantCounter counter = simpleIterator.next();
+            if (removeZeros) {
+                counter.removeZeros();
+            }
+            if (counter.isEmpty()) {
+                simpleIterator.remove();
+            }
+        }
     }
 
     public void addAll(@NotNull KeyCounter other) {
@@ -492,8 +499,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
                 if (key.getFuzzySearchMaxValue() <= 0) {
                     return findSameDamage(this.damageableCounter, key);
                 }
-                return ignoreMeta ? this.damageableCounter.getRecords().object2LongEntrySet()
-                        : this.damageableCounter.findFuzzy(key, fuzzy);
+                return ignoreMeta ? this.damageableCounter.entries() : this.damageableCounter.findFuzzy(key, fuzzy);
             }
 
             if (ignoreMeta) {
@@ -507,7 +513,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         private Collection<Object2LongMap.Entry<AEKey>> findSameDamage(VariantCounter counter, AEItemKey key) {
             ArrayList<Object2LongMap.Entry<AEKey>> output = new ArrayList<>();
             int damage = key.getItemDamage();
-            for (Object2LongMap.Entry<AEKey> entry : counter.getRecords().object2LongEntrySet()) {
+            for (Object2LongMap.Entry<AEKey> entry : counter.entries()) {
                 if (entry.getKey() instanceof AEItemKey itemKey && itemKey.getItemDamage() == damage) {
                     output.add(entry);
                 }
@@ -517,46 +523,54 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
 
         private Collection<Object2LongMap.Entry<AEKey>> combineAllMetadataEntries() {
             if (this.singleMetadataCounter != null) {
-                return this.singleMetadataCounter.getRecords().object2LongEntrySet();
+                return this.singleMetadataCounter.entries();
             }
             if (this.metadataCounters == null || this.metadataCounters.isEmpty()) {
                 return Collections.emptyList();
             }
             if (this.metadataCounters.size() == 1) {
-                return this.metadataCounters.values().iterator().next().getRecords().object2LongEntrySet();
+                return this.metadataCounters.values().iterator().next().entries();
             }
 
             ArrayList<Object2LongMap.Entry<AEKey>> output = new ArrayList<>();
             for (VariantCounter counter : this.metadataCounters.values()) {
-                output.addAll(counter.getRecords().object2LongEntrySet());
+                output.addAll(counter.entries());
             }
             return output;
         }
 
-        private void removeZeros() {
-            if (this.damageableCounter != null) {
-                this.damageableCounter.removeZeros();
-            }
-            if (this.singleMetadataCounter != null) {
-                this.singleMetadataCounter.removeZeros();
-            }
-            if (this.metadataCounters != null) {
-                for (VariantCounter counter : this.metadataCounters.values()) {
-                    counter.removeZeros();
-                }
-            }
-            removeEmptySubmaps();
+        private void removeEmptySubmaps() {
+            removeEmptySubmaps(false);
         }
 
-        private void removeEmptySubmaps() {
-            if (this.damageableCounter != null && this.damageableCounter.isEmpty()) {
-                this.damageableCounter = null;
+        private void removeEmptySubmaps(boolean removeZeros) {
+            if (this.damageableCounter != null) {
+                if (removeZeros) {
+                    this.damageableCounter.removeZeros();
+                }
+                if (this.damageableCounter.isEmpty()) {
+                    this.damageableCounter = null;
+                }
             }
-            if (this.singleMetadataCounter != null && this.singleMetadataCounter.isEmpty()) {
-                this.singleMetadataCounter = null;
+            if (this.singleMetadataCounter != null) {
+                if (removeZeros) {
+                    this.singleMetadataCounter.removeZeros();
+                }
+                if (this.singleMetadataCounter.isEmpty()) {
+                    this.singleMetadataCounter = null;
+                }
             }
             if (this.metadataCounters != null) {
-                this.metadataCounters.values().removeIf(VariantCounter::isEmpty);
+                Iterator<VariantCounter> iterator = this.metadataCounters.values().iterator();
+                while (iterator.hasNext()) {
+                    VariantCounter counter = iterator.next();
+                    if (removeZeros) {
+                        counter.removeZeros();
+                    }
+                    if (counter.isEmpty()) {
+                        iterator.remove();
+                    }
+                }
                 if (this.metadataCounters.isEmpty()) {
                     this.metadataCounters = null;
                 } else if (this.metadataCounters.size() == 1) {

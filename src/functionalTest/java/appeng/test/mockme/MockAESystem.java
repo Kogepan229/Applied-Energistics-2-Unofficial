@@ -199,7 +199,7 @@ public class MockAESystem implements IStorageProvider {
 
             if (mode == Actionable.MODULATE) {
                 this.stored.add(what, amount);
-                recordExactDelta(what, amount);
+                recordDirtyKey(what);
             }
             return amount;
         }
@@ -231,7 +231,7 @@ public class MockAESystem implements IStorageProvider {
             if (mode == Actionable.MODULATE) {
                 this.stored.remove(what, extracted);
                 this.stored.removeZeros();
-                recordExactDelta(what, -extracted);
+                recordDirtyKey(what);
             }
             return extracted;
         }
@@ -259,10 +259,10 @@ public class MockAESystem implements IStorageProvider {
             return new ChatComponentText("Mock ME Storage");
         }
 
-        private void recordExactDelta(AEKey key, long delta) {
+        private void recordDirtyKey(AEKey key) {
             StorageChangeSink sink = this.changeSink;
-            if (sink != null && delta != 0) {
-                sink.recordExactDelta(key, delta);
+            if (sink != null) {
+                sink.recordDirtyKey(key);
             }
         }
     }

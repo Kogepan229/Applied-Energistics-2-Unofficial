@@ -19,12 +19,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import net.minecraft.item.ItemStack;
-
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
-
-import com.gtnewhorizon.gtnhlib.util.map.ItemStackMap;
 
 import appeng.api.config.FuzzyMode;
 import appeng.api.networking.IGrid;
@@ -40,7 +36,6 @@ import appeng.api.stacks.AEKey;
 import appeng.api.stacks.AEKeyType;
 import appeng.api.stacks.AEKeyTypeFilter;
 import appeng.api.storage.AmountVisitor;
-import appeng.api.storage.CellState;
 import appeng.api.storage.IStorageProvider;
 import appeng.api.storage.IStorageScanProvider;
 import appeng.api.storage.MEStorage;
@@ -48,13 +43,9 @@ import appeng.api.storage.StorageCandidateQuery;
 import appeng.api.storage.StorageMountOptions;
 import appeng.api.storage.StorageMounts;
 import appeng.api.storage.StorageScanTargets;
-import appeng.api.storage.data.AEStackTypeRegistry;
-import appeng.api.storage.data.IAEStackType;
 import appeng.core.AEConfig;
 import appeng.me.storage.NetworkStorage;
 import appeng.me.storage.StorageMonitor;
-import appeng.tile.storage.TileChest;
-import appeng.tile.storage.TileDrive;
 
 @NullMarked
 public class GridStorageCache implements IStorageGrid {
@@ -66,39 +57,9 @@ public class GridStorageCache implements IStorageGrid {
     private final StorageMonitor storageMonitor;
     private final HashMap<IGridNode, IStackWatcher> stackWatchers = new HashMap<>();
     private final HashMap<IGridNode, IStorageAmountWatcher> amountWatchers = new HashMap<>();
-    private double itemBytesTotal;
-    private double itemBytesUsed;
-    private long itemTypesTotal;
-    private long itemTypesUsed;
-    private long itemCellG;
-    private long itemCellB;
-    private long itemCellO;
-    private long itemCellR;
-    private long itemCellCount;
-    private double fluidBytesTotal;
-    private double fluidBytesUsed;
-    private long fluidTypesTotal;
-    private long fluidTypesUsed;
-    private long fluidCellG;
-    private long fluidCellB;
-    private long fluidCellO;
-    private long fluidCellR;
-    private long fluidCellCount;
-    private double essentiaBytesTotal;
-    private double essentiaBytesUsed;
-    private long essentiaTypesTotal;
-    private long essentiaTypesUsed;
-    private long essentiaCellG;
-    private long essentiaCellB;
-    private long essentiaCellO;
-    private long essentiaCellR;
-    private long essentiaCellCount;
+    private final NetworkCellStatistics cellStatistics = new NetworkCellStatistics();
     private int ticksCount;
     private int networkBytesUpdateFrequency;
-
-    private final ItemStackMap<Integer> itemCells = new ItemStackMap<>();
-    private final ItemStackMap<Integer> fluidCells = new ItemStackMap<>();
-    private final ItemStackMap<Integer> essentiaCells = new ItemStackMap<>();
 
     public GridStorageCache(final IGrid g) {
         this.myGrid = g;
@@ -107,7 +68,6 @@ public class GridStorageCache implements IStorageGrid {
         this.ticksCount = this.networkBytesUpdateFrequency;
 
         this.storageMonitor = new StorageMonitor(this.storage);
-        this.storage.addChangeListener(this.storageMonitor);
 
     }
 
@@ -123,7 +83,7 @@ public class GridStorageCache implements IStorageGrid {
             this.ticksCount++;
         } else {
             this.ticksCount = 0;
-            this.updateBytesInfo();
+            this.cellStatistics.update(this.myGrid);
         }
     }
 
@@ -372,274 +332,7 @@ public class GridStorageCache implements IStorageGrid {
         }
     }
 
-    private void updateItemCellStatus(final double bytesTotalToAdd, final double bytesUsedToAdd,
-            final CellState cellStatus, final double typesTotalToAdd, final double typesUsedToAdd) {
-        this.itemBytesTotal += bytesTotalToAdd;
-        this.itemBytesUsed += bytesUsedToAdd;
-        switch (cellStatus) {
-            case EMPTY -> itemCellG++;
-            case NOT_EMPTY -> itemCellB++;
-            case TYPES_FULL -> itemCellO++;
-            case FULL -> itemCellR++;
-            default -> {}
-        }
-        this.itemTypesTotal += typesTotalToAdd;
-        this.itemTypesUsed += typesUsedToAdd;
-        this.itemCellCount++;
-    }
-
-    private void updateFluidCellStatus(final double bytesTotalToAdd, final double bytesUsedToAdd,
-            final CellState cellStatus, final double typesTotalToAdd, final double typesUsedToAdd) {
-        this.fluidBytesTotal += bytesTotalToAdd;
-        this.fluidBytesUsed += bytesUsedToAdd;
-        switch (cellStatus) {
-            case EMPTY -> fluidCellG++;
-            case NOT_EMPTY -> fluidCellB++;
-            case TYPES_FULL -> fluidCellO++;
-            case FULL -> fluidCellR++;
-            default -> {}
-        }
-        this.fluidTypesTotal += typesTotalToAdd;
-        this.fluidTypesUsed += typesUsedToAdd;
-        this.fluidCellCount++;
-    }
-
-    private void updateEssentiaCellStatus(final double bytesTotalToAdd, final double bytesUsedToAdd,
-            final CellState cellStatus, final double typesTotalToAdd, final double typesUsedToAdd) {
-        this.essentiaBytesTotal += bytesTotalToAdd;
-        this.essentiaBytesUsed += bytesUsedToAdd;
-        switch (cellStatus) {
-            case EMPTY -> essentiaCellG++;
-            case NOT_EMPTY -> essentiaCellB++;
-            case TYPES_FULL -> essentiaCellO++;
-            case FULL -> essentiaCellR++;
-            default -> {}
-        }
-        this.essentiaTypesTotal += typesTotalToAdd;
-        this.essentiaTypesUsed += typesUsedToAdd;
-        this.essentiaCellCount++;
-    }
-
-    private void updateCellsStatusFromInventory(final appeng.api.storage.ICellInventory cell,
-            final ItemStack newCellStack) {
-        if (cell.getKeyType() == AEKeyType.items()) {
-            this.updateItemCellStatus(
-                    cell.getTotalBytes(),
-                    cell.getUsedBytes(),
-                    cell.getStatus(),
-                    cell.getTotalItemTypes(),
-                    cell.getStoredItemTypes());
-            this.putItemStackIntoMap(itemCells, newCellStack);
-        } else if (cell.getKeyType() == AEKeyType.fluids()) {
-            this.updateFluidCellStatus(
-                    cell.getTotalBytes(),
-                    cell.getUsedBytes(),
-                    cell.getStatus(),
-                    cell.getTotalItemTypes(),
-                    cell.getStoredItemTypes());
-            this.putItemStackIntoMap(fluidCells, newCellStack);
-        } else {
-            this.updateEssentiaCellStatus(
-                    cell.getTotalBytes(),
-                    cell.getUsedBytes(),
-                    cell.getStatus(),
-                    cell.getTotalItemTypes(),
-                    cell.getStoredItemTypes());
-            this.putItemStackIntoMap(essentiaCells, newCellStack);
-        }
-    }
-
-    private void updateBytesInfo() {
-        this.resetCellInfo();
-        try {
-            for (IGridNode node : this.myGrid.getMachines(TileDrive.class)) {
-                if (node.getMachine() instanceof TileDrive td) {
-                    for (int index = 0; index < td.getCellCount(); index++) {
-                        if (td.getCellInventory(index) instanceof appeng.api.storage.ICellInventory cell) {
-                            this.updateCellsStatusFromInventory(cell, td.getStackInSlot(index));
-                        }
-                    }
-                }
-            }
-
-            for (IGridNode node : this.myGrid.getMachines(TileChest.class)) {
-                if (node.getMachine() instanceof TileChest tc) {
-                    ItemStack stack = tc.getStackInSlot(1);
-                    if (stack == null) continue;
-
-                    for (IAEStackType<?> type : AEStackTypeRegistry.getAllTypes()) {
-                        try {
-                            if (tc.getStorageCell(type) instanceof appeng.api.storage.ICellInventory cell) {
-                                this.updateCellsStatusFromInventory(cell, stack);
-                            }
-                            break;
-                        } catch (Exception ignored) {}
-                    }
-                }
-            }
-        } catch (Exception e) {
-            // XD Normally won't be here, just normally..
-        }
-    }
-
-    private void putItemStackIntoMap(final ItemStackMap<Integer> map, final ItemStack stack) {
-        ItemStack newStack = new ItemStack(stack.getItem(), 1, stack.getItemDamage());
-        if (map.computeIfPresent(newStack, (currentStack, stackCount) -> stackCount + 1) == null) {
-            map.put(newStack, 1);
-        }
-    }
-
-    private void resetCellInfo() {
-        this.itemBytesTotal = 0;
-        this.itemBytesUsed = 0;
-        this.itemTypesTotal = 0;
-        this.itemTypesUsed = 0;
-        this.itemCellG = 0;
-        this.itemCellB = 0;
-        this.itemCellO = 0;
-        this.itemCellR = 0;
-        this.itemCellCount = 0;
-        this.fluidBytesTotal = 0;
-        this.fluidBytesUsed = 0;
-        this.fluidTypesTotal = 0;
-        this.fluidTypesUsed = 0;
-        this.fluidCellG = 0;
-        this.fluidCellB = 0;
-        this.fluidCellO = 0;
-        this.fluidCellR = 0;
-        this.fluidCellCount = 0;
-        this.essentiaBytesTotal = 0;
-        this.essentiaBytesUsed = 0;
-        this.essentiaTypesTotal = 0;
-        this.essentiaTypesUsed = 0;
-        this.essentiaCellG = 0;
-        this.essentiaCellB = 0;
-        this.essentiaCellO = 0;
-        this.essentiaCellR = 0;
-        this.essentiaCellCount = 0;
-
-        this.itemCells.clear();
-        this.fluidCells.clear();
-        this.essentiaCells.clear();
-    }
-
-    public ItemStackMap<Integer> getItemCells() {
-        return itemCells;
-    }
-
-    public ItemStackMap<Integer> getFluidCells() {
-        return fluidCells;
-    }
-
-    public ItemStackMap<Integer> getEssentiaCells() {
-        return essentiaCells;
-    }
-
-    public double getItemBytesTotal() {
-        return itemBytesTotal;
-    }
-
-    public double getItemBytesUsed() {
-        return itemBytesUsed;
-    }
-
-    public long getItemTypesTotal() {
-        return itemTypesTotal;
-    }
-
-    public long getItemTypesUsed() {
-        return itemTypesUsed;
-    }
-
-    public long getItemCellG() {
-        return itemCellG;
-    }
-
-    public long getItemCellB() {
-        return itemCellB;
-    }
-
-    public long getItemCellO() {
-        return itemCellO;
-    }
-
-    public long getItemCellR() {
-        return itemCellR;
-    }
-
-    public long getItemCellCount() {
-        return itemCellCount;
-    }
-
-    public double getFluidBytesTotal() {
-        return fluidBytesTotal;
-    }
-
-    public double getFluidBytesUsed() {
-        return fluidBytesUsed;
-    }
-
-    public long getFluidTypesTotal() {
-        return fluidTypesTotal;
-    }
-
-    public long getFluidTypesUsed() {
-        return fluidTypesUsed;
-    }
-
-    public long getFluidCellG() {
-        return fluidCellG;
-    }
-
-    public long getFluidCellB() {
-        return fluidCellB;
-    }
-
-    public long getFluidCellO() {
-        return fluidCellO;
-    }
-
-    public long getFluidCellR() {
-        return fluidCellR;
-    }
-
-    public long getFluidCellCount() {
-        return fluidCellCount;
-    }
-
-    public double getEssentiaBytesTotal() {
-        return essentiaBytesTotal;
-    }
-
-    public double getEssentiaBytesUsed() {
-        return essentiaBytesUsed;
-    }
-
-    public long getEssentiaTypesTotal() {
-        return essentiaTypesTotal;
-    }
-
-    public long getEssentiaTypesUsed() {
-        return essentiaTypesUsed;
-    }
-
-    public long getEssentiaCellG() {
-        return essentiaCellG;
-    }
-
-    public long getEssentiaCellB() {
-        return essentiaCellB;
-    }
-
-    public long getEssentiaCellO() {
-        return essentiaCellO;
-    }
-
-    public long getEssentiaCellR() {
-        return essentiaCellR;
-    }
-
-    public long getEssentiaCellCount() {
-        return essentiaCellCount;
+    public NetworkCellStatistics.Totals getCellStatistics(@Nullable AEKeyType type) {
+        return this.cellStatistics.get(type);
     }
 }

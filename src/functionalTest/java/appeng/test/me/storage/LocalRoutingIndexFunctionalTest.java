@@ -213,11 +213,6 @@ public class LocalRoutingIndexFunctionalTest {
         var subscription = StorageUpdateCoordinator.subscribe(second, new appeng.api.storage.StorageChangeSink() {
 
             @Override
-            public void recordExactDelta(AEKey key, long delta) {
-                delivered[0]++;
-            }
-
-            @Override
             public void recordDirtyKey(AEKey key) {
                 delivered[0]++;
             }

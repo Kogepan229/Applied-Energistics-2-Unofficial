@@ -1,5 +1,6 @@
 package appeng.me.storage;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -22,8 +23,8 @@ import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 @NullMarked
 final class WatchRegistry {
 
-    private final Map<AEKey, SubscriberList> interests = new HashMap<>();
-    private final SubscriberList watchAll = new SubscriberList();
+    private final Map<AEKey, List<StackWatcher>> interests = new HashMap<>();
+    private final List<StackWatcher> watchAll = new ArrayList<>();
     private final Map<StorageAmountQuery, QueryGroup> queryGroups = new HashMap<>();
     private final AmountQueryIndex queryIndex;
     private final Runnable watcherAdded;
@@ -41,11 +42,11 @@ final class WatchRegistry {
 
     void close() {
         ReferenceOpenHashSet<StackWatcher> stacks = new ReferenceOpenHashSet<>();
-        for (SubscriberList list : interests.values()) list.copyTo(stacks);
-        watchAll.copyTo(stacks);
+        for (List<StackWatcher> list : interests.values()) stacks.addAll(list);
+        stacks.addAll(watchAll);
         for (StackWatcher watcher : stacks) watcher.destroy();
         // Destruction removes members and empty groups, so snapshot before traversing them.
-        List<AmountWatcher> amounts = new java.util.ArrayList<>();
+        List<AmountWatcher> amounts = new ArrayList<>();
         for (QueryGroup group : queryGroups.values()) {
             amounts.addAll(group.regular);
             for (var subscribers : group.thresholds.values()) amounts.addAll(subscribers);
@@ -76,9 +77,9 @@ final class WatchRegistry {
     }
 
     void collectStackNotifications(AEKey key, long amount, List<Runnable> callbacks) {
-        SubscriberList keyed = this.interests.get(key);
-        if (keyed != null) keyed.collectNotifications(key, amount, callbacks);
-        this.watchAll.collectNotifications(key, amount, callbacks);
+        List<StackWatcher> keyed = this.interests.get(key);
+        if (keyed != null) collectStackNotifications(keyed, false, key, amount, callbacks);
+        collectStackNotifications(this.watchAll, true, key, amount, callbacks);
     }
 
     void collectAmountNotifications(List<Runnable> callbacks) {
@@ -159,7 +160,7 @@ final class WatchRegistry {
 
     int getKeyedWatcherCount() {
         int count = 0;
-        for (SubscriberList subscribers : this.interests.values()) {
+        for (List<StackWatcher> subscribers : this.interests.values()) {
             count += subscribers.size();
         }
         return count;
@@ -195,11 +196,11 @@ final class WatchRegistry {
     }
 
     private void addInterest(AEKey key, StackWatcher watcher) {
-        this.interests.computeIfAbsent(key, ignored -> new SubscriberList()).add(watcher);
+        this.interests.computeIfAbsent(key, ignored -> new ArrayList<>()).add(watcher);
     }
 
     private void removeInterest(AEKey key, StackWatcher watcher) {
-        SubscriberList watchers = this.interests.get(key);
+        List<StackWatcher> watchers = this.interests.get(key);
         if (watchers != null) {
             watchers.remove(watcher);
             if (watchers.isEmpty()) {
@@ -347,98 +348,15 @@ final class WatchRegistry {
 
     }
 
-    private final class SubscriberList {
-
-        private @Nullable StackWatcher[] watchers = new StackWatcher[0];
-        private int size;
-        private int used;
-        private int tombstones;
-
-        void copyTo(ReferenceOpenHashSet<StackWatcher> target) {
-            for (int i = 0; i < used; i++) if (watchers[i] != null) target.add(watchers[i]);
-        }
-
-        private void add(StackWatcher watcher) {
-            for (int i = 0; i < this.used; i++) {
-                StackWatcher current = this.watchers[i];
-                if (current == watcher) {
-                    return;
-                }
-                if (current == null) {
-                    this.watchers[i] = watcher;
-                    this.size++;
-                    this.tombstones--;
-                    return;
-                }
-            }
-
-            if (this.used == this.watchers.length) {
-                int newLength = this.watchers.length == 0 ? 1 : this.watchers.length * 2;
-                StackWatcher[] newWatchers = new StackWatcher[newLength];
-                System.arraycopy(this.watchers, 0, newWatchers, 0, this.used);
-                this.watchers = newWatchers;
-            }
-            this.watchers[this.used++] = watcher;
-            this.size++;
-        }
-
-        private void remove(StackWatcher watcher) {
-            for (int i = 0; i < this.used; i++) {
-                if (this.watchers[i] == watcher) {
-                    this.watchers[i] = null;
-                    this.size--;
-                    this.tombstones++;
-                    if (this.tombstones > this.used / 2) {
-                        compact();
-                    }
-                    return;
-                }
-            }
-        }
-
-        private boolean isEmpty() {
-            return this.size == 0;
-        }
-
-        private int size() {
-            return this.size;
-        }
-
-        private void collectNotifications(AEKey key, long amount, List<Runnable> callbacks) {
-            for (int i = 0; i < this.used; i++) {
-                StackWatcher watcher = this.watchers[i];
-                if (watcher != null) {
-                    boolean all = this == WatchRegistry.this.watchAll;
-                    long generation = all ? watcher.allGeneration : watcher.generations.getOrDefault(key, 0L);
-                    callbacks.add(() -> {
-                        long current = all ? watcher.allGeneration : watcher.generations.getOrDefault(key, 0L);
-                        if (!watcher.destroyed && generation != 0 && generation == current)
-                            watcher.notifyHost(key, amount);
-                    });
-                }
-            }
-        }
-
-        private boolean contains(StackWatcher watcher) {
-            for (int i = 0; i < this.used; i++) if (this.watchers[i] == watcher) return true;
-            return false;
-        }
-
-        private void compact() {
-            if (this.tombstones == 0) {
-                return;
-            }
-            StackWatcher[] compacted = new StackWatcher[this.size];
-            int next = 0;
-            for (StackWatcher watcher : this.watchers) {
-                if (watcher != null) {
-                    compacted[next++] = watcher;
-                }
-            }
-            this.watchers = compacted;
-            this.used = this.size;
-            this.tombstones = 0;
+    private void collectStackNotifications(List<StackWatcher> watchers, boolean all, AEKey key, long amount,
+            List<Runnable> callbacks) {
+        // No subscriber runs during collection. Generations invalidate callbacks removed or replaced before delivery.
+        for (StackWatcher watcher : watchers) {
+            long generation = all ? watcher.allGeneration : watcher.generations.getOrDefault(key, 0L);
+            callbacks.add(() -> {
+                long current = all ? watcher.allGeneration : watcher.generations.getOrDefault(key, 0L);
+                if (!watcher.destroyed && generation != 0 && generation == current) watcher.notifyHost(key, amount);
+            });
         }
     }
-
 }

@@ -154,10 +154,9 @@ public class StorageBusStorageFunctionalTest {
         storage.setChangeSink(sink);
 
         appeng.me.storage.StorageUpdateCoordinator.flush();
-        backingStorage.reportExact(KEY, 3);
+        backingStorage.reportDirty(KEY);
         appeng.me.storage.StorageUpdateCoordinator.flush();
 
-        assertEquals(0, sink.exactDelta);
         assertEquals(1, sink.dirtyKeys);
     }
 
@@ -170,10 +169,9 @@ public class StorageBusStorageFunctionalTest {
         storage.setStorageFilter(filterMatching(OTHER_KEY));
         storage.setChangeSink(sink);
 
-        backingStorage.reportExact(KEY, 3);
+        backingStorage.reportDirty(KEY);
         backingStorage.reportDirty(KEY);
 
-        assertEquals(0, sink.exactDelta);
         assertEquals(0, sink.dirtyKeys);
     }
 
@@ -205,11 +203,10 @@ public class StorageBusStorageFunctionalTest {
 
         storage.setConnectedStorage(second);
         appeng.me.storage.StorageUpdateCoordinator.flush();
-        first.reportExact(KEY, 1);
-        second.reportExact(KEY, 2);
+        first.reportDirty(KEY);
+        second.reportDirty(KEY);
 
         appeng.me.storage.StorageUpdateCoordinator.flush();
-        assertEquals(0, sink.exactDelta);
         assertEquals(1, sink.dirtyKeys);
     }
 
@@ -429,13 +426,6 @@ public class StorageBusStorageFunctionalTest {
             return new ChatComponentText("Reporting Storage");
         }
 
-        private void reportExact(AEKey key, long delta) {
-            StorageChangeSink currentSink = this.sink;
-            if (currentSink != null) {
-                currentSink.recordExactDelta(key, delta);
-            }
-        }
-
         private void reportDirty(AEKey key) {
             StorageChangeSink currentSink = this.sink;
             if (currentSink != null) {
@@ -453,15 +443,9 @@ public class StorageBusStorageFunctionalTest {
 
     private static final class CountingChangeSink implements StorageChangeSink {
 
-        private long exactDelta;
         private int dirtyKeys;
         private int fullDirty;
         private @Nullable StorageFullChangeReason lastFullDirtyReason;
-
-        @Override
-        public void recordExactDelta(AEKey key, long delta) {
-            this.exactDelta += delta;
-        }
 
         @Override
         public void recordDirtyKey(AEKey key) {

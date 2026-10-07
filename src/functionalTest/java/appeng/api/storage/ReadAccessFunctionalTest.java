@@ -145,21 +145,27 @@ public class ReadAccessFunctionalTest {
                 MEStorage target = mode == 0 ? cell : network;
                 if (mode == 2) {
                     monitor = new StorageMonitor(network);
-                    network.addChangeListener(monitor);
-                    target = monitor;
+
                 }
                 MEStorage storage = target;
+                StorageMonitor quantityMonitor = monitor;
+                StoredCandidateSource candidates = monitor == null
+                        ? (query, sink) -> appeng.me.storage.StorageAmounts.forEachStoredCandidate(storage, query, sink)
+                        : monitor::forEachStoredCandidate;
                 var seen = new appeng.api.stacks.KeyCounter();
-                appeng.me.storage.StorageAmounts
-                        .forEachStoredCandidate(storage, StorageCandidateQuery.all(), (key, amount) -> {
-                            seen.add(key, amount);
-                            // Remove both keys on the first callback, then force the backing view/index to update.
-                            storage.extract(first, 10, source);
-                            storage.extract(second, 20, source);
-                            assertEquals(0, storage.readAmount(first));
-                            assertEquals(0, storage.readAmount(second));
-                            return true;
-                        });
+                candidates.forEachStoredCandidate(StorageCandidateQuery.all(), (key, amount) -> {
+                    seen.add(key, amount);
+                    // Remove both keys on the first callback, then force the backing view/index to update.
+                    storage.extract(first, 10, source);
+                    storage.extract(second, 20, source);
+                    assertEquals(0, storage.readAmount(first));
+                    assertEquals(0, storage.readAmount(second));
+                    if (quantityMonitor != null) {
+                        assertEquals(0, quantityMonitor.readAmount(first));
+                        assertEquals(0, quantityMonitor.readAmount(second));
+                    }
+                    return true;
+                });
                 assertEquals(10, seen.get(first), "First candidate must retain its captured amount, mode=" + mode);
                 assertEquals(20, seen.get(second), "Second candidate must survive removal, mode=" + mode);
             } finally {

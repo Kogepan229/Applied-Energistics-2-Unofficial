@@ -281,11 +281,6 @@ public class PublicStorageApiFunctionalTest {
         return new StorageChangeSink() {
 
             @Override
-            public void recordExactDelta(AEKey key, long delta) {
-                count[0]++;
-            }
-
-            @Override
             public void recordDirtyKey(AEKey key) {
                 count[0]++;
             }
@@ -414,7 +409,7 @@ public class PublicStorageApiFunctionalTest {
             }
 
             @Override
-            public TickRateModulation onTick(StorageChangeSink changes) {
+            public TickRateModulation onTick() {
                 if (polls++ == 0) leafPollsAtFirstObservation = leaf.polls;
                 return TickRateModulation.SLOWER;
             }
@@ -496,12 +491,12 @@ public class PublicStorageApiFunctionalTest {
         }
 
         @Override
-        public TickRateModulation onTick(StorageChangeSink changes) {
+        public TickRateModulation onTick() {
             polls++;
             if (nextObserved >= 0) {
                 amount = nextObserved;
                 nextObserved = -1;
-                changes.recordDirtyKey(KEY);
+                if (sink != null) sink.recordDirtyKey(KEY);
             }
             return TickRateModulation.SLOWER;
         }

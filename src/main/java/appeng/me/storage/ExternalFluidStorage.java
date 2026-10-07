@@ -13,7 +13,6 @@ import net.minecraftforge.fluids.FluidTankInfo;
 import net.minecraftforge.fluids.IFluidHandler;
 
 import org.jspecify.annotations.NullMarked;
-import org.jspecify.annotations.Nullable;
 
 import appeng.api.AEApi;
 import appeng.api.config.Actionable;
@@ -24,7 +23,6 @@ import appeng.api.stacks.AEFluidKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.MEStorage;
-import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.TickingMEStorage;
 import appeng.api.storage.data.IAEFluidStack;
 import appeng.api.storage.data.IItemList;
@@ -145,7 +143,7 @@ public final class ExternalFluidStorage extends AbstractMountableStorage
 
     @Override
     protected void prepareObserved() {
-        if (!this.initialized || this.cacheDirty) this.refresh(null);
+        if (!this.initialized || this.cacheDirty) this.refresh();
     }
 
     @Override
@@ -181,11 +179,11 @@ public final class ExternalFluidStorage extends AbstractMountableStorage
     }
 
     @Override
-    public TickRateModulation onTick(StorageChangeSink changes) {
-        return this.refresh(changes);
+    public TickRateModulation onTick() {
+        return this.refresh();
     }
 
-    private TickRateModulation refresh(@Nullable StorageChangeSink changes) {
+    private TickRateModulation refresh() {
         FluidTankInfo[] tankProperties = this.handler.getTankInfo(this.side);
         IItemList<IAEFluidStack> current = AEApi.instance().storage().createFluidList();
 
@@ -199,27 +197,20 @@ public final class ExternalFluidStorage extends AbstractMountableStorage
 
         KeyCounter deltas = new KeyCounter();
         for (IAEFluidStack oldStack : this.cache) {
-            if (deltas != null) {
-                deltas.remove(oldStack.getKey(), oldStack.getStackSize());
-            }
+            deltas.remove(oldStack.getKey(), oldStack.getStackSize());
         }
         for (IAEFluidStack newStack : current) {
-            if (deltas != null) {
-                deltas.add(newStack.getKey(), newStack.getStackSize());
-            }
+            deltas.add(newStack.getKey(), newStack.getStackSize());
         }
 
         this.cache = current;
         this.initialized = true;
         this.cacheDirty = false;
-        return deliverDeltas(changes, deltas) ? TickRateModulation.URGENT : TickRateModulation.SLOWER;
+        return applyDeltas(deltas) ? TickRateModulation.URGENT : TickRateModulation.SLOWER;
     }
 
-    private boolean deliverDeltas(@Nullable StorageChangeSink sink, @Nullable KeyCounter deltas) {
+    private boolean applyDeltas(KeyCounter deltas) {
         boolean changed = false;
-        if (deltas == null) {
-            return false;
-        }
         deltas.removeZeros();
         for (Object2LongMap.Entry<AEKey> entry : deltas) {
             long delta = entry.getLongValue();
@@ -229,7 +220,6 @@ public final class ExternalFluidStorage extends AbstractMountableStorage
                 if (total == 0) observedAmounts.removeLong(key);
                 else observedAmounts.put(key, total);
                 markChanged(key);
-                if (sink != null) sink.recordExactDelta(key, delta);
                 changed = true;
             }
         }

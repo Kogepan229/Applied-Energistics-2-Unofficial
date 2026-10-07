@@ -4,10 +4,9 @@ import org.jspecify.annotations.NullMarked;
 
 import appeng.api.stacks.AEKey;
 
+/** Invalidates observed source quantities; the network computes deltas after rereading the source. */
 @NullMarked
 public interface StorageChangeSink {
-
-    void recordExactDelta(AEKey key, long delta);
 
     void recordDirtyKey(AEKey key);
 

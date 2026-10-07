@@ -54,21 +54,22 @@ public class ExternalItemStorageFunctionalTest {
         MutableInventoryAdaptor adaptor = new MutableInventoryAdaptor();
         ExternalItemStorage storage = new ExternalItemStorage(adaptor);
         CountingChangeSink sink = new CountingChangeSink();
+        storage.setChangeSink(sink);
 
         adaptor.setSlots(slot(0, new ItemStack(Items.stick, 3)));
-        assertEquals(TickRateModulation.URGENT, storage.onTick(sink));
-        assertDelta(sink, STICK, 3);
+        assertEquals(TickRateModulation.URGENT, storage.onTick());
+        assertKeyNotifications(sink, STICK, 1);
         assertAvailable(storage, STICK, 3);
 
         adaptor.setSlots();
         sink.clear();
-        assertEquals(TickRateModulation.URGENT, storage.onTick(sink));
-        assertDelta(sink, STICK, -3);
+        assertEquals(TickRateModulation.URGENT, storage.onTick());
+        assertKeyNotifications(sink, STICK, 1);
         assertAvailable(storage, STICK, 0);
 
         sink.clear();
-        assertEquals(TickRateModulation.SLOWER, storage.onTick(sink));
-        assertDelta(sink, STICK, 0);
+        assertEquals(TickRateModulation.SLOWER, storage.onTick());
+        assertKeyNotifications(sink, STICK, 0);
     }
 
     @Test
@@ -76,39 +77,41 @@ public class ExternalItemStorageFunctionalTest {
         MutableInventoryAdaptor adaptor = new MutableInventoryAdaptor();
         ExternalItemStorage storage = new ExternalItemStorage(adaptor);
         CountingChangeSink sink = new CountingChangeSink();
+        storage.setChangeSink(sink);
 
         adaptor.setSlots(slot(0, new ItemStack(Items.stick, 3)), slot(2, new ItemStack(Items.diamond, 5)));
-        assertEquals(TickRateModulation.URGENT, storage.onTick(sink));
-        assertDelta(sink, STICK, 3);
-        assertDelta(sink, DIAMOND, 5);
+        assertEquals(TickRateModulation.URGENT, storage.onTick());
+        assertKeyNotifications(sink, STICK, 1);
+        assertKeyNotifications(sink, DIAMOND, 1);
         assertAvailable(storage, STICK, 3);
         assertAvailable(storage, DIAMOND, 5);
 
         adaptor.setSlots(slot(2, new ItemStack(Items.diamond, 5)));
         sink.clear();
-        assertEquals(TickRateModulation.URGENT, storage.onTick(sink));
-        assertDelta(sink, STICK, -3);
-        assertDelta(sink, DIAMOND, 0);
+        assertEquals(TickRateModulation.URGENT, storage.onTick());
+        assertKeyNotifications(sink, STICK, 1);
+        assertKeyNotifications(sink, DIAMOND, 0);
         assertAvailable(storage, STICK, 0);
         assertAvailable(storage, DIAMOND, 5);
 
         sink.clear();
-        assertEquals(TickRateModulation.SLOWER, storage.onTick(sink));
+        assertEquals(TickRateModulation.SLOWER, storage.onTick());
     }
 
     @Test
-    public void movingSameKeyBetweenSlotsReportsNoDelta() {
+    public void movingSameKeyBetweenSlotsReportsNoChange() {
         MutableInventoryAdaptor adaptor = new MutableInventoryAdaptor();
         ExternalItemStorage storage = new ExternalItemStorage(adaptor);
         CountingChangeSink sink = new CountingChangeSink();
+        storage.setChangeSink(sink);
 
         adaptor.setSlots(slot(0, new ItemStack(Items.stick, 3)));
-        assertEquals(TickRateModulation.URGENT, storage.onTick(sink));
+        assertEquals(TickRateModulation.URGENT, storage.onTick());
 
         adaptor.setSlots(slot(2, new ItemStack(Items.stick, 3)));
         sink.clear();
-        assertEquals(TickRateModulation.SLOWER, storage.onTick(sink));
-        assertDelta(sink, STICK, 0);
+        assertEquals(TickRateModulation.SLOWER, storage.onTick());
+        assertKeyNotifications(sink, STICK, 0);
         assertAvailable(storage, STICK, 3);
     }
 
@@ -132,8 +135,8 @@ public class ExternalItemStorageFunctionalTest {
         assertEquals(amount, available.get(key));
     }
 
-    private static void assertDelta(CountingChangeSink sink, AEKey key, long amount) {
-        assertEquals(amount, sink.exactDeltas.get(key));
+    private static void assertKeyNotifications(CountingChangeSink sink, AEKey key, long amount) {
+        assertEquals(amount, sink.keyNotifications.get(key));
     }
 
     private static SlotSnapshot slot(int slot, ItemStack stack) {
@@ -222,21 +225,18 @@ public class ExternalItemStorageFunctionalTest {
 
     private static final class CountingChangeSink implements StorageChangeSink {
 
-        private final KeyCounter exactDeltas = new KeyCounter();
+        private final KeyCounter keyNotifications = new KeyCounter();
 
         @Override
-        public void recordExactDelta(AEKey key, long delta) {
-            this.exactDeltas.add(key, delta);
+        public void recordDirtyKey(AEKey key) {
+            this.keyNotifications.add(key, 1);
         }
-
-        @Override
-        public void recordDirtyKey(AEKey key) {}
 
         @Override
         public void recordFullDirty() {}
 
         private void clear() {
-            this.exactDeltas.clear();
+            this.keyNotifications.clear();
         }
     }
 }

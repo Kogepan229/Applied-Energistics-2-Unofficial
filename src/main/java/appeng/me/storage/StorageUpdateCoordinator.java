@@ -76,21 +76,8 @@ public final class StorageUpdateCoordinator {
     public static appeng.api.networking.ticking.TickRateModulation pollExternal(MEStorage storage) {
         if (!(storage instanceof TickingMEStorage ticking))
             return appeng.api.networking.ticking.TickRateModulation.SLEEP;
-        Entry entry = entries.get(storage);
-        return ticking.onTick(entry == null ? DISCARD_CHANGES : entry);
+        return ticking.onTick();
     }
-
-    private static final StorageChangeSink DISCARD_CHANGES = new StorageChangeSink() {
-
-        @Override
-        public void recordExactDelta(AEKey key, long delta) {}
-
-        @Override
-        public void recordDirtyKey(AEKey key) {}
-
-        @Override
-        public void recordFullDirty() {}
-    };
 
     public static Subscription subscribe(MountableStorage source, StorageChangeSink consumer) {
         return subscribe(source, consumer, true);
@@ -261,11 +248,6 @@ public final class StorageUpdateCoordinator {
 
         private Entry(MountableStorage source) {
             this.source = source;
-        }
-
-        @Override
-        public void recordExactDelta(AEKey key, long delta) {
-            if (delta != 0) recordDirtyKey(key);
         }
 
         @Override

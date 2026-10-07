@@ -20,7 +20,6 @@ import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.me.storage.ItemCellInventory;
 import appeng.me.storage.NetworkStorage;
-import appeng.me.storage.NullMEStorage;
 import appeng.me.storage.StorageMonitor;
 import appeng.me.storage.StorageUpdateCoordinator;
 import appeng.test.mockme.MockGrid;
@@ -104,13 +103,13 @@ public class ReadAllocationFunctionalTest {
     }
 
     /** Isolate monitor costs from transfer allocations and cell serialization. */
-    private static final class MutableAmountStorage extends DelegatingMEStorage {
+    private static final class MutableAmountStorage extends NetworkStorage {
 
         private final AEKey key;
         private long amount = 100;
 
         private MutableAmountStorage(AEKey key) {
-            super(NullMEStorage.INSTANCE);
+            super(new MockGrid());
             this.key = key;
         }
 

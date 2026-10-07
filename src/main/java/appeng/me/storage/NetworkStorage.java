@@ -121,11 +121,11 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
         return this.grid;
     }
 
-    public void attachReadMonitor(StorageMonitor monitor) {
+    void attachReadMonitor(StorageMonitor monitor) {
         readMonitors.add(monitor);
     }
 
-    public void detachReadMonitor(StorageMonitor monitor) {
+    void detachReadMonitor(StorageMonitor monitor) {
         readMonitors.remove(monitor);
     }
 
@@ -426,18 +426,10 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
         }
 
         @Override
-        public void recordExactDelta(AEKey key, long delta) {
-            if (delta != 0) {
-                recordDirtyKey(key);
-            }
-        }
-
-        @Override
         public void recordDirtyKey(AEKey key) {
             if (!this.active) {
                 return;
             }
-            NetworkStorage.this.router.changed(this, key);
             NetworkStorage.this.localInventory.changed(this, key);
             if (this.linkedNetwork == null) NetworkStorage.this.sourceKeyChanged(key);
         }
@@ -453,7 +445,6 @@ public class NetworkStorage extends AbstractRoutedStorage implements appeng.api.
                 return;
             }
             this.linkedNetwork = resolveLinkedNetwork();
-            NetworkStorage.this.router.changed(this);
             NetworkStorage.this.invalidateMountOrder();
             NetworkStorage.this.localInventory.changed(this, reason, source);
             NetworkStorage.this.sourceTopologyChanged();

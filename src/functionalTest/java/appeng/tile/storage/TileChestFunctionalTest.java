@@ -2,6 +2,7 @@ package appeng.tile.storage;
 
 import static appeng.util.item.AEItemStackType.ITEM_STACK_TYPE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,6 +36,7 @@ public class TileChestFunctionalTest {
     @Test
     public void realCellInsertionPreservesProbeIndependenceAndNotifiesOnce() throws Exception {
         TileChest chest = chestWithCell(0);
+        assertSame(chest.getStorageCell(ITEM_STACK_TYPE), chest.getStorageCell());
         MountableStorage monitor = (MountableStorage) chest.getInventory();
         CountingChangeSink sink = new CountingChangeSink();
         monitor.setChangeSink(sink);
@@ -43,11 +45,11 @@ public class TileChestFunctionalTest {
         assertTrue(capacity > 0);
         assertEquals(1, monitor.simulateInsert(KEY, 1, SOURCE));
         assertEquals(0, monitor.readAmount(KEY));
-        assertEquals(0, sink.exactDelta);
+        assertEquals(0, sink.dirtyKeys);
 
         assertEquals(4, monitor.insert(KEY, 4, SOURCE));
         assertEquals(4, chest.getStorage(ITEM_STACK_TYPE).readAmount(KEY));
-        assertEquals(4, sink.exactDelta);
+        assertEquals(1, sink.dirtyKeys);
     }
 
     @Test
@@ -60,11 +62,11 @@ public class TileChestFunctionalTest {
         assertEquals(3, storage.simulateExtract(KEY, 3, SOURCE));
         assertEquals(3, storage.simulateExtract(KEY, 3, SOURCE));
         assertEquals(4, storage.readAmount(KEY));
-        assertEquals(0, sink.exactDelta);
+        assertEquals(0, sink.dirtyKeys);
 
         assertEquals(3, storage.extract(KEY, 3, SOURCE));
         assertEquals(1, storage.readAmount(KEY));
-        assertEquals(-3, sink.exactDelta);
+        assertEquals(1, sink.dirtyKeys);
     }
 
     private static TileChest chestWithCell(long amount) {
@@ -95,7 +97,7 @@ public class TileChestFunctionalTest {
     }
 
     @Test
-    public void monitorableInventoryReportsExactDeltasForMutations() {
+    public void monitorableInventoryReportsChangedKeysForMutations() {
         MutableStorage backingStorage = new MutableStorage();
         MountableStorage storage = (MountableStorage) new TestTileChest(backingStorage).getInventory();
         CountingChangeSink sink = new CountingChangeSink();
@@ -105,7 +107,7 @@ public class TileChestFunctionalTest {
         assertEquals(1, storage.extract(KEY, 1, SOURCE));
 
         assertEquals(3, backingStorage.amount);
-        assertEquals(3, sink.exactDelta);
+        assertEquals(2, sink.dirtyKeys);
         assertEquals(0, sink.fullDirty);
     }
 
@@ -127,6 +129,7 @@ public class TileChestFunctionalTest {
 
         assertThrows(Exception.class, () -> chest.getStorage(ITEM_STACK_TYPE));
         assertThrows(Exception.class, () -> chest.getStorageCell(ITEM_STACK_TYPE));
+        assertNull(chest.getStorageCell());
     }
 
     private static final class TestTileChest extends TileChest {
@@ -209,16 +212,13 @@ public class TileChestFunctionalTest {
 
     private static final class CountingChangeSink implements StorageChangeSink {
 
-        private long exactDelta;
+        private int dirtyKeys;
         private int fullDirty;
 
         @Override
-        public void recordExactDelta(AEKey key, long delta) {
-            this.exactDelta += delta;
+        public void recordDirtyKey(AEKey key) {
+            this.dirtyKeys++;
         }
-
-        @Override
-        public void recordDirtyKey(AEKey key) {}
 
         @Override
         public void recordFullDirty() {

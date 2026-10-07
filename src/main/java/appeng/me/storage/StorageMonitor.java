@@ -5,36 +5,29 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
-import net.minecraft.util.IChatComponent;
-
 import org.jspecify.annotations.NullMarked;
-import org.jspecify.annotations.Nullable;
 
 import appeng.api.config.FuzzyMode;
-import appeng.api.networking.security.BaseActionSource;
 import appeng.api.networking.storage.IStackWatcher;
 import appeng.api.networking.storage.IStackWatcherHost;
 import appeng.api.networking.storage.IStorageAmountWatcher;
 import appeng.api.networking.storage.IStorageAmountWatcherHost;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.AEKeyTypeFilter;
-import appeng.api.storage.AbstractRoutedStorage;
 import appeng.api.storage.AmountVisitor;
-import appeng.api.storage.InventorySnapshot;
-import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageCandidateQuery;
 import appeng.api.storage.StorageChangeListener;
 import appeng.api.storage.StorageFullChangeReason;
-import appeng.api.storage.TransferContext;
 import appeng.core.AELog;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongMaps;
 
+/** Maintains network quantity indexes and publishes changes to watchers. Transfers belong to NetworkStorage. */
 @NullMarked
-public class StorageMonitor extends AbstractRoutedStorage implements StorageChangeListener {
+public class StorageMonitor implements StorageChangeListener {
 
-    private final MEStorage storage;
+    private final NetworkStorage storage;
     private final AmountIndex amountIndex = new AmountIndex();
     private final DirtyAccumulator dirty = new DirtyAccumulator();
     private final WatchRegistry watchRegistry = new WatchRegistry(
@@ -44,24 +37,21 @@ public class StorageMonitor extends AbstractRoutedStorage implements StorageChan
     private final Object2LongLinkedOpenHashMap<AEKey> pendingAmounts = new Object2LongLinkedOpenHashMap<>();
     private List<Runnable> publication = Collections.emptyList();
     private AEKey[] watchedKeyBuffer = new AEKey[0];
-    private int storageMutationDepth;
-    private boolean receivedChangeDuringMutation;
     private boolean flushingPendingChanges;
 
-    public StorageMonitor(MEStorage storage) {
+    public StorageMonitor(NetworkStorage storage) {
         this.storage = Objects.requireNonNull(storage, "storage");
-        if (storage instanceof NetworkStorage network) network.attachReadMonitor(this);
-        recordFullDirty(StorageFullChangeReason.INITIAL_CACHE, sourceName(storage));
+        storage.attachReadMonitor(this);
+        storage.addChangeListener(this);
+        recordFullDirty(StorageFullChangeReason.INITIAL_CACHE, storage.getClass().getName());
     }
 
     public void close() {
         this.watchRegistry.close();
         this.publication = Collections.emptyList();
         this.pendingAmounts.clear();
-        if (storage instanceof NetworkStorage network) {
-            network.detachReadMonitor(this);
-            network.removeChangeListener(this);
-        }
+        storage.detachReadMonitor(this);
+        storage.removeChangeListener(this);
         StorageUpdateCoordinator.cancelPublication(this);
     }
 
@@ -81,28 +71,9 @@ public class StorageMonitor extends AbstractRoutedStorage implements StorageChan
         this.watchRegistry.destroyAmountWatcher(watcher);
     }
 
-    @Override
     public long readAmount(AEKey key) {
         flushPendingKeyChanges(key);
         return this.amountIndex.getAmount(key);
-    }
-
-    @Override
-    public InventorySnapshot copySnapshot() {
-        flushPendingChanges(true);
-        return storage instanceof NetworkStorage ? storage.copySnapshot()
-                : new InventorySnapshot(amountIndex.getCachedStacks());
-    }
-
-    @Override
-    public void visitAmounts(AmountVisitor sink) {
-        flushPendingChanges(true);
-        if (storage instanceof NetworkStorage) storage.visitAmounts(sink);
-        else {
-            for (var entry : amountIndex.getCachedStacks()) {
-                if (!sink.visit(entry.getKey(), entry.getLongValue())) return;
-            }
-        }
     }
 
     public long getFuzzyStoredAmount(AEKey key, FuzzyMode mode, long stopAfter) {
@@ -296,72 +267,12 @@ public class StorageMonitor extends AbstractRoutedStorage implements StorageChan
     }
 
     @Override
-    public boolean canExtract(AEKey key, BaseActionSource source, @Nullable TransferContext simulation) {
-        return simulation == null ? storage.canExtract(key, source) : simulation.canExtract(storage);
-    }
-
-    @Override
-    public long routeInsert(AEKey what, long amount, BaseActionSource source, TransferContext context) {
-        MEStorage.checkPreconditions(what, amount, source);
-        boolean previousReceivedChange = this.receivedChangeDuringMutation;
-        this.receivedChangeDuringMutation = false;
-        long before = readAmountBeforeMutation(what, context);
-        this.storageMutationDepth++;
-        long inserted;
-        try {
-            inserted = context.transfer(this.storage, amount);
-        } finally {
-            this.storageMutationDepth--;
-        }
-        if (inserted > 0 && !context.isSimulation()
-                && !(this.storage instanceof NetworkStorage)
-                && !this.receivedChangeDuringMutation) {
-            recordUnreportedMutation(what, before);
-        }
-        this.receivedChangeDuringMutation = previousReceivedChange || this.receivedChangeDuringMutation;
-        return inserted;
-    }
-
-    @Override
-    public long routeExtract(AEKey what, long amount, BaseActionSource source, TransferContext context) {
-        MEStorage.checkPreconditions(what, amount, source);
-        boolean previousReceivedChange = this.receivedChangeDuringMutation;
-        this.receivedChangeDuringMutation = false;
-        long before = readAmountBeforeMutation(what, context);
-        this.storageMutationDepth++;
-        long extracted;
-        try {
-            extracted = context.transfer(this.storage, amount);
-        } finally {
-            this.storageMutationDepth--;
-        }
-        if (extracted > 0 && !context.isSimulation()
-                && !(this.storage instanceof NetworkStorage)
-                && !this.receivedChangeDuringMutation) {
-            recordUnreportedMutation(what, before);
-        }
-        this.receivedChangeDuringMutation = previousReceivedChange || this.receivedChangeDuringMutation;
-        return extracted;
-    }
-
-    @Override
-    public IChatComponent getDescription() {
-        return this.storage.getDescription();
-    }
-
-    @Override
     public void onExactChange(AEKey key, long delta) {
-        if (this.storageMutationDepth > 0) {
-            this.receivedChangeDuringMutation = true;
-        }
         recordExactChange(key, delta);
     }
 
     @Override
     public void onDirtyKey(AEKey key) {
-        if (this.storageMutationDepth > 0) {
-            this.receivedChangeDuringMutation = true;
-        }
         recordDirtyKey(key);
     }
 
@@ -390,17 +301,6 @@ public class StorageMonitor extends AbstractRoutedStorage implements StorageChan
         this.dirty.markWatchedKeysDirty();
     }
 
-    private long readAmountBeforeMutation(AEKey key, TransferContext context) {
-        if (!context.isSimulation() && !(this.storage instanceof NetworkStorage)) {
-            return this.storage.readAmount(key);
-        }
-        return 0;
-    }
-
-    private void recordUnreportedMutation(AEKey key, long before) {
-        recordExactChange(key, this.storage.readAmount(key) - before);
-    }
-
     private void recordFullDirty(StorageFullChangeReason reason, String source) {
         StorageUpdateCoordinator.schedulePublication(this);
         this.stats.recordFullDirty(reason, source);
@@ -408,10 +308,6 @@ public class StorageMonitor extends AbstractRoutedStorage implements StorageChan
         if (AELog.isDebugLogEnabled()) {
             AELog.info("StorageMonitor full dirty: reason=%s source=%s", reason, source);
         }
-    }
-
-    private static String sourceName(Object source) {
-        return source == null ? "" : source.getClass().getName();
     }
 
     public long getFullRebuildCount() {

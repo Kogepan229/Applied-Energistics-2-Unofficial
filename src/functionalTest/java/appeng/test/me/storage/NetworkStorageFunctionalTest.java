@@ -1161,7 +1161,7 @@ public class NetworkStorageFunctionalTest {
             if (mode == Actionable.MODULATE) {
                 this.amount -= extracted;
                 if (this.sink != null) {
-                    this.sink.recordExactDelta(what, -extracted);
+                    this.sink.recordDirtyKey(what);
                 }
             }
             return extracted;
@@ -1625,7 +1625,7 @@ public class NetworkStorageFunctionalTest {
             if (mode == Actionable.MODULATE) {
                 this.inserted += accepted;
                 if (this.sink != null) {
-                    this.sink.recordExactDelta(what, accepted);
+                    this.sink.recordDirtyKey(what);
                 }
             }
             return accepted;

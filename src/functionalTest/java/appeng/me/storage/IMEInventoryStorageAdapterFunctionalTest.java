@@ -71,11 +71,6 @@ public class IMEInventoryStorageAdapterFunctionalTest {
         storage.setChangeSink(new StorageChangeSink() {
 
             @Override
-            public void recordExactDelta(AEKey key, long delta) {
-                inventory.notifications++;
-            }
-
-            @Override
             public void recordDirtyKey(AEKey key) {
                 inventory.notifications++;
             }

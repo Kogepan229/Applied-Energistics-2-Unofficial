@@ -15,7 +15,6 @@ import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.MEStorage;
-import appeng.api.storage.StorageChangeSink;
 import appeng.api.storage.TickingMEStorage;
 import appeng.api.storage.data.IAEItemStack;
 import appeng.util.InventoryAdaptor;
@@ -110,7 +109,7 @@ public final class ExternalItemStorage extends AbstractMountableStorage
 
     @Override
     protected void prepareObserved() {
-        if (!this.initialized || this.cacheDirty) this.refresh(null);
+        if (!this.initialized || this.cacheDirty) this.refresh();
     }
 
     @Override
@@ -145,11 +144,11 @@ public final class ExternalItemStorage extends AbstractMountableStorage
     }
 
     @Override
-    public TickRateModulation onTick(StorageChangeSink changes) {
-        return this.refresh(changes);
+    public TickRateModulation onTick() {
+        return this.refresh();
     }
 
-    private TickRateModulation refresh(@Nullable StorageChangeSink changes) {
+    private TickRateModulation refresh() {
         this.observedSlots.clear();
         KeyCounter deltas = new KeyCounter();
         for (ItemSlot slot : this.adaptor) {
@@ -184,20 +183,17 @@ public final class ExternalItemStorage extends AbstractMountableStorage
 
         this.initialized = true;
         this.cacheDirty = false;
-        return deliverDeltas(changes, deltas) ? TickRateModulation.URGENT : TickRateModulation.SLOWER;
+        return applyDeltas(deltas) ? TickRateModulation.URGENT : TickRateModulation.SLOWER;
     }
 
-    private static void recordDelta(@Nullable KeyCounter deltas, @Nullable CachedItemStack stack, long sign) {
-        if (deltas != null && stack != null && stack.aeStack != null) {
+    private static void recordDelta(KeyCounter deltas, @Nullable CachedItemStack stack, long sign) {
+        if (stack != null && stack.aeStack != null) {
             deltas.add(stack.aeStack.getKey(), sign * stack.aeStack.getStackSize());
         }
     }
 
-    private boolean deliverDeltas(@Nullable StorageChangeSink sink, @Nullable KeyCounter deltas) {
+    private boolean applyDeltas(KeyCounter deltas) {
         boolean changed = false;
-        if (deltas == null) {
-            return false;
-        }
         deltas.removeZeros();
         for (Object2LongMap.Entry<AEKey> entry : deltas) {
             long delta = entry.getLongValue();
@@ -207,7 +203,6 @@ public final class ExternalItemStorage extends AbstractMountableStorage
                 if (total == 0) observedAmounts.removeLong(key);
                 else observedAmounts.put(key, total);
                 markChanged(key);
-                if (sink != null) sink.recordExactDelta(key, delta);
                 changed = true;
             }
         }
