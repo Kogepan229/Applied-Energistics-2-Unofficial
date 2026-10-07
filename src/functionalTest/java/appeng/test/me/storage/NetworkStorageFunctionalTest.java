@@ -827,6 +827,32 @@ public class NetworkStorageFunctionalTest {
     }
 
     @Test
+    public void reusedDirtyKeySetsKeepKeysRecordedDuringReadsAndDropDrainedKeys() {
+        NetworkStorage root = network();
+        ScriptedStorage storage = new ScriptedStorage();
+
+        root.mount(storage, StorageMountOptions.priority(0));
+        assertEquals(0, root.readAmount(KEY));
+        assertEquals(0, root.readAmount(OTHER_KEY));
+
+        // Reading KEY changes OTHER_KEY while the drained key sets are still in use.
+        storage.onRead = () -> {
+            storage.onRead = null;
+            storage.set(OTHER_KEY, 5);
+        };
+        storage.set(KEY, 2);
+        appeng.me.storage.StorageUpdateCoordinator.flush();
+        assertEquals(2, root.readAmount(KEY));
+        assertEquals(5, root.readAmount(OTHER_KEY));
+
+        storage.reads.clear();
+        storage.set(OTHER_KEY, 6);
+        appeng.me.storage.StorageUpdateCoordinator.flush();
+        assertEquals(6, root.readAmount(OTHER_KEY));
+        assertEquals(Collections.singletonList(OTHER_KEY), storage.reads);
+    }
+
+    @Test
     public void storageBusDirtyKeyAmountResolutionAppliesAvailableContentFilter() {
         NetworkStorage root = network();
         NetworkStorage leaf = network();
@@ -2003,6 +2029,65 @@ public class NetworkStorageFunctionalTest {
         @Override
         public IChatComponent getDescription() {
             return new ChatComponentText("Adjustable Storage");
+        }
+
+        @Override
+        public void setChangeSink(@Nullable StorageChangeSink sink) {
+            this.sink = sink;
+        }
+    }
+
+    /** Holds quantities that tests change directly and records every single-key read. */
+    private static final class ScriptedStorage implements MountableStorage {
+
+        private final it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<AEKey> amounts = new it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<>();
+        private final List<AEKey> reads = new ArrayList<>();
+        private @Nullable Runnable onRead;
+        private @Nullable StorageChangeSink sink;
+
+        void set(AEKey key, long amount) {
+            this.amounts.put(key, amount);
+            if (this.sink != null) this.sink.recordDirtyKey(key);
+        }
+
+        @Override
+        public long readAmount(AEKey key) {
+            this.reads.add(key);
+            Runnable action = this.onRead;
+            if (action != null) action.run();
+            return this.amounts.getLong(key);
+        }
+
+        @Override
+        public void visitAmounts(appeng.api.storage.AmountVisitor out) {
+            for (var entry : this.amounts.object2LongEntrySet()) {
+                if (entry.getLongValue() > 0 && !out.visit(entry.getKey(), entry.getLongValue())) return;
+            }
+        }
+
+        @Override
+        public long insert(AEKey key, long amount, BaseActionSource source) {
+            return 0;
+        }
+
+        @Override
+        public long extract(AEKey key, long amount, BaseActionSource source) {
+            return 0;
+        }
+
+        @Override
+        public long simulateInsert(AEKey key, long amount, BaseActionSource source) {
+            return 0;
+        }
+
+        @Override
+        public long simulateExtract(AEKey key, long amount, BaseActionSource source) {
+            return 0;
+        }
+
+        @Override
+        public IChatComponent getDescription() {
+            return new ChatComponentText("Scripted Storage");
         }
 
         @Override

@@ -31,6 +31,7 @@ final class LocalInventory {
     private static final long UNRECORDED = -1;
     private final Object2LongOpenHashMap<AEKey> before = new Object2LongOpenHashMap<>();
     private final Object2ObjectOpenHashMap<AEKey, BigInteger> largeBefore = new Object2ObjectOpenHashMap<>();
+    private final SpareKeySet spareKeys = new SpareKeySet();
 
     LocalInventory(NetworkStorage network) {
         this.network = network;
@@ -163,7 +164,7 @@ final class LocalInventory {
                 boolean full = mount.full;
                 mount.full = false;
                 ObjectOpenHashSet<AEKey> keys = mount.keys;
-                mount.keys = new ObjectOpenHashSet<>();
+                mount.keys = spareKeys.take();
                 if (full) {
                     Object2LongOpenHashMap<AEKey> snapshot = new Object2LongOpenHashMap<>();
                     if (!mount.removed && mount.storage.linkedNetwork() == null) {
@@ -183,13 +184,14 @@ final class LocalInventory {
                                         : mount.storage.storage().readAmount(key));
                     }
                 }
+                spareKeys.recycle(keys);
             }
             return collectChanges();
         } finally {
             network.exitMountedStorageUse(inUse);
-            // Keep small maps for reuse, but release the table of an unusually large batch.
+            int size = before.size();
             before.clear();
-            before.trim(64);
+            before.trim(SpareKeySet.retainedKeys(size));
             largeBefore.clear();
         }
     }

@@ -29,6 +29,8 @@ public final class StorageUpdateCoordinator {
     private static final ArrayDeque<Entry> pending = new ArrayDeque<>();
     private static final ReferenceOpenHashSet<LocalInventory> locals = new ReferenceOpenHashSet<>();
     private static final ReferenceOpenHashSet<StorageMonitor> monitors = new ReferenceOpenHashSet<>();
+    // Drains never nest, so one spare set serves every entry.
+    private static final SpareKeySet SPARE_KEYS = new SpareKeySet();
     private static boolean flushing;
     private static boolean publishing;
     private static long routingRevision;
@@ -289,7 +291,7 @@ public final class StorageUpdateCoordinator {
             full = false;
             linkedFull = false;
             ObjectOpenHashSet<AEKey> changed = keys;
-            keys = new ObjectOpenHashSet<>();
+            keys = SPARE_KEYS.take();
             ObjectOpenHashSet<AEKey> remote = linkedKeys;
             linkedKeys = null;
             for (Registration registration : new ArrayList<>(consumers)) {
@@ -304,6 +306,7 @@ public final class StorageUpdateCoordinator {
                     }
                 }
             }
+            SPARE_KEYS.recycle(changed);
         }
     }
 }
