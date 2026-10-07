@@ -743,6 +743,52 @@ public class NetworkStorageFunctionalTest {
     }
 
     @Test
+    public void singleNetworkViewSaturatesOverflowAndSwitchesWithLinks() {
+        NetworkStorage root = network();
+        NetworkStorage child = network();
+        AdjustableStorage first = new AdjustableStorage(Long.MAX_VALUE);
+        AdjustableStorage second = new AdjustableStorage(0);
+        AdjustableStorage remote = new AdjustableStorage(3);
+        CountingChangeListener listener = new CountingChangeListener();
+
+        root.mount(first, StorageMountOptions.priority(0));
+        root.mount(second, StorageMountOptions.priority(0));
+        child.mount(remote, StorageMountOptions.priority(0));
+        assertEquals(Long.MAX_VALUE, root.readAmount(KEY));
+        root.addChangeListener(listener);
+
+        // An overflowing total stays saturated and returns once it fits a long again.
+        second.setAmount(5);
+        appeng.me.storage.StorageUpdateCoordinator.flush();
+        assertEquals(Long.MAX_VALUE, root.readAmount(KEY));
+        assertEquals(0, listener.exactChanges);
+        first.setAmount(1);
+        appeng.me.storage.StorageUpdateCoordinator.flush();
+        assertEquals(6, root.readAmount(KEY));
+        assertEquals(1, listener.exactChanges);
+        assertEquals(6 - Long.MAX_VALUE, listener.exactDelta);
+
+        // A link adds another reachable network, and removing it leaves the root alone again.
+        TestStorageConnection link = new TestStorageConnection(child);
+        mountBridge(root, link);
+        assertEquals(9, root.readAmount(KEY));
+        remote.setAmount(4);
+        appeng.me.storage.StorageUpdateCoordinator.flush();
+        assertInventoryAmounts(root, 10, 0);
+        root.unmount(link);
+        assertInventoryAmounts(root, 6, 0);
+
+        int changes = listener.exactChanges;
+        long delta = listener.exactDelta;
+        first.setAmount(2);
+        remote.setAmount(7);
+        appeng.me.storage.StorageUpdateCoordinator.flush();
+        assertInventoryAmounts(root, 7, 0);
+        assertEquals(changes + 1, listener.exactChanges);
+        assertEquals(delta + 1, listener.exactDelta);
+    }
+
+    @Test
     public void storageBusDirtyKeyAmountResolutionAppliesAvailableContentFilter() {
         NetworkStorage root = network();
         NetworkStorage leaf = network();

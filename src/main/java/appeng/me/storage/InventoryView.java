@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import appeng.api.stacks.AEKey;
 import appeng.api.storage.AmountVisitor;
@@ -29,6 +30,8 @@ final class InventoryView {
     private BitSet unconditional = new BitSet();
     private final Map<AEKey, Reachability> keyClasses = new HashMap<>();
     private final ExactAmounts amounts = new ExactAmounts();
+    /** The root when it is the only reachable network. Its local quantities are then the view, without a copy. */
+    private @Nullable LocalInventory direct;
     private long[] positions = new long[0];
     private int conditionalEdges;
     private boolean valid;
@@ -50,6 +53,7 @@ final class InventoryView {
         trackedKeys.clear();
         unconditional.clear();
         amounts.clear();
+        direct = null;
         valid = false;
         complete = false;
     }
@@ -72,18 +76,21 @@ final class InventoryView {
             for (LocalInventory local : networks) local.watchKey(key);
             StorageUpdateCoordinator.flush();
             // This is a new read demand outside batch application, with an atomic snapshot position.
-            for (int i = 0; i < networks.size(); i++) {
-                if (isReachable(key, i)) amounts.add(key, networks.get(i).amounts.exact(key));
+            if (direct == null) {
+                for (int i = 0; i < networks.size(); i++) {
+                    if (isReachable(key, i)) amounts.add(key, networks.get(i).amounts.exact(key));
+                }
             }
             trackedKeys.add(key);
         }
-        return amounts.amount(key);
+        return direct != null ? direct.amounts.amount(key) : amounts.amount(key);
     }
 
     void visitAmounts(AmountVisitor sink) {
         requireComplete();
         ensureReady();
-        amounts.visitAmounts(sink);
+        if (direct != null) direct.amounts.visitAmounts(sink);
+        else amounts.visitAmounts(sink);
     }
 
     private void requireComplete() {
@@ -133,6 +140,13 @@ final class InventoryView {
         for (LocalInventory local : previous) local.unsubscribe(this, complete, trackedKeys);
         StorageUpdateCoordinator.flush();
         positions = new long[networks.size()];
+        // Without another reachable network the root's local quantities already equal this view.
+        direct = networks.size() == 1 ? networks.get(0) : null;
+        if (direct != null) {
+            positions[0] = direct.revision();
+            valid = true;
+            return;
+        }
         for (int i = 0; i < networks.size(); i++) {
             int index = i;
             LocalInventory local = networks.get(i);
@@ -201,6 +215,17 @@ final class InventoryView {
         if (index == null || batch.to() <= positions[index]) return;
         if (batch.from() != positions[index]) {
             invalidate();
+            return;
+        }
+        if (direct != null) {
+            // The local quantities are already updated, so forward the batch's own exposed differences.
+            batch.changes().forEach((key, change) -> {
+                if (complete || trackedKeys.contains(key)) {
+                    long delta = ExactAmounts.exposed(change.after()) - ExactAmounts.exposed(change.before());
+                    if (delta != 0) root.viewAmountChanged(key, delta);
+                }
+            });
+            positions[index] = batch.to();
             return;
         }
         batch.changes().forEach((key, change) -> {

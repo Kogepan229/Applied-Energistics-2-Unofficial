@@ -59,6 +59,11 @@ final class ExactAmounts {
         }
     }
 
+    /** The quantity the long API exposes for an exact value: saturated at {@link Long#MAX_VALUE}. */
+    static long exposed(Number exact) {
+        return exact instanceof BigInteger ? Long.MAX_VALUE : exact.longValue();
+    }
+
     long amount(AEKey key) {
         return large.containsKey(key) ? Long.MAX_VALUE : small.getLong(key);
     }
