@@ -16,7 +16,6 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
 import appeng.api.stacks.AEKey;
-import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.StorageCell;
 import appeng.api.storage.StorageCellRouting;
 import appeng.api.storage.Subscription;
@@ -74,7 +73,11 @@ final class LocalRoutingIndex {
         List<MountedStorage> mounts = cellMounts.get((StorageCell) mount.storage());
         mounts.remove(mount);
         if (mounts.isEmpty()) cellMounts.remove((StorageCell) mount.storage());
-        for (AEKey key : state.keys) remove(key, mount);
+        // The index holds the cell's present keys, except presence changes not yet resolved.
+        if (!state.initial) {
+            mount.storage().visitAmounts((AEKey key, long amount) -> remove(key, mount));
+            if (state.dirty != null) for (AEKey key : state.dirty) remove(key, mount);
+        }
     }
 
     private void enqueue(State state) {
@@ -105,17 +108,14 @@ final class LocalRoutingIndex {
             State state = pendingHead;
             removePending(state);
             if (!state.active) continue;
-            boolean full = state.full;
+            boolean initial = state.initial;
             var dirty = state.dirty;
-            state.full = false;
+            state.initial = false;
             state.dirty = null;
             // Detach this batch before querying storage: reentrant changes enqueue a new batch.
-            if (full) {
-                KeyCounter amounts = new KeyCounter();
-                state.mount.storage().visitAmounts(amounts::add);
-                ObjectOpenHashSet<AEKey> keys = new ObjectOpenHashSet<>(state.keys);
-                keys.addAll(amounts.keySet());
-                for (AEKey key : keys) update(state, key, amounts.get(key) > 0);
+            if (initial) {
+                // Nothing is indexed for this cell yet, so its current contents are the whole difference.
+                state.mount.storage().visitAmounts((AEKey key, long amount) -> update(state, key, amount > 0));
             } else if (dirty != null) {
                 for (AEKey key : dirty) update(state, key, state.mount.storage().readAmount(key) > 0);
                 dirty.clear();
@@ -127,16 +127,20 @@ final class LocalRoutingIndex {
     private void update(State state, AEKey key, boolean available) {
         if (!state.active) return;
         if (available) {
-            if (state.keys.add(key)) {
-                add(present, key, state.mount);
-                if (preferenceRequiresContents(state.mount)) add(preferredPresent, key, state.mount);
-            }
-        } else if (state.keys.remove(key)) remove(key, state.mount);
+            add(present, key, state.mount);
+            if (preferenceRequiresContents(state.mount)) add(preferredPresent, key, state.mount);
+        } else remove(key, state.mount);
     }
 
     private void remove(AEKey key, MountedStorage mount) {
         remove(present, key, mount);
         remove(preferredPresent, key, mount);
+    }
+
+    /** Whether the cell mount is indexed as holding the key. */
+    private boolean isIndexed(AEKey key, MountedStorage mount) {
+        MountedStorage[] mounts = present.get(key);
+        return mounts != null && Arrays.binarySearch(mounts, mount, ORDER) >= 0;
     }
 
     private static void add(Object2ObjectOpenHashMap<AEKey, MountedStorage[]> index, AEKey key, MountedStorage mount) {
@@ -180,7 +184,7 @@ final class LocalRoutingIndex {
             List<MountedStorage> mounts = cellMounts.get(cell);
             if (mounts == null) continue;
             for (MountedStorage mount : mounts) {
-                if (cells.get(mount).keys.contains(key)) continue;
+                if (isIndexed(key, mount)) continue;
                 if (added == null) added = new IndexedMountSet();
                 added.add(mount);
             }
@@ -202,7 +206,7 @@ final class LocalRoutingIndex {
                 if (mounts == null) continue;
                 for (int i = 0; i < mounts.size(); i++) {
                     MountedStorage mount = mounts.get(i);
-                    if (mount.priority() != priority || cells.get(mount).keys.contains(key)) continue;
+                    if (mount.priority() != priority || isIndexed(key, mount)) continue;
                     if (added == null) added = new IndexedMountSet();
                     added.add(mount);
                 }
@@ -277,7 +281,7 @@ final class LocalRoutingIndex {
                 if (mounts == null) continue;
                 for (int i = 0; i < mounts.size(); i++) {
                     MountedStorage mount = mounts.get(i);
-                    if (!cells.get(mount).keys.contains(key) && !network.isQueuedForRemoval(mount.storage())
+                    if (!isIndexed(key, mount) && network.isRoutable(mount)
                             && (simulation == null ? mount.storage().canExtract(key, source)
                                     : simulation.canExtract(mount.storage())))
                         return true;
@@ -292,9 +296,8 @@ final class LocalRoutingIndex {
             NetworkStorage network) {
         for (int i = 0; i < mounts.length; i++) {
             MountedStorage mount = mounts[i];
-            if (!network.isQueuedForRemoval(mount.storage())
-                    && (simulation == null ? mount.storage().canExtract(key, source)
-                            : simulation.canExtract(mount.storage())))
+            if (network.isRoutable(mount) && (simulation == null ? mount.storage().canExtract(key, source)
+                    : simulation.canExtract(mount.storage())))
                 return true;
         }
         return false;
@@ -370,7 +373,6 @@ final class LocalRoutingIndex {
 
         private final Subscription presenceSubscription;
         final MountedStorage mount;
-        final ObjectOpenHashSet<AEKey> keys = new ObjectOpenHashSet<>();
         @Nullable
         ObjectOpenHashSet<AEKey> dirty;
         @Nullable
@@ -379,13 +381,14 @@ final class LocalRoutingIndex {
         State nextPending;
         boolean queued;
         boolean active = true;
-        boolean full = true;
+        /** No contents are indexed until the first resolve. */
+        boolean initial = true;
 
         @Override
         public void presenceChanged(AEKey key, boolean present) {
             // Do not mutate candidate sets while a transfer is iterating them.
             if (!active) return;
-            if (!full) {
+            if (!initial) {
                 if (dirty == null) dirty = new ObjectOpenHashSet<>();
                 dirty.add(key);
             }

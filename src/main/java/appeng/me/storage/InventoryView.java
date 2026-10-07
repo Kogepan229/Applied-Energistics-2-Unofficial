@@ -21,6 +21,11 @@ import appeng.api.storage.StorageFullChangeReason;
 @NullMarked
 final class InventoryView {
 
+    /** Distinct keys read individually before the view switches to complete quantities. */
+    static final int MAX_TRACKED_KEYS = 32;
+    /** Server ticks without a complete read before complete quantities are released. */
+    static final int RELEASE_AFTER_IDLE_TICKS = 1200;
+
     private final NetworkStorage root;
     private final List<LocalInventory> networks = new ArrayList<>();
     private final Map<LocalInventory, Integer> indices = new IdentityHashMap<>();
@@ -37,6 +42,8 @@ final class InventoryView {
     private boolean valid;
     private boolean complete;
     private final Set<AEKey> trackedKeys = new HashSet<>();
+    /** Server ticks since the last complete read. */
+    private int idleTicks;
 
     InventoryView(NetworkStorage root) {
         this.root = root;
@@ -70,7 +77,7 @@ final class InventoryView {
     }
 
     long amount(AEKey key) {
-        if (!complete && trackedKeys.size() >= 32 && !trackedKeys.contains(key)) requireComplete();
+        if (!complete && trackedKeys.size() >= MAX_TRACKED_KEYS && !trackedKeys.contains(key)) requireComplete();
         ensureReady();
         if (!complete && !trackedKeys.contains(key)) {
             for (LocalInventory local : networks) local.watchKey(key);
@@ -86,7 +93,22 @@ final class InventoryView {
         return direct != null ? direct.amounts.amount(key) : amounts.amount(key);
     }
 
+    /**
+     * Returns to key tracking once no complete read happened for a while, releasing the complete quantities this view
+     * and its networks' local inventories hold. Listeners are told to reread, since only tracked keys report changes
+     * afterwards. {@code releasable} is false while a listener still depends on complete change reports.
+     */
+    void tickIdle(boolean releasable) {
+        if (!complete) return;
+        if (idleTicks < RELEASE_AFTER_IDLE_TICKS) idleTicks++;
+        if (!releasable || idleTicks < RELEASE_AFTER_IDLE_TICKS) return;
+        idleTicks = 0;
+        close();
+        root.viewFullChanged(StorageFullChangeReason.COMPLETE_VIEW_RELEASED, "InventoryView");
+    }
+
     void visitAmounts(AmountVisitor sink) {
+        idleTicks = 0;
         requireComplete();
         ensureReady();
         if (direct != null) direct.amounts.visitAmounts(sink);
@@ -98,6 +120,7 @@ final class InventoryView {
         for (LocalInventory local : networks) local.unsubscribe(this, false, trackedKeys);
         networks.clear();
         complete = true;
+        idleTicks = 0;
         valid = false;
     }
 

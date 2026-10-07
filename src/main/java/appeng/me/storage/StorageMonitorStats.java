@@ -10,12 +10,10 @@ final class StorageMonitorStats {
     private final long[] fullDirtyCounts = new long[StorageFullChangeReason.values().length];
 
     long fullRebuildCount;
-    long exactFlushCount;
+    long exactChangeCount;
     StorageFullChangeReason lastFullDirtyReason = StorageFullChangeReason.UNSPECIFIED;
     String lastFullDirtySource = "";
     int lastFullRebuildKeyCount;
-    int lastExactFlushChangedKeyCount;
-    int lastExactFlushPendingKeyCount;
     int lastDirtyKeyFlushChangedKeyCount;
     int lastDirtyKeyFlushPendingKeyCount;
 
@@ -33,16 +31,12 @@ final class StorageMonitorStats {
     void recordFullRebuild(int keyCount) {
         this.fullRebuildCount++;
         this.lastFullRebuildKeyCount = keyCount;
-        this.lastExactFlushChangedKeyCount = 0;
-        this.lastExactFlushPendingKeyCount = 0;
         this.lastDirtyKeyFlushChangedKeyCount = 0;
         this.lastDirtyKeyFlushPendingKeyCount = 0;
     }
 
-    void recordExactFlush(int pendingKeyCount, int changedKeyCount) {
-        this.exactFlushCount++;
-        this.lastExactFlushPendingKeyCount = pendingKeyCount;
-        this.lastExactFlushChangedKeyCount = changedKeyCount;
+    void recordExactChange() {
+        this.exactChangeCount++;
     }
 
     void startDirtyKeyFlush(int pendingKeyCount) {

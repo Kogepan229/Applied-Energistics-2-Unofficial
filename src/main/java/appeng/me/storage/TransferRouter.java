@@ -165,8 +165,7 @@ final class TransferRouter {
             MountedStorage preferred;
             while ((preferred = preferredCursor.next()) != null) {
                 MountedStorage mount = preferred;
-                if (!mount.sticky() || this.network.isQueuedForRemoval(mount.storage())
-                        || !context.isPreferred(mount.storage())) {
+                if (!mount.sticky() || !this.network.isRoutable(mount) || !context.isPreferred(mount.storage())) {
                     continue;
                 }
                 stickyAccepted = true;
@@ -200,7 +199,7 @@ final class TransferRouter {
                 if (inserted >= amount) {
                     return inserted;
                 }
-                if (mount.sticky() || this.network.isQueuedForRemoval(mount.storage())) {
+                if (mount.sticky() || !this.network.isRoutable(mount)) {
                     continue;
                 }
                 if (context.isPreferred(mount.storage())) {
@@ -213,8 +212,7 @@ final class TransferRouter {
                 if (inserted >= amount) {
                     return inserted;
                 }
-                if (mount.sticky() || mount.preferredAttempt == attempt
-                        || this.network.isQueuedForRemoval(mount.storage())) {
+                if (mount.sticky() || mount.preferredAttempt == attempt || !this.network.isRoutable(mount)) {
                     continue;
                 }
                 inserted += insertIntoStorage(mount.storage(), what, amount - inserted, source, context);
@@ -254,7 +252,7 @@ final class TransferRouter {
         try {
             for (MountedStorage mount : this.routingIndex.extractionCandidates(what, context)) {
                 if (extracted >= amount) break;
-                if (!this.network.isQueuedForRemoval(mount.storage())) {
+                if (this.network.isRoutable(mount)) {
                     extracted += extractFromStorage(mount.storage(), what, amount - extracted, source, context);
                 }
             }

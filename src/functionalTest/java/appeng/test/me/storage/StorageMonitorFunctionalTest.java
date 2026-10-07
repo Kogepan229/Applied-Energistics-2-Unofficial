@@ -77,7 +77,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(1, backingStorage.scans);
         assertEquals(15, host.lastAmount);
         assertEquals(1, host.notifications);
-        assertEquals(1, monitor.getExactFlushCount());
+        assertEquals(1, monitor.getExactChangeCount());
     }
 
     @Test
@@ -103,9 +103,10 @@ public class StorageMonitorFunctionalTest {
     }
 
     @Test
-    public void cancelledExactDeltasDoNotNotifyAndAllowTheNextUpdate() {
+    public void cancelledChangesWithinOneCommitDoNotNotifyAndAllowTheNextUpdate() {
         MutableStorage backingStorage = new MutableStorage(10);
-        StorageMonitor monitor = new StorageMonitor(new MonitorTestSupport.ReadOnlyNetwork(backingStorage));
+        NetworkStorage network = networkWith(backingStorage);
+        StorageMonitor monitor = monitorFor(network);
         RecordingWatcherHost host = watchKey(monitor, KEY);
         RecordingAmountWatcherHost amountHost = new RecordingAmountWatcherHost();
         monitor.createAmountWatcher(amountHost).watchExactAmount(KEY);
@@ -114,19 +115,17 @@ public class StorageMonitorFunctionalTest {
         host.resetNotifications();
         amountHost.resetNotifications();
 
-        monitor.onExactChange(KEY, 5);
-        monitor.onExactChange(KEY, -5);
+        // The network commit coalesces both changes, so the monitor never sees an intermediate amount.
+        assertEquals(5, network.insert(KEY, 5, SOURCE));
+        assertEquals(5, network.extract(KEY, 5, SOURCE));
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
         assertEquals(10, monitor.readAmount(KEY));
         assertEquals(0, host.notifications);
         assertEquals(0, amountHost.notifications);
-        assertEquals(0, monitor.getPendingExactDeltaKeyCount());
-        assertEquals(1, monitor.getLastExactFlushPendingKeyCount());
-        assertEquals(0, monitor.getLastExactFlushChangedKeyCount());
+        assertEquals(0, monitor.getExactChangeCount());
 
-        backingStorage.amount = 12;
-        monitor.onExactChange(KEY, 2);
+        assertEquals(2, network.insert(KEY, 2, SOURCE));
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
         assertEquals(12, monitor.readAmount(KEY));
@@ -166,7 +165,7 @@ public class StorageMonitorFunctionalTest {
     }
 
     @Test
-    public void exactChangeRecordedDuringRebuildSurvivesUntilTheNextRead() {
+    public void exactChangeRecordedDuringRebuildIsRereadOnTheNextRead() {
         MutableStorage backingStorage = new MutableStorage(10);
         StorageMonitor[] monitor = new StorageMonitor[1];
         boolean[] changeAfterVisit = { false };
@@ -187,9 +186,9 @@ public class StorageMonitorFunctionalTest {
         changeAfterVisit[0] = true;
 
         assertEquals(10, snapshot(monitor[0]).getAmount(KEY));
-        assertEquals(1, monitor[0].getPendingExactDeltaKeyCount());
+        assertEquals(1, monitor[0].getPendingDirtyKeyCount());
         assertEquals(20, monitor[0].readAmount(KEY));
-        assertEquals(0, monitor[0].getPendingExactDeltaKeyCount());
+        assertEquals(0, monitor[0].getPendingDirtyKeyCount());
         assertEquals(2, backingStorage.scans);
     }
 
@@ -215,7 +214,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(1, monitor.getFullRebuildCount());
         assertEquals(1, monitor.getFullDirtyCount(StorageFullChangeReason.INITIAL_CACHE));
         assertEquals(StorageFullChangeReason.INITIAL_CACHE, monitor.getLastFullDirtyReason());
-        assertEquals(0, monitor.getExactFlushCount());
+        assertEquals(0, monitor.getExactChangeCount());
     }
 
     @Test
@@ -370,7 +369,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(1, backingStorage.scans);
         assertEquals(15, host.lastAmount);
         assertEquals(1, host.notifications);
-        assertEquals(1, monitor.getExactFlushCount());
+        assertEquals(1, monitor.getExactChangeCount());
     }
 
     @Test
@@ -485,7 +484,7 @@ public class StorageMonitorFunctionalTest {
     }
 
     @Test
-    public void monitorStatisticsTrackExactDeltaFlush() {
+    public void monitorStatisticsTrackExactChanges() {
         MutableStorage backingStorage = new MutableStorage(10);
         NetworkStorage network = networkWith(backingStorage);
         StorageMonitor monitor = monitorFor(network);
@@ -497,21 +496,18 @@ public class StorageMonitorFunctionalTest {
 
         assertEquals(5, network.insert(KEY, 5, SOURCE));
 
-        assertEquals(0, monitor.getPendingExactDeltaKeyCount());
+        assertEquals(0, monitor.getExactChangeCount());
         appeng.me.storage.StorageUpdateCoordinator.flush();
-        assertEquals(1, monitor.getPendingExactDeltaKeyCount());
+        assertEquals(1, monitor.getExactChangeCount());
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
-        assertEquals(0, monitor.getPendingExactDeltaKeyCount());
-        assertEquals(1, monitor.getLastExactFlushPendingKeyCount());
-        assertEquals(1, monitor.getLastExactFlushChangedKeyCount());
-        assertEquals(1, monitor.getExactFlushCount());
+        assertEquals(1, monitor.getExactChangeCount());
         assertEquals(1, host.notifications);
     }
 
     @Test
-    public void monitorStatisticsIgnoreZeroNetExactDeltaFlushChanges() {
+    public void monitorStatisticsIgnoreZeroNetExactChanges() {
         MutableStorage backingStorage = new MutableStorage(10);
         NetworkStorage network = networkWith(backingStorage);
         StorageMonitor monitor = monitorFor(network);
@@ -526,9 +522,7 @@ public class StorageMonitorFunctionalTest {
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
-        assertEquals(0, monitor.getLastExactFlushPendingKeyCount());
-        assertEquals(0, monitor.getLastExactFlushChangedKeyCount());
-        assertEquals(0, monitor.getExactFlushCount());
+        assertEquals(0, monitor.getExactChangeCount());
         assertEquals(0, host.notifications);
     }
 
@@ -551,8 +545,6 @@ public class StorageMonitorFunctionalTest {
 
         assertEquals(2, monitor.getFullRebuildCount());
         assertEquals(0, monitor.getLastFullRebuildKeyCount());
-        assertEquals(0, monitor.getLastExactFlushPendingKeyCount());
-        assertEquals(0, monitor.getLastExactFlushChangedKeyCount());
     }
 
     @Test
@@ -570,7 +562,6 @@ public class StorageMonitorFunctionalTest {
         monitor.onDirtyKey(KEY);
 
         assertEquals(1, monitor.getPendingDirtyKeyCount());
-        assertEquals(0, monitor.getPendingExactDeltaKeyCount());
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
 
@@ -597,7 +588,6 @@ public class StorageMonitorFunctionalTest {
         monitor.onExactChange(KEY, 5);
         monitor.onDirtyKey(KEY);
 
-        assertEquals(0, monitor.getPendingExactDeltaKeyCount());
         assertEquals(1, monitor.getPendingDirtyKeyCount());
 
         appeng.me.storage.StorageUpdateCoordinator.publish();
@@ -606,7 +596,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(20, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(1, monitor.getLastDirtyKeyFlushChangedKeyCount());
-        assertEquals(0, monitor.getExactFlushCount());
+        assertEquals(1, monitor.getExactChangeCount());
     }
 
     @Test
@@ -757,8 +747,6 @@ public class StorageMonitorFunctionalTest {
         assertEquals(20, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(1, monitor.getFullRebuildCount());
-        assertEquals(1, monitor.getLastExactFlushPendingKeyCount());
-        assertEquals(1, monitor.getLastExactFlushChangedKeyCount());
     }
 
     @Test
@@ -831,8 +819,6 @@ public class StorageMonitorFunctionalTest {
         assertEquals(15, snapshot(monitor).getAmount(KEY));
         assertEquals(15, host.lastAmount);
         assertEquals(1, host.notifications);
-        assertEquals(1, monitor.getLastExactFlushPendingKeyCount());
-        assertEquals(1, monitor.getLastExactFlushChangedKeyCount());
         assertEquals(1, monitor.getFullRebuildCount());
     }
 
@@ -855,9 +841,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(15, snapshot(monitor).getAmount(KEY));
         assertEquals(15, host.lastAmount);
         assertEquals(1, host.notifications);
-        assertEquals(1, monitor.getExactFlushCount());
-        assertEquals(1, monitor.getLastExactFlushPendingKeyCount());
-        assertEquals(1, monitor.getLastExactFlushChangedKeyCount());
+        assertEquals(1, monitor.getExactChangeCount());
     }
 
     @Test
@@ -1015,7 +999,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(1, second.scans);
         assertEquals(9, host.lastAmount);
         assertEquals(1, host.notifications);
-        assertEquals(1, monitor.getExactFlushCount());
+        assertEquals(1, monitor.getExactChangeCount());
     }
 
     @Test
@@ -1041,7 +1025,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(1, lowPriority.scans);
         assertEquals(2, host.lastAmount);
         assertEquals(1, host.notifications);
-        assertEquals(1, monitor.getExactFlushCount());
+        assertEquals(1, monitor.getExactChangeCount());
     }
 
     @Test
@@ -1067,7 +1051,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(1, normal.scans);
         assertEquals(5, host.lastAmount);
         assertEquals(1, host.notifications);
-        assertEquals(1, monitor.getExactFlushCount());
+        assertEquals(1, monitor.getExactChangeCount());
     }
 
     @Test
@@ -1093,7 +1077,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(1, normal.scans);
         assertEquals(8, host.lastAmount);
         assertEquals(1, host.notifications);
-        assertEquals(1, monitor.getExactFlushCount());
+        assertEquals(1, monitor.getExactChangeCount());
     }
 
     @Test
@@ -1119,7 +1103,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(8, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(1, monitor.getFullRebuildCount());
-        assertEquals(1, monitor.getExactFlushCount());
+        assertEquals(1, monitor.getExactChangeCount());
     }
 
     @Test
@@ -1192,7 +1176,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(15, host.lastAmount);
         assertEquals(15, host.cachedAmountDuringNotification);
         assertEquals(1, host.notifications);
-        assertEquals(1, monitor.getExactFlushCount());
+        assertEquals(1, monitor.getExactChangeCount());
     }
 
     @Test
@@ -1212,7 +1196,7 @@ public class StorageMonitorFunctionalTest {
 
         assertEquals(1, backingStorage.scans);
         assertEquals(15, available.get(KEY));
-        assertEquals(1, monitor.getExactFlushCount());
+        assertEquals(1, monitor.getExactChangeCount());
     }
 
     @Test
@@ -1233,7 +1217,7 @@ public class StorageMonitorFunctionalTest {
 
         assertEquals(1, backingStorage.scans);
         assertEquals(0, host.notifications);
-        assertEquals(0, monitor.getExactFlushCount());
+        assertEquals(0, monitor.getExactChangeCount());
     }
 
     @Test
@@ -1300,7 +1284,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(13, host.lastAmount);
         assertEquals(1, host.notifications);
         assertEquals(1, monitor.getFullRebuildCount());
-        assertEquals(1, monitor.getExactFlushCount());
+        assertEquals(1, monitor.getExactChangeCount());
     }
 
     @Test
@@ -1342,7 +1326,7 @@ public class StorageMonitorFunctionalTest {
 
         assertEquals(creativeAmount, snapshot(monitor).getAmount(KEY));
         assertEquals(0, host.notifications);
-        assertEquals(0, monitor.getExactFlushCount());
+        assertEquals(0, monitor.getExactChangeCount());
     }
 
     @Test
@@ -1363,7 +1347,7 @@ public class StorageMonitorFunctionalTest {
 
         assertEquals(0, snapshot(monitor).getAmount(KEY));
         assertEquals(0, host.notifications);
-        assertEquals(0, monitor.getExactFlushCount());
+        assertEquals(0, monitor.getExactChangeCount());
     }
 
     @Test
@@ -1391,7 +1375,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(storedAmount, snapshot(monitor).getAmount(KEY));
         assertEquals(storedAmount, host.lastAmount);
         assertEquals(1, host.notifications);
-        assertEquals(1, monitor.getExactFlushCount());
+        assertEquals(1, monitor.getExactChangeCount());
     }
 
     @Test
@@ -1413,7 +1397,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(5, snapshot(monitor).getAmount(KEY));
         assertEquals(5, host.lastAmount);
         assertEquals(1, host.notifications);
-        assertEquals(1, monitor.getExactFlushCount());
+        assertEquals(1, monitor.getExactChangeCount());
         assertEquals(1, monitor.getFullRebuildCount());
     }
 
@@ -1436,9 +1420,7 @@ public class StorageMonitorFunctionalTest {
         assertEquals(5, snapshot(monitor).getAmount(KEY));
         assertEquals(5, host.lastAmount);
         assertEquals(1, host.notifications);
-        assertEquals(1, monitor.getExactFlushCount());
-        assertEquals(1, monitor.getLastExactFlushPendingKeyCount());
-        assertEquals(1, monitor.getLastExactFlushChangedKeyCount());
+        assertEquals(1, monitor.getExactChangeCount());
     }
 
     @Test
@@ -1530,8 +1512,9 @@ public class StorageMonitorFunctionalTest {
         assertEquals(13, monitor.readAmount(KEY));
         assertEquals(26, monitor.readAmount(OTHER_KEY));
         appeng.me.storage.StorageUpdateCoordinator.publish();
-        assertEquals(java.util.Arrays.asList(OTHER_KEY, KEY), keys);
-        assertEquals(java.util.Arrays.asList(26L, 13L), amounts);
+        // Commits apply to the index as they happen, so the order is the commit's, not the later reads'.
+        assertEquals(java.util.Arrays.asList(KEY, OTHER_KEY), keys);
+        assertEquals(java.util.Arrays.asList(13L, 26L), amounts);
     }
 
     @Test

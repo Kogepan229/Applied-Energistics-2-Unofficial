@@ -20,24 +20,38 @@ import appeng.api.storage.StorageChangeListener;
 import appeng.api.storage.StorageFullChangeReason;
 import appeng.core.AELog;
 import it.unimi.dsi.fastutil.objects.Object2LongLinkedOpenHashMap;
-import it.unimi.dsi.fastutil.objects.Object2LongMap;
-import it.unimi.dsi.fastutil.objects.Object2LongMaps;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 
-/** Maintains network quantity indexes and publishes changes to watchers. Transfers belong to NetworkStorage. */
+/**
+ * Maintains network quantity indexes and publishes changes to watchers. Transfers belong to NetworkStorage.
+ * <p>
+ * Exact changes arrive already coalesced per storage commit and are applied to the index immediately; only keys that
+ * must be reread and complete invalidations are deferred until the next read or publication.
+ */
 @NullMarked
 public class StorageMonitor implements StorageChangeListener {
 
+    /** Server ticks without a complete-index use before an index no watcher needs is released. */
+    static final int RELEASE_AFTER_IDLE_TICKS = 1200;
+
     private final NetworkStorage storage;
     private final AmountIndex amountIndex = new AmountIndex();
-    private final DirtyAccumulator dirty = new DirtyAccumulator();
     private final WatchRegistry watchRegistry = new WatchRegistry(
             this.amountIndex.getQueryIndex(),
             this::markWatchedKeysDirty);
     private final StorageMonitorStats stats = new StorageMonitorStats();
     private final Object2LongLinkedOpenHashMap<AEKey> pendingAmounts = new Object2LongLinkedOpenHashMap<>();
+    // Keys whose index amount must be reread. A dirty key supersedes exact changes until it is reread.
+    private final ObjectOpenHashSet<AEKey> dirtyKeys = new ObjectOpenHashSet<>();
     private List<Runnable> publication = Collections.emptyList();
-    private AEKey[] watchedKeyBuffer = new AEKey[0];
+    private AEKey[] keyBuffer = new AEKey[0];
+    /** The index is not complete; only watched keys may hold valid amounts. */
+    private boolean fullDirty = true;
+    /** Watched keys may be stale while the index is not complete. */
+    private boolean watchedKeysDirty = true;
+    private boolean rebuilding;
     private boolean flushingPendingChanges;
+    private int idleTicks;
 
     public StorageMonitor(NetworkStorage storage) {
         this.storage = Objects.requireNonNull(storage, "storage");
@@ -96,29 +110,63 @@ public class StorageMonitor implements StorageChangeListener {
     }
 
     public void updateCachedStacks() {
-        this.dirty.beginFullRebuild();
-        this.amountIndex.rebuildFrom(this.storage, this::postWatcherUpdate, this.stats);
+        // Consume existing changes before rebuilding; changes reported during the rebuild are reread afterwards.
+        this.fullDirty = false;
+        this.watchedKeysDirty = false;
+        this.dirtyKeys.clear();
+        this.rebuilding = true;
+        try {
+            this.amountIndex.rebuildFrom(this.storage, this::postWatcherUpdate, this.stats);
+        } finally {
+            this.rebuilding = false;
+        }
+    }
+
+    /**
+     * Whether this monitor holds a complete index, which stays valid only while the network view reports every changed
+     * key.
+     */
+    boolean needsCompleteView() {
+        return !this.fullDirty;
+    }
+
+    /** Releases the complete index once nothing has used it for a while and no watcher depends on it. */
+    public void tick() {
+        if (this.fullDirty || requiresCompleteIndex()
+                || this.watchRegistry.getWatchedKeyCount() >= InventoryView.MAX_TRACKED_KEYS) {
+            this.idleTicks = 0;
+            return;
+        }
+        if (++this.idleTicks < RELEASE_AFTER_IDLE_TICKS) return;
+        this.idleTicks = 0;
+        int count = copyWatchedKeys();
+        this.amountIndex.retainOnly(this.keyBuffer, count);
+        java.util.Arrays.fill(this.keyBuffer, 0, count, null);
+        // Watched keys are reread so that the network view tracks them again before it is released.
+        this.fullDirty = true;
+        this.watchedKeysDirty = true;
+        this.dirtyKeys.clear();
+        StorageUpdateCoordinator.schedulePublication(this);
+    }
+
+    private boolean requiresCompleteIndex() {
+        return this.watchRegistry.requiresCompleteIndex() || this.watchRegistry.hasWatchAllWatchers();
     }
 
     private void flushPendingChanges(boolean requireCompleteList) {
         StorageUpdateCoordinator.flush();
+        if (requireCompleteList) this.idleTicks = 0;
         if (this.flushingPendingChanges) {
             return;
         }
         this.flushingPendingChanges = true;
         try {
-            if (this.dirty.isFullDirty()) {
-                flushFullDirty(requireCompleteList);
-                return;
-            }
-            if (this.dirty.hasDirtyKeys()) {
+            if (!this.fullDirty && !this.dirtyKeys.isEmpty()) {
                 flushDirtyKeys();
             }
             // Reading dirty keys may invalidate the complete index.
-            if (this.dirty.isFullDirty()) {
+            if (this.fullDirty) {
                 flushFullDirty(requireCompleteList);
-            } else if (this.dirty.hasExactDeltas()) {
-                flushExactDeltas();
             }
         } finally {
             this.flushingPendingChanges = false;
@@ -133,72 +181,55 @@ public class StorageMonitor implements StorageChangeListener {
     }
 
     private boolean flushWatchedKeysIfPossible() {
-        if (!this.dirty.areWatchedKeysDirty()) {
+        if (!this.watchedKeysDirty) {
             return true;
         }
-        if (this.watchRegistry.requiresCompleteIndex() || this.watchRegistry.hasWatchAllWatchers()) {
+        if (requiresCompleteIndex()) {
             return false;
         }
 
-        int watchedKeyCount = this.watchRegistry.getWatchedKeyCount();
-        if (watchedKeyCount == 0) {
-            this.dirty.finishWatchedKeyRefresh();
-            return true;
-        }
-
-        ensureWatchedKeyBufferCapacity(watchedKeyCount);
-        int copiedKeyCount = this.watchRegistry.copyWatchedKeysTo(this.watchedKeyBuffer);
-        this.stats.startDirtyKeyFlush(copiedKeyCount);
-        for (int i = 0; i < copiedKeyCount; i++) {
-            AEKey key = this.watchedKeyBuffer[i];
-            if (updateKeyFromStorage(key)) {
+        int watchedKeyCount = copyWatchedKeys();
+        this.stats.startDirtyKeyFlush(watchedKeyCount);
+        for (int i = 0; i < watchedKeyCount; i++) {
+            if (updateKeyFromStorage(this.keyBuffer[i])) {
                 this.stats.recordDirtyKeyChanged();
             }
-            this.watchedKeyBuffer[i] = null;
+            this.keyBuffer[i] = null;
         }
 
-        this.dirty.finishWatchedKeyRefresh();
+        // Refreshing watched keys does not make the complete index valid.
+        this.watchedKeysDirty = false;
         return true;
     }
 
-    private void ensureWatchedKeyBufferCapacity(int watchedKeyCount) {
-        if (this.watchedKeyBuffer.length < watchedKeyCount) {
-            this.watchedKeyBuffer = new AEKey[watchedKeyCount];
+    private int copyWatchedKeys() {
+        int watchedKeyCount = this.watchRegistry.getWatchedKeyCount();
+        ensureKeyBufferCapacity(watchedKeyCount);
+        return this.watchRegistry.copyWatchedKeysTo(this.keyBuffer);
+    }
+
+    private void ensureKeyBufferCapacity(int keyCount) {
+        if (this.keyBuffer.length < keyCount) {
+            this.keyBuffer = new AEKey[keyCount];
         }
     }
 
     private void flushDirtyKeys() {
-        this.stats.startDirtyKeyFlush(this.dirty.pendingDirtyKeyCount());
-        for (AEKey key : this.dirty.pendingDirtyKeys()) {
+        int count = this.dirtyKeys.size();
+        ensureKeyBufferCapacity(count);
+        this.dirtyKeys.toArray(this.keyBuffer);
+        this.stats.startDirtyKeyFlush(count);
+        // Keys stay dirty while they are reread, so exact changes reported by the read do not apply twice.
+        for (int i = 0; i < count; i++) {
+            AEKey key = this.keyBuffer[i];
+            this.keyBuffer[i] = null;
+            // A full invalidation during a read supersedes the remaining keys.
+            if (this.fullDirty) continue;
             if (updateKeyFromStorage(key)) {
                 this.stats.recordDirtyKeyChanged();
             }
+            this.dirtyKeys.remove(key);
         }
-        this.dirty.finishDirtyKeyFlush();
-    }
-
-    private void flushExactDeltas() {
-        Object2LongMap<AEKey> exactDeltas = this.dirty.drainExactDeltas();
-        int pendingKeyCount = exactDeltas.size();
-        int changedKeyCount = 0;
-        try {
-            var iterator = Object2LongMaps.fastIterator(exactDeltas);
-            while (iterator.hasNext()) {
-                Object2LongMap.Entry<AEKey> entry = iterator.next();
-                long delta = entry.getLongValue();
-                if (delta == 0) {
-                    continue;
-                }
-                AEKey key = entry.getKey();
-                long oldAmount = this.amountIndex.getAmount(key);
-                if (updateIndexedAmount(key, oldAmount, oldAmount + delta)) {
-                    changedKeyCount++;
-                }
-            }
-        } finally {
-            this.dirty.finishDrainedExactDeltas();
-        }
-        this.stats.recordExactFlush(pendingKeyCount, changedKeyCount);
     }
 
     private void flushPendingKeyChanges(AEKey key) {
@@ -209,16 +240,9 @@ public class StorageMonitor implements StorageChangeListener {
 
         this.flushingPendingChanges = true;
         try {
-            if (this.dirty.isFullDirty()) {
+            if (this.fullDirty || this.dirtyKeys.contains(key)) {
                 updateKeyFromStorage(key);
-            } else if (this.dirty.removeDirtyKey(key)) {
-                updateKeyFromStorage(key);
-            }
-
-            long delta = this.dirty.removeExactDelta(key);
-            if (delta != 0) {
-                long oldAmount = this.amountIndex.getAmount(key);
-                updateIndexedAmount(key, oldAmount, oldAmount + delta);
+                this.dirtyKeys.remove(key);
             }
         } finally {
             this.flushingPendingChanges = false;
@@ -226,8 +250,9 @@ public class StorageMonitor implements StorageChangeListener {
     }
 
     private boolean updateKeyFromStorage(AEKey key) {
-        long oldAmount = this.amountIndex.getAmount(key);
-        return updateIndexedAmount(key, oldAmount, this.storage.readAmount(key));
+        // Read first: the read may deliver exact changes, and the read amount is authoritative.
+        long amount = this.storage.readAmount(key);
+        return updateIndexedAmount(key, this.amountIndex.getAmount(key), amount);
     }
 
     private boolean updateIndexedAmount(AEKey key, long oldAmount, long amount) {
@@ -268,7 +293,18 @@ public class StorageMonitor implements StorageChangeListener {
 
     @Override
     public void onExactChange(AEKey key, long delta) {
-        recordExactChange(key, delta);
+        if (delta == 0) return;
+        if (this.fullDirty) {
+            markWatchedKeysDirty();
+        } else if (this.rebuilding) {
+            // The rebuild's scan may or may not include this change; reread the key afterwards.
+            recordDirtyKey(key);
+        } else if (!this.dirtyKeys.contains(key)) {
+            long oldAmount = this.amountIndex.getAmount(key);
+            if (updateIndexedAmount(key, oldAmount, oldAmount + delta)) {
+                this.stats.recordExactChange();
+            }
+        }
     }
 
     @Override
@@ -286,25 +322,27 @@ public class StorageMonitor implements StorageChangeListener {
         recordFullDirty(reason, source);
     }
 
-    private void recordExactChange(AEKey key, long delta) {
-        StorageUpdateCoordinator.schedulePublication(this);
-        this.dirty.recordExactChange(key, delta);
-    }
-
     private void recordDirtyKey(AEKey key) {
         StorageUpdateCoordinator.schedulePublication(this);
-        this.dirty.recordDirtyKey(key);
+        if (this.fullDirty) {
+            markWatchedKeysDirty();
+            return;
+        }
+        this.dirtyKeys.add(key);
     }
 
     private void markWatchedKeysDirty() {
         StorageUpdateCoordinator.schedulePublication(this);
-        this.dirty.markWatchedKeysDirty();
+        this.watchedKeysDirty = true;
     }
 
     private void recordFullDirty(StorageFullChangeReason reason, String source) {
         StorageUpdateCoordinator.schedulePublication(this);
         this.stats.recordFullDirty(reason, source);
-        this.dirty.recordFullDirty();
+        this.fullDirty = true;
+        this.watchedKeysDirty = true;
+        // Rereading every key supersedes per-key work. A flush in progress iterates a copy and stops early.
+        this.dirtyKeys.clear();
         if (AELog.isDebugLogEnabled()) {
             AELog.info("StorageMonitor full dirty: reason=%s source=%s", reason, source);
         }
@@ -326,8 +364,9 @@ public class StorageMonitor implements StorageChangeListener {
         return this.stats.lastFullDirtySource;
     }
 
-    public long getExactFlushCount() {
-        return this.stats.exactFlushCount;
+    /** Exact changes that altered the index. Each is one key's coalesced change from one storage commit. */
+    public long getExactChangeCount() {
+        return this.stats.exactChangeCount;
     }
 
     public int getKeyedWatcherCount() {
@@ -342,24 +381,12 @@ public class StorageMonitor implements StorageChangeListener {
         return this.watchRegistry.getWatchedKeyCount();
     }
 
-    public int getPendingExactDeltaKeyCount() {
-        return this.dirty.pendingExactDeltaCount();
-    }
-
     public int getPendingDirtyKeyCount() {
-        return this.dirty.pendingDirtyKeyCount();
+        return this.dirtyKeys.size();
     }
 
     public int getLastFullRebuildKeyCount() {
         return this.stats.lastFullRebuildKeyCount;
-    }
-
-    public int getLastExactFlushChangedKeyCount() {
-        return this.stats.lastExactFlushChangedKeyCount;
-    }
-
-    public int getLastExactFlushPendingKeyCount() {
-        return this.stats.lastExactFlushPendingKeyCount;
     }
 
     public int getLastDirtyKeyFlushChangedKeyCount() {

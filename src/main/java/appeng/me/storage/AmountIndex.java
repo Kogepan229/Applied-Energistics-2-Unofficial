@@ -14,18 +14,13 @@ import appeng.api.storage.MEStorage;
 import appeng.api.storage.StorageCandidateQuery;
 import it.unimi.dsi.fastutil.objects.AbstractObject2LongMap.BasicEntry;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
-import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 
 /** Cached per-key quantities with direct lookup and fuzzy candidate traversal. */
 @NullMarked
 final class AmountIndex {
 
-    // Keep the grouped fuzzy index alongside flat exact lookups; neither needs rebuilding for a per-key update.
-    private final KeyCounter cachedStacks = new KeyCounter();
-    private final KeyCounter.EntryConsumer updateCachedStack = this::updateCachedStack;
-    private Object2LongMap<AEKey> cachedAmounts = new Object2LongOpenHashMap<>();
-    private Object2LongMap<AEKey> newCachedAmounts = new Object2LongOpenHashMap<>();
-    private ChangeSink changeSink = ChangeSink.IGNORE;
+    // The monitor's only quantity copy: exact lookups and fuzzy candidate traversal share the grouped counter.
+    private KeyCounter cachedStacks = new KeyCounter();
     private final AmountQueryIndex queryIndex = new AmountQueryIndex(this);
 
     AmountQueryIndex getQueryIndex() {
@@ -37,7 +32,7 @@ final class AmountIndex {
     }
 
     long getAmount(AEKey key) {
-        return this.cachedAmounts.getLong(key);
+        return this.cachedStacks.get(key);
     }
 
     long getFuzzyAmount(AEKey key, FuzzyMode mode, long stopAfter) {
@@ -86,44 +81,42 @@ final class AmountIndex {
     long updateAmount(AEKey key, long amount) {
         this.queryIndex.updateAmount(key, getAmount(key), Math.max(0, amount));
         if (amount <= 0) {
-            this.cachedAmounts.removeLong(key);
             this.cachedStacks.remove(key);
             return 0;
         }
 
-        this.cachedAmounts.put(key, amount);
         this.cachedStacks.set(key, amount);
         return amount;
     }
 
+    /** Replaces the index with a complete scan and reports every key whose amount differs from the old index. */
     void rebuildFrom(MEStorage storage, ChangeSink changeSink, StorageMonitorStats stats) {
-        this.changeSink = changeSink;
-        this.cachedStacks.clear();
-        this.newCachedAmounts.clear();
-        storage.visitAmounts(this.cachedStacks::add);
-        this.cachedStacks.removeEmptySubmaps();
-        stats.recordFullRebuild(this.cachedStacks.size());
+        // A fresh counter, so the previous scan's buckets are not retained as a second copy.
+        KeyCounter rebuilt = new KeyCounter();
+        storage.visitAmounts(rebuilt::add);
+        rebuilt.removeEmptySubmaps();
+        stats.recordFullRebuild(rebuilt.size());
 
-        this.cachedStacks.forEachEntry(this.updateCachedStack);
-
-        for (AEKey key : this.cachedAmounts.keySet()) {
-            changeSink.onChange(key, 0);
-        }
-
-        this.cachedAmounts.clear();
-        Object2LongMap<AEKey> previousAmounts = this.cachedAmounts;
-        this.cachedAmounts = this.newCachedAmounts;
-        this.newCachedAmounts = previousAmounts;
-        this.changeSink = ChangeSink.IGNORE;
+        KeyCounter previous = this.cachedStacks;
+        rebuilt.forEachEntry((key, amount) -> { if (previous.get(key) != amount) changeSink.onChange(key, amount); });
+        previous.forEachEntry(
+                (key, amount) -> { if (amount != 0 && rebuilt.get(key) == 0) changeSink.onChange(key, 0); });
+        this.cachedStacks = rebuilt;
         this.queryIndex.rebuild();
     }
 
-    private void updateCachedStack(AEKey key, long newAmount) {
-        long oldAmount = this.cachedAmounts.removeLong(key);
-        this.newCachedAmounts.put(key, newAmount);
-        if (oldAmount != newAmount) {
-            this.changeSink.onChange(key, newAmount);
+    /**
+     * Drops every cached quantity except the given keys, without reporting changes. The retained keys keep the
+     * last-known amounts that keyed watchers and exact aggregates were derived from; the caller must treat the rest of
+     * the index as invalid.
+     */
+    void retainOnly(AEKey[] keys, int count) {
+        KeyCounter retained = new KeyCounter();
+        for (int i = 0; i < count; i++) {
+            long amount = this.cachedStacks.get(keys[i]);
+            if (amount != 0) retained.set(keys[i], amount);
         }
+        this.cachedStacks = retained;
     }
 
     private static long addAmount(long current, long amount) {
