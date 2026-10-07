@@ -7,6 +7,7 @@ import org.jspecify.annotations.NullMarked;
 
 import appeng.api.config.FuzzyMode;
 import appeng.api.stacks.AEKey;
+import appeng.api.stacks.AEKeyType;
 import appeng.api.stacks.AEKeyTypeFilter;
 import appeng.api.stacks.KeyCounter;
 import appeng.api.storage.AmountVisitor;
@@ -63,14 +64,18 @@ final class AmountIndex {
     void forEachCandidate(StorageCandidateQuery query, AmountVisitor sink) {
         AEKey fuzzyKey = query.fuzzyKey();
         FuzzyMode fuzzyMode = query.fuzzyMode();
-        Iterable<Object2LongMap.Entry<AEKey>> entries = fuzzyKey != null && fuzzyMode != null
-                ? this.cachedStacks.findFuzzy(fuzzyKey, fuzzyMode)
-                : this.cachedStacks;
+        AEKeyType type = query.type();
+        Iterable<Object2LongMap.Entry<AEKey>> entries;
+        if (fuzzyKey != null && fuzzyMode != null) entries = this.cachedStacks.findFuzzy(fuzzyKey, fuzzyMode);
+        else if (type != null) entries = this.cachedStacks.entriesOfType(type);
+        else entries = this.cachedStacks;
         // Transfer callbacks may update this index, including removing keys from the backing iterator.
         List<Object2LongMap.Entry<AEKey>> candidates = new ArrayList<>();
+        int limit = query.limit();
         for (Object2LongMap.Entry<AEKey> entry : entries) {
-            if (entry.getLongValue() > 0 && query.matches(entry.getKey())) {
+            if (query.matches(entry.getKey(), entry.getLongValue())) {
                 candidates.add(new BasicEntry<>(entry.getKey(), entry.getLongValue()));
+                if (candidates.size() >= limit) break;
             }
         }
         for (Object2LongMap.Entry<AEKey> entry : candidates) {
