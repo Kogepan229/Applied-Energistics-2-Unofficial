@@ -266,16 +266,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
     @Override
     @NotNull
     public Iterator<Object2LongMap.Entry<AEKey>> iterator() {
-        return new CounterIterator(true, true);
-    }
-
-    /**
-     * Entries whose key may be of {@code type}. Items are visited without the other key types and vice versa; entries
-     * of other non-item types may still be returned, so callers check each key's type.
-     */
-    public Iterable<Object2LongMap.Entry<AEKey>> entriesOfType(@NotNull AEKeyType type) {
-        boolean items = Objects.requireNonNull(type, "type") == AEKeyType.items();
-        return () -> new CounterIterator(items, !items);
+        return new CounterIterator();
     }
 
     public void forEachEntry(@NotNull EntryConsumer consumer) {
@@ -775,13 +766,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
         private final Iterator<ItemCounter> itemIterator = KeyCounter.this.itemCounters.values().iterator();
         private final Iterator<VariantCounter> simpleIterator = KeyCounter.this.simpleCounters.values().iterator();
         private Iterator<Object2LongMap.Entry<AEKey>> current = Collections.emptyIterator();
-        private final boolean simple;
         private int phase;
-
-        private CounterIterator(boolean items, boolean simple) {
-            this.simple = simple;
-            this.phase = items ? 0 : simple ? 1 : 2;
-        }
 
         @Override
         public boolean hasNext() {
@@ -791,7 +776,7 @@ public final class KeyCounter implements Iterable<Object2LongMap.Entry<AEKey>> {
                         this.current = this.itemIterator.next().iterator();
                         continue;
                     }
-                    this.phase = this.simple ? 1 : 2;
+                    this.phase = 1;
                 }
                 if (this.phase == 1) {
                     if (this.simpleIterator.hasNext()) {
