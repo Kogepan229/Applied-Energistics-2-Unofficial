@@ -26,10 +26,17 @@ import io.netty.buffer.ByteBuf;
 
 public final class AEItemKey extends AEKey {
 
+    private static final int UNCOMPUTED = Integer.MIN_VALUE;
+
     private final Item item;
     private final int damage;
-    private final ItemStack stack;
     private final NBTTagCompound tag;
+    // Built on first use with its own tag copy, so callers can never mutate the shared tag through it.
+    @Nullable
+    private volatile ItemStack readonlyStack;
+    // Lazily cached, since Item#getDisplayDamage and Item#getMaxDamage may read NBT on every call.
+    private int fuzzySearchValue = UNCOMPUTED;
+    private int fuzzySearchMaxValue = UNCOMPUTED;
     private String modId;
     private final int hashCode;
 
@@ -37,12 +44,9 @@ public final class AEItemKey extends AEKey {
         if (stack.getItem() == null) {
             throw new IllegalArgumentException("item is null");
         }
-        this.stack = stack;
         this.item = stack.getItem();
-        this.damage = getDamageHack(this.stack);
+        this.damage = getDamageHack(stack);
         this.tag = hasIdentityTag(tag) ? tag : null;
-        this.stack.stackSize = 1;
-        this.stack.setTagCompound(this.tag == null ? null : (NBTTagCompound) this.tag.copy());
         this.hashCode = (Item.getIdFromItem(item) << Platform.DEF_OFFSET | damage)
                 ^ (this.tag == null ? 0 : System.identityHashCode(this.tag));
     }
@@ -151,7 +155,8 @@ public final class AEItemKey extends AEKey {
 
     @Override
     protected void writeIdentityToNBT(NBTTagCompound output) {
-        stack.writeToNBT(output);
+        // toStack gives a private tag copy, since writeToNBT stores the tag by reference.
+        this.toStack(1).writeToNBT(output);
         output.removeTag("Count");
     }
 
@@ -170,7 +175,12 @@ public final class AEItemKey extends AEKey {
 
     @NotNull
     public ItemStack getReadonlyStack() {
-        return this.stack;
+        ItemStack stack = this.readonlyStack;
+        if (stack == null) {
+            stack = this.toStack(1);
+            this.readonlyStack = stack;
+        }
+        return stack;
     }
 
     public int getDamage() {
@@ -183,12 +193,38 @@ public final class AEItemKey extends AEKey {
 
     @Override
     public int getFuzzySearchValue() {
-        return this.stack.getItemDamageForDisplay();
+        int value = this.fuzzySearchValue;
+        if (value == UNCOMPUTED) {
+            value = this.computeFuzzySearchValues();
+        }
+        return value;
     }
 
     @Override
     public int getFuzzySearchMaxValue() {
-        return this.stack.getMaxDamage();
+        int value = this.fuzzySearchMaxValue;
+        if (value == UNCOMPUTED) {
+            this.computeFuzzySearchValues();
+            value = this.fuzzySearchMaxValue;
+        }
+        return value;
+    }
+
+    /**
+     * Computes both fuzzy values from one stack. The stack is not kept, since the values are cached and do not need it
+     * again.
+     *
+     * @return the fuzzy search value
+     */
+    private int computeFuzzySearchValues() {
+        ItemStack stack = this.readonlyStack;
+        if (stack == null) {
+            stack = this.toStack(1);
+        }
+        int value = stack.getItemDamageForDisplay();
+        this.fuzzySearchMaxValue = stack.getMaxDamage();
+        this.fuzzySearchValue = value;
+        return value;
     }
 
     /**
@@ -240,15 +276,16 @@ public final class AEItemKey extends AEKey {
     @Override
     @Nonnull
     public String getDisplayName() {
+        final ItemStack stack = this.getReadonlyStack();
         try {
-            String name = this.stack.getDisplayName();
+            String name = stack.getDisplayName();
             if (name == null || name.isEmpty()) {
-                name = this.getItem().getUnlocalizedName(this.stack);
+                name = this.getItem().getUnlocalizedName(stack);
             }
             return name == null ? "** Null" : name;
         } catch (final Exception errA) {
             try {
-                final String n = this.stack.getUnlocalizedName();
+                final String n = stack.getUnlocalizedName();
                 return n == null ? "** Null" : n;
             } catch (final Exception errB) {
                 return "** Exception";
@@ -259,7 +296,7 @@ public final class AEItemKey extends AEKey {
     @Override
     @NotNull
     public IChatComponent getDisplayComponent() {
-        return this.stack.func_151000_E();
+        return this.getReadonlyStack().func_151000_E();
     }
 
     @Override
@@ -286,8 +323,10 @@ public final class AEItemKey extends AEKey {
     @Nonnull
     public ItemStack toStack(long amount) {
         int count = amount > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) amount;
-        ItemStack stack = this.stack.copy();
-        stack.stackSize = count;
+        ItemStack stack = new ItemStack(this.item, count, this.damage);
+        if (this.tag != null) {
+            stack.setTagCompound((NBTTagCompound) this.tag.copy());
+        }
         return stack;
     }
 

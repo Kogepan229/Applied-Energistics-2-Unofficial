@@ -2,10 +2,6 @@ package appeng.api.stacks;
 
 import java.util.Comparator;
 
-import javax.annotation.Nullable;
-
-import net.minecraft.nbt.NBTTagCompound;
-
 import org.jetbrains.annotations.NotNull;
 
 import appeng.api.config.FuzzyMode;
@@ -70,27 +66,7 @@ final class FuzzySearch {
                 return hashCompare;
             }
 
-            int tagCompare = Integer.compare(identityHash(getInternalTag(keyA)), identityHash(getInternalTag(keyB)));
-            if (tagCompare != 0) {
-                return tagCompare;
-            }
-
             return Integer.compare(System.identityHashCode(keyA), System.identityHashCode(keyB));
-        }
-
-        @Nullable
-        private NBTTagCompound getInternalTag(AEKey key) {
-            if (key instanceof AEItemKey itemKey) {
-                return itemKey.getInternalTag();
-            }
-            if (key instanceof AEFluidKey fluidKey) {
-                return fluidKey.getInternalTag();
-            }
-            return null;
-        }
-
-        private int identityHash(@Nullable Object value) {
-            return value == null ? 0 : System.identityHashCode(value);
         }
     }
 }
